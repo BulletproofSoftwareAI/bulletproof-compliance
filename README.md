@@ -149,7 +149,7 @@ The sample is the `size` items with the smallest sha256(seed ‖ item key). The 
 The `bpc` client needs only `cryptography`. It never blocks on the server. Records go to a local spool first (`~/.local/state/bpc/spool/`), and the server's signed receipt for each one is kept, so `bpc audit-receipts` can later prove the server kept everything it acknowledged.
 
 ```bash
-pip install 'bulletproof-compliance @ git+https://github.com/bulletproofsoftware-ai/bulletproof-compliance'   # [mcp] extra for the MCP server
+pip install 'bulletproof-compliance @ git+https://github.com/BulletproofSoftwareAI/bulletproof-compliance'   # [mcp] extra for the MCP server
 bpc connect https://compliance.acme.com --project payments --repo .   # asks for the ingest token
 bpc log "rotated the staging DB password" --attr ticket=OPS-12
 bpc evidence add pentest-2026.pdf --name "annual pentest"

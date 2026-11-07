@@ -294,7 +294,7 @@ bulletproof-compliance/
 7. **M7 — Package and document.**
    - Docker image, README and docs.
    - The product generates its own SSDF report, SBOM and VEX.
-8. **M8 — Release.** The code lives in `bulletproofsoftware-ai/bulletproof-compliance` on GitHub; the three predecessor repositories are archived with a README pointing to it. The CI ingest steps run only once the `BPC_SERVER` repository variable is set (`.github/workflows/compliance.yml`).
+8. **M8 — Release.** The code lives in `BulletproofSoftwareAI/bulletproof-compliance` on GitHub; the three predecessor repositories are archived with a README pointing to it. The CI ingest steps run only once the `BPC_SERVER` repository variable is set (`.github/workflows/compliance.yml`).
 
 ## Verification (definition of done: each check runs, with its output shown)
 
@@ -450,7 +450,7 @@ Decisions made while building, where the build differs from or adds to the plan 
 - **Found while packaging:** behind any proxy, the sign-in throttle (keyed by client address) would have seen only the proxy's address, so five failed sign-ins by anyone would lock everyone out. `bpcd serve --trusted-proxy IP` now takes `X-Forwarded-For` from that address only; without the flag, forwarded headers are ignored as before. Checked live: through Caddy, bpcd logged the real peer (172.17.0.1) and not a forged `X-Forwarded-For: 6.6.6.6`. Without the flag it logged 127.0.0.1.
 - **The product's own SBOM and scan.** Syft 1.55.0 produced a CycloneDX 1.7 SBOM of the image: 3,670 components, valid against the vendored schema. Grype 0.121.0 found WeasyPrint 69.0 and cryptography 49.0.0 advisories with fixes, none reachable here, and both were upgraded (to 70.0 and 50.0.2; suite 1027 passed). Grype also flagged pip, which is now removed from the image. The remaining matches are Debian packages Debian won't fix, plus Medium/Negligible CPython 3.12 CVEs fixed only in 3.13 or later. Details are in `docs/deploy.md`.
 - **Self-issued SBOM/VEX bundle and SSDF report.** The bundle accepts only CI-verified SBOMs, so `.github/workflows/compliance.yml` sends the tests, the image SBOM and the Grype SARIF with the run's OIDC token. It can run only once the repo is on GitHub (M8) and connected to a reachable bpcd. VEX output appears only after someone records an analysis for a vulnerability in the SBOM, as designed.
-- **Install line.** The client isn't on PyPI, so the README and the connect page install from `git+https://github.com/bulletproofsoftware-ai/bulletproof-compliance`, the same repository the Action path already names. Both work once M8 pushes the repo.
+- **Install line.** The client isn't on PyPI, so the README and the connect page install from `git+https://github.com/BulletproofSoftwareAI/bulletproof-compliance`, the same repository the Action path already names. Both work once M8 pushes the repo.
 
 ### Final verification, part 1
 

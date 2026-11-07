@@ -61,8 +61,8 @@ def test_admin_creates_a_project_and_the_token_works_until_the_first_event(serve
     for text in (f"bpc connect {PUBLIC_URL} --project billing --repo .", "BPC_SERVER=" + PUBLIC_URL,
                  "BPC_PROJECT=billing", "BPC_TOKEN=", f"uses: {ACTION}", "id-token: write", "project: billing",
                  "&#34;project&#34;: &#34;billing&#34;",
-                 "pip install &#39;bulletproof-compliance @ git+https://github.com/bulletproofsoftware-ai/bulletproof-compliance&#39;",
-                 "pip install &#39;bulletproof-compliance[mcp] @ git+https://github.com/bulletproofsoftware-ai/bulletproof-compliance&#39;"):
+                 "pip install &#39;bulletproof-compliance @ git+https://github.com/BulletproofSoftwareAI/bulletproof-compliance&#39;",
+                 "pip install &#39;bulletproof-compliance[mcp] @ git+https://github.com/BulletproofSoftwareAI/bulletproof-compliance&#39;"):
         assert text in r.text, text
     assert "is not its public URL" not in r.text
 

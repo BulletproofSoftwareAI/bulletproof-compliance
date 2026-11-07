@@ -28,9 +28,9 @@ from .trust import CREDENTIALS, HTTP_CREDENTIALS
 CONNECT_ROLES = ("admin",)
 MAX_NAME = 200
 CLIENT_KINDS = frozenset(CREDENTIALS[c].actor_kind for c in HTTP_CREDENTIALS)
-ACTION = "bulletproofsoftware-ai/bulletproof-compliance/action/ingest@main"  # as in action/witness/witness-workflow.yml
+ACTION = "BulletproofSoftwareAI/bulletproof-compliance/action/ingest@main"  # as in action/witness/witness-workflow.yml
 # Not on PyPI: installed from the same repository the Action comes from.
-PACKAGE = "bulletproof-compliance @ git+https://github.com/bulletproofsoftware-ai/bulletproof-compliance"
+PACKAGE = "bulletproof-compliance @ git+https://github.com/BulletproofSoftwareAI/bulletproof-compliance"
 
 
 def _new_project(form: dict[str, str]) -> tuple[str, str, list[str]] | str:
