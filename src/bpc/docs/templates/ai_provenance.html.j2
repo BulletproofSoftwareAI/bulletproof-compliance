@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{ m.title }}</title>
+<style>{{ css | safe }}</style>
+</head>
+<body>
+{% macro cite(seqs) %}{% for s in seqs %}<a class="cite" href="#r{{ s }}">{{ s }}</a>{% endfor %}{% endmacro %}
+<header>
+  <p class="org">{{ m.org }}</p>
+  <h1>{{ m.title }}</h1>
+  <p class="label">{{ m.label }}</p>
+  <dl class="meta">
+    <dt>Project</dt><dd>{{ m.project }}</dd>
+    <dt>Document</dt><dd><code>{{ m.doc_id }}</code> · version {{ m.version }}</dd>
+    <dt>Evidence cut-off</dt><dd>checkpoint {{ m.checkpoint.size }} · signed {{ m.checkpoint.time }}</dd>
+    <dt>Checkpoint root</dt><dd><code>{{ m.checkpoint.root }}</code></dd>
+  </dl>
+</header>
+
+<section class="checks">
+  <h2>Checks</h2>
+  <table>
+    <thead><tr><th>Check</th><th>Result</th><th>Basis</th></tr></thead>
+    <tbody>
+    {% for c in m.checks %}
+      <tr><td>{{ c.title }}</td><td class="state {{ c.state }}">{{ c.state }}</td><td>{{ c.detail }} {{ cite(c.cite) }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>Change</h2>
+  <dl class="meta">
+    <dt>Pull request</dt><dd>{{ m.subject.repo }} #{{ m.subject.pr }}: {{ m.subject.title }} {{ cite(m.subject.cite) }}</dd>
+    <dt>Author</dt><dd>{{ m.subject.author }}</dd>
+    <dt>Branch</dt><dd>{{ m.subject.head_ref }} → {{ m.subject.base_ref }} · {{ m.subject.commit_count }} commit(s)</dd>
+    <dt>Final head</dt><dd><code>{{ m.subject.final_sha }}</code></dd>
+    <dt>Merge</dt><dd>{% if m.subject.merged %}{{ m.subject.merged_at }} by {{ m.subject.merged_by }} as <code>{{ m.subject.merge_commit_sha | short }}</code>{% else %}not merged at the cut-off{% endif %}</dd>
+  </dl>
+</section>
+
+<section>
+  <h2>AI involvement</h2>
+  {% if m.ai.involved %}
+  <dl class="meta">
+    {% if m.ai.declared_coauthors %}<dt>Declared co-authors</dt><dd>{{ m.ai.declared_coauthors | join("; ") }} {{ cite(m.ai.coauthor_cite) }}</dd>{% endif %}
+    <dt>Agent sessions</dt><dd>{{ m.ai.sessions }} · {{ m.ai.actions }} action(s) {{ cite(m.ai.cite) }}</dd>
+    {% if m.ai.models %}<dt>Models</dt><dd>{% for name, n in m.ai.models %}{{ name }} ({{ n }}){% if not loop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
+    {% if m.ai.tools %}<dt>Tools</dt><dd>{% for name, n in m.ai.tools %}{{ name }} ({{ n }}){% if not loop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
+  </dl>
+  <p class="note">Agent activity is reported by the agent's own tooling (declared).</p>
+  {% else %}
+  <p>No AI involvement was declared for this change.</p>
+  {% endif %}
+</section>
+
+<section>
+  <h2>Human review</h2>
+  {% if m.reviews %}
+  <table>
+    <thead><tr><th>Reviewer</th><th>Outcome</th><th>Commit</th><th>Independent</th><th>When</th><th>Assurance</th></tr></thead>
+    <tbody>
+    {% for r in m.reviews %}
+      <tr><td>{{ r.reviewer }}</td><td>{{ r.state }}</td><td><code>{{ r.commit_id | short }}</code></td><td>{{ "yes" if r.independent else "no" }}</td><td>{{ r.at }}</td><td>{{ r.assurance }} {{ cite([r.seq]) }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p>No reviews recorded.</p>{% endif %}
+</section>
+
+<section>
+  <h2>CI evidence</h2>
+  {% if m.ci %}
+  <table>
+    <thead><tr><th>Check</th><th>Result</th><th>Commit</th><th>Workflow</th><th>Assurance</th></tr></thead>
+    <tbody>
+    {% for c in m.ci %}
+      <tr><td>{{ c.name }}</td><td>{{ c.status }}</td><td><code>{{ c.sha | short }}</code></td><td>{{ c.workflow }}</td><td>{{ c.assurance }} {{ cite([c.seq]) }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p>No CI-verified evidence recorded for this change's commits.</p>{% endif %}
+</section>
+
+<section class="evidence">
+  <h2>Evidence</h2>
+  <ol>
+  {% for e in m.evidence %}
+    <li id="r{{ e.seq }}"><span class="seq">{{ e.seq }}</span> {{ e.type }} · {{ e.assurance }} · received {{ e.received_ts }}<br><code>{{ e.hash }}</code></li>
+  {% endfor %}
+  </ol>
+</section>
+</body>
+</html>

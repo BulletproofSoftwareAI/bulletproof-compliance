@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{ m.title }}</title>
+<style>{{ css | safe }}</style>
+</head>
+<body>
+{% macro cite(refs) %}{% for r in refs %}<a class="cite" href="#{{ r }}">{{ r }}</a>{% endfor %}{% endmacro %}
+<header>
+  <p class="org">{{ m.org }}</p>
+  <h1>{{ m.title }}</h1>
+  <p class="label">{{ m.label }}</p>
+  <dl class="meta">
+    <dt>Project</dt><dd>{{ m.project_name }} · <code>{{ m.project }}</code></dd>
+    <dt>Document</dt><dd><code>{{ m.doc_id }}</code> · version {{ m.version }}</dd>
+    <dt>Evidence cut-off</dt><dd>checkpoint {{ m.checkpoint.size }} · signed {{ m.checkpoint.time }}</dd>
+    <dt>Checkpoint root</dt><dd><code>{{ m.checkpoint.root }}</code></dd>
+    {% if m.org_checkpoint %}<dt>Organisation</dt><dd>bpc.org checkpoint {{ m.org_checkpoint.size }} · <code>{{ m.org_checkpoint.root | short }}</code></dd>{% endif %}
+    <dt>Catalog</dt><dd>{{ m.framework.title }} · <code>{{ m.framework.sha256 | short }}</code></dd>
+    <dt>Controls</dt><dd>version {{ m.controls_version }}</dd>
+  </dl>
+</header>
+
+<section>
+  <h2>Summary</h2>
+  <table>
+    <thead><tr><th>Status</th><th>Requirements</th><th>Meaning</th></tr></thead>
+    <tbody>
+    {% for status, n in m.summary %}
+      <tr><td class="state {{ 'satisfied' if status == 'met' else ('not-satisfied' if status in ('gap', 'attention') else '') }}">{{ status }}</td><td>{{ n }}</td><td>{{ m.status_text[status] }}</td></tr>
+    {% endfor %}
+      <tr><td>total</td><td>{{ m.total }}</td><td></td></tr>
+    </tbody>
+  </table>
+  {% for n in m.notes %}<p class="note">{{ n }}</p>{% endfor %}
+</section>
+
+<section>
+  <h2>Requirements</h2>
+  {% for g in m.groups %}
+  {% if g.title %}<h3>{{ g.title }}</h3>{% endif %}
+  <table>
+    <thead><tr><th>Requirement</th><th>Status</th><th>Controls</th><th>Text</th></tr></thead>
+    <tbody>
+    {% for r in g.requirements %}
+      <tr><td><code>{{ r.id }}</code></td>
+          <td class="state {{ 'satisfied' if r.status == 'met' else ('not-satisfied' if r.status in ('gap', 'attention') else '') }}">{{ r.status }}</td>
+          <td>{% for c in r.controls %}{{ c.control }} ({{ c.status }}){{ cite(c.refs) }}{% if not loop.last %}<br>{% endif %}{% else %}none{% endfor %}</td>
+          <td>{{ r.text }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endfor %}
+</section>
+
+<section>
+  <h2>Controls</h2>
+  {% for c in m.controls %}
+  <h3>{{ c.id }}: {{ c.title }}</h3>
+  <dl class="meta">
+    <dt>Result</dt><dd><strong>{{ c.status }}</strong> · {{ c.detail }} {{ cite(c.refs) }}</dd>
+    <dt>Owner</dt><dd>{{ c.owner }} · {{ c.frequency }}</dd>
+    {% if c.last_evidence %}<dt>Newest evidence</dt><dd>{{ c.last_evidence }}</dd>{% endif %}
+    <dt>Procedure</dt><dd>{{ c.procedure }}</dd>
+    <dt>Addresses</dt><dd>{{ c.requirements | join(", ") }}</dd>
+    {% if c.failing %}<dt>Failing</dt><dd>{% for f in c.failing %}{{ f.repo }} #{{ f.pr }}: {{ f.failed | join(", ") }}{% if not loop.last %}<br>{% endif %}{% endfor %}{% if c.failing_count > c.failing | length %}<br>… {{ c.failing_count }} in total{% endif %}</dd>{% endif %}
+  </dl>
+  {% endfor %}
+</section>
+
+<section class="evidence">
+  <h2>Evidence</h2>
+  <p class="note">Assurance: platform_verified = read from GitHub by bpcd · ci_verified = GitHub Actions OIDC · human_mfa = decided with a fresh TOTP code · system = bpcd · declared = the developer's or agent's own tooling.</p>
+  <ol>
+  {% for e in m.evidence %}
+    {% set r = ref(e.project, e.seq, m.project) %}
+    <li id="{{ r }}"><span class="seq">{{ r }}</span> {{ e.project }}/{{ e.seq }} · {{ e.type }} · {{ e.assurance }} · received {{ e.received_ts }}<br><code>{{ e.hash }}</code></li>
+  {% endfor %}
+  </ol>
+</section>
+</body>
+</html>

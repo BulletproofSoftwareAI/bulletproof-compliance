@@ -1,0 +1,147 @@
+{
+ "catalog": {
+  "uuid": "7f2d451b-c209-5b01-b1a9-a7249e6f2398",
+  "metadata": {
+   "title": "ISO/IEC 27001:2022 Annex A 8.25 to 8.34: secure development controls (identifiers and summaries)",
+   "last-modified": "2026-10-24T00:00:00.000000Z",
+   "version": "2022",
+   "oscal-version": "1.2.3",
+   "props": [
+    {
+     "name": "keywords",
+     "value": "iso-27001-2022-a8"
+    }
+   ],
+   "remarks": "Source: ISO/IEC 27001:2022 Information security, cybersecurity and privacy protection: Information security management systems: Requirements, Annex A.\n\nControl identifiers refer to ISO/IEC 27001:2022 Annex A. The summaries are bulletproof-compliance's own wording, not ISO text; the standard is available from ISO and national bodies."
+  },
+  "groups": [
+   {
+    "id": "A_8",
+    "class": "group",
+    "title": "Technological controls: secure development",
+    "controls": [
+     {
+      "id": "A.8.25",
+      "class": "requirement",
+      "title": "A.8.25",
+      "parts": [
+       {
+        "id": "A.8.25_smt",
+        "name": "statement",
+        "prose": "Rules for developing software and systems securely are set and followed across the lifecycle."
+       }
+      ]
+     },
+     {
+      "id": "A.8.26",
+      "class": "requirement",
+      "title": "A.8.26",
+      "parts": [
+       {
+        "id": "A.8.26_smt",
+        "name": "statement",
+        "prose": "Security requirements are identified and agreed when applications are specified or acquired."
+       }
+      ]
+     },
+     {
+      "id": "A.8.27",
+      "class": "requirement",
+      "title": "A.8.27",
+      "parts": [
+       {
+        "id": "A.8.27_smt",
+        "name": "statement",
+        "prose": "Engineering principles for secure systems are documented, kept current and applied."
+       }
+      ]
+     },
+     {
+      "id": "A.8.28",
+      "class": "requirement",
+      "title": "A.8.28",
+      "parts": [
+       {
+        "id": "A.8.28_smt",
+        "name": "statement",
+        "prose": "Secure coding principles are applied when writing software."
+       }
+      ]
+     },
+     {
+      "id": "A.8.29",
+      "class": "requirement",
+      "title": "A.8.29",
+      "parts": [
+       {
+        "id": "A.8.29_smt",
+        "name": "statement",
+        "prose": "Security testing is defined and carried out during development and before acceptance."
+       }
+      ]
+     },
+     {
+      "id": "A.8.30",
+      "class": "requirement",
+      "title": "A.8.30",
+      "parts": [
+       {
+        "id": "A.8.30_smt",
+        "name": "statement",
+        "prose": "Outsourced development is directed, monitored and reviewed by the organisation."
+       }
+      ]
+     },
+     {
+      "id": "A.8.31",
+      "class": "requirement",
+      "title": "A.8.31",
+      "parts": [
+       {
+        "id": "A.8.31_smt",
+        "name": "statement",
+        "prose": "Development, test and production environments are kept separate and protected."
+       }
+      ]
+     },
+     {
+      "id": "A.8.32",
+      "class": "requirement",
+      "title": "A.8.32",
+      "parts": [
+       {
+        "id": "A.8.32_smt",
+        "name": "statement",
+        "prose": "Changes to information processing facilities and systems follow change management procedures."
+       }
+      ]
+     },
+     {
+      "id": "A.8.33",
+      "class": "requirement",
+      "title": "A.8.33",
+      "parts": [
+       {
+        "id": "A.8.33_smt",
+        "name": "statement",
+        "prose": "Information used for testing is selected, protected and managed appropriately."
+       }
+      ]
+     },
+     {
+      "id": "A.8.34",
+      "class": "requirement",
+      "title": "A.8.34",
+      "parts": [
+       {
+        "id": "A.8.34_smt",
+        "name": "statement",
+        "prose": "Audit tests against operational systems are planned and agreed to limit their impact."
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

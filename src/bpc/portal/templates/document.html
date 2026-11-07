@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Document {{ rec.attrs.doc_id }}{% endblock %}
+{% block main %}
+{% set a = rec.attrs %}
+<p class="crumbs"><a href="/">Overview</a> / <a href="/projects/{{ project }}">{{ project }}</a> / document</p>
+<h1>{% if a.title %}{{ a.title }}{% else %}AI provenance record · {{ a.subject.repo }}#{{ a.subject.pr }}{% endif %} <span class="badge">v{{ a.version }}</span></h1>
+<p class="label">Management self-assessment generated from the evidence ledger.</p>
+<section class="card">
+  <h2>Download</h2>
+  <ul class="downloads">
+    {% set labels = {"pdf": "PDF (sealed)", "md": "Markdown", "oscal.json": "OSCAL assessment results"} %}
+    {% for name in ["pdf", "md", "oscal.json"] if name in a.outputs %}<li><a href="/projects/{{ project }}/documents/{{ a.doc_id }}/files/{{ name }}">{{ labels[name] }}</a></li>{% endfor %}
+    {% for name in a.outputs | sort if name not in labels %}<li><a href="/projects/{{ project }}/documents/{{ a.doc_id }}/files/{{ name }}">{{ name }}</a></li>{% endfor %}
+    <li><a href="/projects/{{ project }}/documents/{{ a.doc_id }}/files/manifest">Signed manifest</a></li>
+  </ul>
+</section>
+{% if poam_items and can_assign %}
+<section class="card">
+  <h2>Assign an owner and due date</h2>
+  <p class="muted">Items only propose the control's owner. Assigning is recorded in the ledger with your authenticator code and appears in the next POA&amp;M version.</p>
+  <form method="post" action="/projects/{{ project }}/documents/{{ a.doc_id }}/assign" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Item <select name="item_id">{% for i in poam_items %}<option value="{{ i }}">{{ i }}</option>{% endfor %}</select></label>
+    <label>Owner <input name="owner" maxlength="200" required></label>
+    <label>Due <input type="date" name="due" required></label>
+    <label>Authenticator code <input type="text" name="totp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label>
+    <button type="submit" class="small">Assign</button>
+  </form>
+</section>
+{% endif %}
+{% if cisa %}
+<section class="card">
+  <h2>Signature</h2>
+  {% if a.state == "signed" %}
+  <p>Signed by <strong>{{ a.signer.name }}</strong>, {{ a.signer.title }}, on {{ a.signer.date }}.</p>
+  {% elif cisa.signable and cisa.can_sign %}
+  <p>Read the draft (PDF above) and its evidence annex. Tick only what you attest to. You are signing on behalf of {{ a.producer.company }}.</p>
+  <form method="post" action="/projects/{{ project }}/documents/{{ a.doc_id }}/sign" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="decision" value="signed">
+    {% for it in cisa["items"] %}
+    <label><input type="checkbox" name="affirm-{{ it.id }}" value="yes"> {{ it.id }}) {{ it.text }}{% for pid, text, _ in it.parts %} {{ pid }}) {{ text }}{% endfor %}</label>
+    {% endfor %}
+    <label>Your full name <input name="signer_name" maxlength="200" required></label>
+    <label>Your title <input name="signer_title" maxlength="200" required></label>
+    <label><input type="checkbox" name="designation" value="yes" required> I am the chief executive officer, or a designee who is an employee with authority to bind the company.</label>
+    <label>Authenticator code <input type="text" name="totp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label>
+    <button type="submit">Sign the attestation</button>
+  </form>
+  <form method="post" action="/projects/{{ project }}/documents/{{ a.doc_id }}/sign" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="decision" value="declined">
+    <label>Or decline, and say which items cannot be attested <textarea name="reason" rows="3" maxlength="2000" required></textarea></label>
+    <label>Authenticator code <input type="text" name="totp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label>
+    <button type="submit" class="small">Decline</button>
+  </form>
+  {% elif cisa.signable %}
+  <p class="muted">Waiting for an authorised official (or an admin) other than the preparer ({{ cisa.preparer }}) to sign or decline.</p>
+  {% else %}
+  <p class="muted">This draft is not awaiting a signature{% if cisa.gate %} (gate {{ cisa.gate.status }}){% endif %}.</p>
+  {% endif %}
+</section>
+{% endif %}
+<section class="card">
+  <h2>Integrity</h2>
+  <dl class="meta">
+    <dt>Document id</dt><dd><code>{{ a.doc_id }}</code></dd>
+    <dt>Issued</dt><dd>{{ rec.received_ts }} by {{ issuer or "bpcd" }}</dd>
+    <dt>Evidence</dt><dd>{{ a.evidence_count }} records up to checkpoint {{ a.checkpoint_size }}; {{ held }} under legal hold for this document</dd>
+    <dt>Manifest sha256</dt><dd><code>{{ a.manifest_sha256 }}</code></dd>
+    {% for name, digest in a.outputs | dictsort %}<dt>{{ name }} sha256</dt><dd><code>{{ digest }}</code></dd>{% endfor %}
+    {% if a.supersedes %}<dt>Supersedes</dt><dd><code>{{ a.supersedes }}</code></dd>{% endif %}
+    <dt>Ledger record</dt><dd><code>{{ project }}/{{ rec.seq }}</code> · <code>{{ rec.hash[:16] }}…</code></dd>
+  </dl>
+</section>
+{% endblock %}

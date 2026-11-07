@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Overview{% endblock %}
+{% block main %}
+<h1>Overview</h1>
+<p class="integrity">
+  {% if integrity %}
+  <span class="badge {{ 'satisfied' if integrity.signature_ok else 'failing' }}">{{ "verified" if integrity.signature_ok else "signature does not verify" }}</span>
+  checkpoint #{{ integrity.size }} · {{ integrity.time }}
+  · {% if integrity.tsa %}TSA timestamped{% else %}<span class="muted">no TSA timestamp</span>{% endif %}
+  · <span class="muted">witness copies are checked offline with <code>bpc verify --witness</code></span>
+  {% else %}
+  <span class="badge">no checkpoint yet</span> <span class="muted">The first checkpoint is signed on the next checkpoint run.</span>
+  {% endif %}
+</p>
+<section class="tiles">
+  <a class="tile" href="/gates"><span class="num">{{ my_gates | length }}</span><span>waiting on you</span></a>
+  <a class="tile" href="/gates"><span class="num">{{ open_gates | length }}</span><span>open gate{{ "" if open_gates | length == 1 else "s" }}</span></a>
+  <div class="tile"><span class="num">{{ gaps | length }}</span><span>control gap{{ "" if gaps | length == 1 else "s" }}</span></div>
+  <div class="tile"><span class="num">{{ projects | length }}</span><span>project{{ "" if projects | length == 1 else "s" }}</span></div>
+</section>
+<section class="card">
+  <h2>Projects</h2>
+  {% if projects %}
+  <table>
+    <thead><tr><th scope="col">Project</th><th scope="col">Posture</th><th scope="col" class="n">Records</th><th scope="col" class="n">Documents</th></tr></thead>
+    <tbody>
+    {% for p in projects %}
+      <tr>
+        <td><a href="/projects/{{ p.id }}">{{ p.name }}</a> <code>{{ p.id }}</code><br><span class="muted">{{ p.repos | join(", ") or "no repositories" }}</span></td>
+        <td>
+          <a class="posture" href="/projects/{{ p.id }}/controls">
+            <svg viewBox="0 0 {{ p.controls or 1 }} 1" preserveAspectRatio="none" role="img" aria-label="Controls for {{ p.name }}: {% for st, n, x in p.posture %}{{ n }} {{ st | replace('_', ' ') }}{{ ', ' if not loop.last }}{% endfor %}">
+              {% for st, n, x in p.posture %}<rect class="seg {{ st }}" x="{{ x }}" y="0" width="{{ n }}" height="1"></rect>{% endfor %}
+            </svg>
+          </a>
+          <span class="muted">{% for st, n, x in p.posture %}{{ n }} {{ st | replace("_", " ") }}{{ " · " if not loop.last }}{% endfor %}</span>
+        </td>
+        <td class="n">{{ p.size }}</td><td class="n">{{ p.docs }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>No projects yet. {% if user.has("admin") %}<a href="/connect">Connect a project</a>, or add one{% else %}An admin adds one here or{% endif %} with <code>bpcd project add</code>.</p>
+  {% endif %}
+</section>
+<section class="card">
+  <h2>Waiting on you</h2>
+  {% if my_gates %}
+  <ul class="list">
+    {% for g in my_gates %}<li><a href="/gates/{{ g.id }}">{{ g.title }}</a> <span class="muted">{{ g.project }} · asked {{ g.requested_ts }}</span></li>{% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">Nothing needs your decision.</p>
+  {% endif %}
+</section>
+<section class="card">
+  <h2>Gaps</h2>
+  {% if gaps %}
+  <table>
+    <thead><tr><th scope="col">Project</th><th scope="col">Control</th><th scope="col">Status</th><th scope="col">Detail</th></tr></thead>
+    <tbody>
+    {% for g in gaps %}
+      <tr><td><a href="/projects/{{ g.project.id }}/controls">{{ g.project.name }}</a></td>
+          <td><code>{{ g.result.control }}</code> {{ g.result.title }}</td>
+          <td><span class="badge {{ g.result.status }}">{{ g.result.status | replace("_", " ") }}</span></td>
+          <td>{{ g.result.detail }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">No failing or stale controls.</p>
+  {% endif %}
+</section>
+{% endblock %}

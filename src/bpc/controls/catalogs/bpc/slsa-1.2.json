@@ -1,0 +1,118 @@
+{
+ "catalog": {
+  "uuid": "239c02a1-f055-5bad-acd0-2f64b9727b1d",
+  "metadata": {
+   "title": "SLSA v1.2 levels: Build and Source tracks (summaries)",
+   "last-modified": "2026-10-24T00:00:00.000000Z",
+   "version": "1.2",
+   "oscal-version": "1.2.3",
+   "props": [
+    {
+     "name": "keywords",
+     "value": "slsa-1.2"
+    }
+   ],
+   "remarks": "Source: Supply-chain Levels for Software Artifacts (SLSA) specification v1.2, https://slsa.dev/spec/v1.2/.\n\nSLSA is a Linux Foundation project; the specification is published under an open licence that requires attribution. These are bulletproof-compliance's own summaries of each level; the specification is normative."
+  },
+  "groups": [
+   {
+    "id": "build",
+    "class": "group",
+    "title": "Build track",
+    "controls": [
+     {
+      "id": "build-l1",
+      "class": "requirement",
+      "title": "build-l1",
+      "parts": [
+       {
+        "id": "build-l1_smt",
+        "name": "statement",
+        "prose": "Provenance describing how the artifact was built exists and is distributed with it."
+       }
+      ]
+     },
+     {
+      "id": "build-l2",
+      "class": "requirement",
+      "title": "build-l2",
+      "parts": [
+       {
+        "id": "build-l2_smt",
+        "name": "statement",
+        "prose": "Builds run on a hosted build platform that generates and signs the provenance itself."
+       }
+      ]
+     },
+     {
+      "id": "build-l3",
+      "class": "requirement",
+      "title": "build-l3",
+      "parts": [
+       {
+        "id": "build-l3_smt",
+        "name": "statement",
+        "prose": "The build platform isolates builds from each other and keeps signing material out of reach of the build steps."
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "source",
+    "class": "group",
+    "title": "Source track",
+    "controls": [
+     {
+      "id": "source-l1",
+      "class": "requirement",
+      "title": "source-l1",
+      "parts": [
+       {
+        "id": "source-l1_smt",
+        "name": "statement",
+        "prose": "Source is kept in a version control system that identifies every revision."
+       }
+      ]
+     },
+     {
+      "id": "source-l2",
+      "class": "requirement",
+      "title": "source-l2",
+      "parts": [
+       {
+        "id": "source-l2_smt",
+        "name": "statement",
+        "prose": "Branch history is continuous and retained, and the system issues provenance for revisions."
+       }
+      ]
+     },
+     {
+      "id": "source-l3",
+      "class": "requirement",
+      "title": "source-l3",
+      "parts": [
+       {
+        "id": "source-l3_smt",
+        "name": "statement",
+        "prose": "The organisation's declared technical controls are enforced continuously on protected branches, with evidence."
+       }
+      ]
+     },
+     {
+      "id": "source-l4",
+      "class": "requirement",
+      "title": "source-l4",
+      "parts": [
+       {
+        "id": "source-l4_smt",
+        "name": "statement",
+        "prose": "Changes to protected branches need review and approval by a second trusted person."
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

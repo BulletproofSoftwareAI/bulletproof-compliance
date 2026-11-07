@@ -1,0 +1,49 @@
+# bpcd behind Caddy, which gets and renews the TLS certificate. From this directory:
+#   BPCD_DOMAIN=compliance.example.com docker compose up -d
+# First run: initialise the server once (see docs/deploy.md), then start it.
+#
+# bpcd shares Caddy's network namespace and listens on 127.0.0.1 only, so nothing but Caddy can
+# reach it, and it takes the client address from Caddy's X-Forwarded-For (--trusted-proxy).
+
+services:
+  caddy:
+    image: caddy@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f  # 2.11.7-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      BPCD_DOMAIN: ${BPCD_DOMAIN:?set BPCD_DOMAIN to the host name in bpcd's public_url}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  bpcd:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: bulletproof-compliance:0.1.0.dev8
+    restart: unless-stopped
+    network_mode: service:caddy
+    depends_on:
+      - caddy
+    command: ["serve", "--host", "127.0.0.1", "--port", "8740", "--trusted-proxy", "127.0.0.1"]
+    environment:
+      # Read-only GitHub token for the sync. Pass it from your secrets manager; never commit it.
+      BPC_GITHUB_TOKEN: ${BPC_GITHUB_TOKEN:-}
+    volumes:
+      - bpcd_data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  caddy_data:
+  caddy_config:
+  bpcd_data:

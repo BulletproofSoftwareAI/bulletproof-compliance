@@ -1,0 +1,20 @@
+bulletproof-compliance
+Copyright 2026 bulletproofsoftware-ai
+
+This product includes software developed by bulletproofsoftware-ai.
+
+Parts of this product are adapted from earlier bulletproofsoftware-ai repositories;
+see PROVENANCE.md for each file, its source commit and the changes made.
+
+This product includes NIST OSCAL catalogs (SP 800-218 SSDF v1.1, AI 100-1 AI RMF 1.0)
+and OSCAL 1.2.3 JSON schemas from the US National Institute of Standards and Technology,
+works of the US Government in the public domain, dedicated worldwide under CC0 1.0, and
+text extracted from NIST SP 800-218A and NIST AI 600-1, works of the US Government that
+are not subject to copyright in the United States.
+
+SOC 2 and the Trust Services Criteria are AICPA publications. ISO/IEC 27001 and
+ISO/IEC 42001 are publications of ISO and IEC. The NAIC Insurance Data Security Model
+Law is a publication of the National Association of Insurance Commissioners. 23 NYCRR
+Part 500 is a regulation of the New York State Department of Financial Services, and
+Regulation (EU) 2024/1689 is EU legislation. SLSA is a Linux Foundation project (https://slsa.dev). This product refers to their
+requirement identifiers only; its summaries are its own and do not reproduce their text.

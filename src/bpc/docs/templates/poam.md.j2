@@ -1,0 +1,100 @@
+{% macro cite(refs) %}{% for r in refs %}[^{{ r }}]{% endfor %}{% endmacro %}
+{% macro affects(rows) %}{% for f in rows %}{{ f.title | md }}: {{ f.requirements | map("md") | join(", ") }}{% if not loop.last %}; {% endif %}{% endfor %}{% endmacro %}
+# {{ m.title | md }}
+
+| | |
+|---|---|
+| Organisation | {{ m.org | md }} |
+| Project | {{ m.project_name | md }} (`{{ m.project }}`) |
+| Document | `{{ m.doc_id }}` version {{ m.version }}{% if m.supersedes %} (supersedes manifest `{{ m.supersedes | short }}`){% endif %} |
+| Evidence cut-off | ledger checkpoint {{ m.checkpoint.size }}, root `{{ m.checkpoint.root }}`, signed {{ m.checkpoint.time }} |
+{% if m.org_checkpoint %}
+| Organisation records | `bpc.org` checkpoint {{ m.org_checkpoint.size }}, root `{{ m.org_checkpoint.root }}` |
+{% endif %}
+| Controls | version {{ m.controls_version | md }} |
+
+> **{{ m.label }}**
+
+## About this plan
+
+- Every control that is failing or stale at the evidence cut-off is an open item. Controls are judged from ledger records inside the signed checkpoint, at the assurance levels each control's rule accepts.
+- A failing or stale control whose risk a second person accepted with MFA, until a date, is listed under accepted risks, not as an open item.
+- An item's id is derived from the ledger origin, the project and the control, so a weakness keeps its id from one version to the next.
+- The owner and due date of an item are set by a person in the portal with a fresh TOTP code (a `poam_assignment` record at *human_mfa*). Until then the item names the control's owner only as a proposal.
+
+## Summary
+
+| Open items | Unassigned | Overdue | Accepted risks | Closed{% if m.previous_version %} since version {{ m.previous_version }}{% endif %} |
+|---|---|---|---|---|
+| {{ m.summary.open }} | {{ m.summary.unassigned }} | {{ m.summary.overdue }} | {{ m.summary.accepted }} | {{ m.summary.closed }} |
+
+## Open items
+
+{% for it in m.open_items %}
+### {{ it.control | md }}: {{ it.title | md }}
+
+- **Item:** `{{ it.id }}`, open (the control is {{ it.control_status }})
+- **Weakness:** {{ it.detail | md }}
+{% if it.result_refs %}
+- **Evidence judged:** {{ cite(it.result_refs) }}
+{% endif %}
+{% if it.failing %}
+- **Failing items** ({{ it.failing_count }}{% if it.failing_count > it.failing | length %}, first {{ it.failing | length }} listed{% endif %}):
+{% for f in it.failing %}
+  - {{ f.repo | md }} #{{ f.pr }}: {{ f.failed | map("md") | join(", ") }} (merge record `{{ m.project }}/{{ f.merge_seq }}`){{ cite([f.ref]) }}{% if f.detail %}: {{ f.detail | md }}{% endif %}
+
+{% endfor %}
+{% endif %}
+{% if it.last_evidence %}
+- **Newest evidence:** received {{ it.last_evidence }}
+{% endif %}
+- **Affects:** {{ affects(it.affects) }}
+- **First detected:** {% if it.first_detected.ref %}version {{ it.first_detected.version }}, issued {{ it.first_detected.date }}{{ cite([it.first_detected.ref]) }}{% else %}this version, {{ it.first_detected.date }}{% endif %}
+
+{% if it.assignment %}
+- **Owner:** {{ it.assignment.owner | md }}, set by {{ it.assignment.set_by | md }} with MFA{{ cite([it.assignment.ref]) }}
+- **Due:** {{ it.assignment.due }}{% if it.assignment.overdue %} (overdue){% endif %}
+
+{% else %}
+- **Owner:** unassigned (proposed: {{ it.proposed_owner | md }})
+- **Due:** not set
+{% endif %}
+
+{% else %}
+No control is failing or stale at the evidence cut-off.
+
+{% endfor %}
+## Accepted risks
+
+{% for it in m.accepted %}
+### {{ it.control | md }}: {{ it.title | md }}
+
+- **Item:** `{{ it.id }}`, accepted risk
+- **Finding:** {{ it.detail | md }}{{ cite(it.result_refs) }}
+- **Acceptance:** approved by {{ it.acceptance.approved_by | md }} at the request of {{ it.acceptance.requested_by | md }}, risk owner {{ it.acceptance.owner | md }}, until {{ it.acceptance.expires | md }}{{ cite([it.acceptance.ref]) }}
+- **Reason:** {{ it.acceptance.reason | md }}
+- **Affects:** {{ affects(it.affects) }}
+
+{% else %}
+No risk acceptance is in effect.
+
+{% endfor %}
+## Closed items
+
+{% for it in m.closed %}
+- `{{ it.id }}`{% if it.control %} {{ it.control | md }}: {{ it.title | md }}{% endif %}. Listed as {{ it.was }} in version {{ it.previous_version }}{{ cite([it.previous_ref]) }}; the control is now **{{ it.control_status }}**. {{ it.detail | md }}{{ cite(it.result_refs) }}
+{% else %}
+{% if m.previous_version %}
+No item listed in version {{ m.previous_version }} has closed.
+{% else %}
+This is the first version, so no item can have closed.
+{% endif %}
+{% endfor %}
+
+## Evidence
+
+{{ assurance_note }}
+
+{% for e in m.evidence %}
+[^{{ ref(e.project, e.seq, m.project) }}]: Ledger record `{{ e.project }}/{{ e.seq }}`, `{{ e.type }}`, {{ e.assurance }}, received {{ e.received_ts }}, sha256 `{{ e.hash }}`.
+{% endfor %}

@@ -1,0 +1,426 @@
+"""bpcd: set up and run the central compliance server.
+
+    bpcd init --data-dir DIR --origin ORIGIN --org NAME --public-url URL --admin-email EMAIL
+    bpcd project add ID --name NAME [--repo owner/name ...]
+    bpcd token mint PROJECT --label LABEL
+    bpcd user add EMAIL --role ROLE [--role ROLE ...]
+    bpcd sync                      run the GitHub sync once
+    bpcd issue PROJECT REPO PR     issue an AI provenance record
+    bpcd report conformance PROJECT FRAMEWORK      issue a framework conformance report (e.g. nist-ssdf-1.1)
+    bpcd report change-pack PROJECT --from TS --to TS   issue the SOC 2 CC8.1 change-management pack
+    bpcd report sbom PROJECT REPO SHA              issue the SBOM/VEX bundle for one commit
+    bpcd report poam|overview|agents PROJECT       issue the POA&M, compliance overview or agent inventory
+    bpcd report ai-bom PROJECT [--from TS --to TS] issue the AI-BOM (CycloneDX)
+    bpcd hold list [PROJECT] | place PROJECT SEQ --holder H --reason R | release PROJECT SEQ --holder H
+    bpcd retention run [--dry-run] erase payloads older than retention_days (held ones are kept)
+    bpcd controls status PROJECT | export DIR   control results; OSCAL catalog + framework mappings
+    bpcd population PROJECT CONTROL --from TS --to TS [--out FILE]   every item a control applied to
+    bpcd sample PROJECT CONTROL --from TS --to TS --size N [--seed HEX]   draw and record a sample
+    bpcd export DEST.tar [--project P ...] [--with-documents] [--no-payloads]   auditor bundle for `bpc verify`
+    bpcd serve [--host H] [--port P]
+
+Passwords are read from the terminal, never from arguments. Every command
+takes --data-dir (default $BPCD_DATA_DIR).
+"""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import os
+import sys
+import time
+from pathlib import Path
+
+from ..core.ledger import LedgerError
+from ..core.signing import FileSigner
+from ..docs.base import DocumentError
+from ..docs.agents import issue_agent_inventory
+from ..docs.aibom import issue_ai_bom
+from ..docs.issue import issue_ai_provenance, issue_change_pack, issue_conformance
+from ..docs.overview import issue_overview
+from ..docs.poam import issue_poam
+from ..docs.sbom import issue_sbom_bundle
+from ..docs.pdf import macos_library_env, renderer_problem
+from ..docs.seal import create_seal
+from .auth import hash_password, new_totp_secret, totp_uri, verify_totp
+from .config import ConfigError, ServerConfig, SingleProcessError
+from .retention import run_retention
+from .store import ROLES, Store, StoreError
+
+MIN_PASSWORD = 12
+PDF_COMMANDS = frozenset({"serve", "issue", "report"})
+_REEXEC_GUARD = "BPCD_REEXECED"
+
+
+class CliError(Exception):
+    pass
+
+
+def init_server(cfg: ServerConfig, *, admin_email: str, password: str, totp_secret: bytes) -> None:
+    """Create the data directory, keys, seal and first admin. Refuses to touch an existing setup."""
+    if (cfg.data_dir / "bpcd.json").exists():
+        raise CliError(f"{cfg.data_dir} is already initialised")
+    if len(password) < MIN_PASSWORD:
+        raise CliError(f"password must be at least {MIN_PASSWORD} characters")
+    cfg.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(cfg.data_dir, 0o700)
+    cfg.keys_dir.mkdir(exist_ok=True, mode=0o700)
+    FileSigner.load_or_create(cfg.ledger_key)
+    create_seal(cfg.seal_key, cfg.seal_cert, org_name=cfg.org_name)
+    Store(cfg.store_db).add_user(admin_email, hash_password(password), totp_secret, {"admin"})
+    cfg.save()
+
+
+def _password(prompt: str = "Password") -> str:
+    first = getpass.getpass(f"{prompt} (at least {MIN_PASSWORD} characters, typing is hidden): ")
+    if getpass.getpass("Repeat it: ") != first:
+        raise CliError("the passwords did not match")
+    return first
+
+
+def _enrol_totp(email: str, issuer: str) -> bytes:
+    secret = new_totp_secret()
+    print("\nAdd this account to your authenticator app (paste the URI or its secret= value):\n")
+    print(f"  {totp_uri(secret, account=email, issuer=issuer)}\n")
+    for _ in range(3):
+        code = input("Enter the 6-digit code your app now shows: ").strip()
+        if verify_totp(secret, code, now=time.time(), last_step=None) is not None:
+            return secret
+        print("That code did not match; check the app's clock and try again.")
+    raise CliError("authenticator enrolment failed")
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="bpcd", description="Central compliance server")
+    ap.add_argument("--data-dir", default=os.environ.get("BPCD_DATA_DIR"), help="data directory")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("init", help="create a new server")
+    p.add_argument("--origin", required=True, help="ledger origin, e.g. compliance.acme.com/acme")
+    p.add_argument("--org", required=True, help="organisation name shown on documents")
+    p.add_argument("--public-url", required=True, help="https URL the server is reached at")
+    p.add_argument("--admin-email", required=True)
+
+    proj = sub.add_parser("project", help="manage projects").add_subparsers(dest="sub", required=True)
+    pa = proj.add_parser("add")
+    pa.add_argument("id")
+    pa.add_argument("--name", required=True)
+    pa.add_argument("--repo", action="append", default=[], help="GitHub owner/name (repeatable)")
+
+    tok = sub.add_parser("token", help="manage ingest tokens").add_subparsers(dest="sub", required=True)
+    tm = tok.add_parser("mint")
+    tm.add_argument("project")
+    tm.add_argument("--label", required=True)
+
+    usr = sub.add_parser("user", help="manage portal users").add_subparsers(dest="sub", required=True)
+    ua = usr.add_parser("add")
+    ua.add_argument("email")
+    ua.add_argument("--role", action="append", required=True, choices=sorted(ROLES))
+
+    sub.add_parser("sync", help="run the GitHub sync once")
+    iss = sub.add_parser("issue", help="issue an AI provenance record for a pull request")
+    iss.add_argument("project")
+    iss.add_argument("repo")
+    iss.add_argument("pr", type=int)
+    rep = sub.add_parser("report", help="issue a project report").add_subparsers(dest="sub", required=True)
+    rc = rep.add_parser("conformance", help="every requirement of one framework, judged from the controls")
+    rc.add_argument("project")
+    rc.add_argument("framework", help="framework id, e.g. nist-ssdf-1.1 (see `bpcd controls export`)")
+    rp = rep.add_parser("change-pack", help="SOC 2 CC8.1 change-management pack for a period that has ended")
+    rp.add_argument("project")
+    rp.add_argument("--from", dest="start", required=True, help="UTC, YYYY-MM-DDTHH:MM:SS.ffffffZ (inclusive)")
+    rp.add_argument("--to", dest="end", required=True, help="UTC, same form (exclusive)")
+    rs = rep.add_parser("sbom", help="SBOM/VEX bundle for one commit, from CI-verified uploads")
+    rs.add_argument("project")
+    rs.add_argument("repo")
+    rs.add_argument("sha")
+    for name, helptext in (("poam", "plan of action and milestones from failing and stale controls"),
+                           ("overview", "per-project compliance overview"),
+                           ("agents", "AI agent identity and permission inventory")):
+        rep.add_parser(name, help=helptext).add_argument("project")
+    ra = rep.add_parser("ai-bom", help="AI bill of materials (CycloneDX 1.7)")
+    ra.add_argument("project")
+    ra.add_argument("--from", dest="start", help="optional period start, UTC (inclusive)")
+    ra.add_argument("--to", dest="end", help="optional period end, UTC (exclusive)")
+
+    hold = sub.add_parser("hold", help="legal holds on evidence payloads").add_subparsers(dest="sub", required=True)
+    hl = hold.add_parser("list")
+    hl.add_argument("project", nargs="?")
+    for name in ("place", "release"):
+        hp = hold.add_parser(name)
+        hp.add_argument("project")
+        hp.add_argument("seq", type=int)
+        hp.add_argument("--holder", required=True, help="who holds it, e.g. litigation:case-114 or doc:<id>:v<n>")
+        if name == "place":
+            hp.add_argument("--reason", required=True)
+
+    ret = sub.add_parser("retention", help="payload retention").add_subparsers(dest="sub", required=True)
+    rr = ret.add_parser("run", help="erase payloads older than retention_days in bpcd.json")
+    rr.add_argument("--dry-run", action="store_true", help="list what would be erased")
+
+    ctl = sub.add_parser("controls", help="internal controls").add_subparsers(dest="sub", required=True)
+    cs = ctl.add_parser("status", help="evaluate the controls for a project now")
+    cs.add_argument("project")
+    ce = ctl.add_parser("export", help="write the controls as an OSCAL catalog plus one mapping per framework")
+    ce.add_argument("directory")
+
+    for name, helptext in (("population", "list every item a control applied to in a period (JSON)"),
+                           ("sample", "draw a reproducible sample from a control's population and record it")):
+        sp = sub.add_parser(name, help=helptext)
+        sp.add_argument("project")
+        sp.add_argument("control")
+        sp.add_argument("--from", dest="start", required=True, help="UTC, YYYY-MM-DDTHH:MM:SS.ffffffZ (inclusive)")
+        sp.add_argument("--to", dest="end", required=True, help="UTC, same form (exclusive)")
+        if name == "population":
+            sp.add_argument("--out", help="write JSON here instead of printing it")
+        else:
+            sp.add_argument("--size", type=int, required=True)
+            sp.add_argument("--seed", help="hex seed to repeat an earlier draw; random when omitted")
+
+    ex = sub.add_parser("export", help="write an auditor bundle that `bpc verify` checks offline")
+    ex.add_argument("dest", help="a .tar file or a directory")
+    ex.add_argument("--project", action="append", help="limit to these projects (repeatable; default all)")
+    ex.add_argument("--with-documents", action="store_true", help="include every issued document's files")
+    ex.add_argument("--no-payloads", action="store_true", help="leave evidence payloads out")
+
+    sv = sub.add_parser("serve", help="run the server (one process)")
+    sv.add_argument("--host", default="127.0.0.1")
+    sv.add_argument("--port", type=int, default=8740)
+    sv.add_argument("--trusted-proxy", action="append", default=[], metavar="IP",
+                    help="take the client address from X-Forwarded-For only on connections from this proxy "
+                         "(repeatable; without it forwarded headers are ignored)")
+
+    args = ap.parse_args(argv)
+    if not args.data_dir:
+        ap.error("--data-dir is required (or set BPCD_DATA_DIR)")
+    data_dir = Path(args.data_dir)
+    try:
+        if args.cmd == "init":
+            cfg = ServerConfig(data_dir=data_dir, origin=args.origin, org_name=args.org,
+                               public_url=args.public_url.rstrip("/"))
+            password = _password()
+            secret = _enrol_totp(args.admin_email, args.org)
+            init_server(cfg, admin_email=args.admin_email, password=password, totp_secret=secret)
+            print(f"Initialised {data_dir}. Back up {cfg.keys_dir}: it holds the ledger and seal keys.")
+            return 0
+        cfg = ServerConfig.load(data_dir)
+        if args.cmd in PDF_COMMANDS:
+            _ensure_pdf_renderer(reexec=argv is None)
+        return _run(cfg, args)
+    except (CliError, ConfigError, StoreError, SingleProcessError, LedgerError, ValueError) as exc:
+        print(f"bpcd: {exc}", file=sys.stderr)
+        return 1
+
+
+def _ensure_pdf_renderer(*, reexec: bool) -> None:
+    """Fail at startup, not on the first document, if PDFs cannot be rendered.
+
+    On macOS, re-run once through this interpreter with Homebrew's library path set:
+    SIP strips DYLD_* from the /bin/sh trampoline that launched us.
+    """
+    problem = renderer_problem()
+    if problem is None:
+        return
+    env = macos_library_env()
+    if reexec and env is not None and not os.environ.get(_REEXEC_GUARD):
+        env[_REEXEC_GUARD] = "1"
+        os.execve(sys.executable, [sys.executable, "-m", "bpc.server.cli", *sys.argv[1:]], env)
+    raise CliError(problem)
+
+
+def _run(cfg: ServerConfig, args: argparse.Namespace) -> int:
+    if args.cmd == "serve":
+        import uvicorn
+
+        from .app import create_app
+
+        # The sign-in throttle counts failures per client address, so behind a reverse proxy the real
+        # address must come from the proxy, and only from it: anyone else could forge the header.
+        uvicorn.run(create_app(cfg), host=args.host, port=args.port, workers=1,
+                    proxy_headers=bool(args.trusted_proxy), forwarded_allow_ips=args.trusted_proxy or None,
+                    server_header=False)
+        return 0
+    if args.cmd == "controls" and args.sub == "export":
+        _export_controls(cfg, Path(args.directory))
+        return 0
+    store = Store(cfg.store_db)
+    if args.cmd == "project":
+        store.add_project(args.id, args.name, args.repo)
+        print(f"Added project {args.id}")
+    elif args.cmd == "token":
+        token = store.mint_ingest_token(args.project, args.label)
+        print("Ingest token (shown once; store it in your secrets manager):")
+        print(token)
+    elif args.cmd == "user":
+        password = _password(f"Password for {args.email}")
+        secret = _enrol_totp(args.email, cfg.org_name)
+        store.add_user(args.email, hash_password(password), secret, set(args.role))
+        print(f"Added {args.email} with roles {', '.join(sorted(args.role))}")
+    elif args.cmd in ("sync", "issue", "report", "hold", "retention", "controls", "population", "sample", "export"):
+        from .app import open_services, run_sync_once, single_process_lock
+
+        with single_process_lock(cfg.lock_file):
+            svc = open_services(cfg)
+            if args.cmd == "sync":
+                if not cfg.github_token():
+                    raise CliError(f"set {cfg.github_token_env} to a read-only GitHub token first")
+                for rep in run_sync_once(svc):
+                    print(f"{rep.repos} repo, {rep.pulls} PRs: {rep.appended} new, {rep.replayed} unchanged, "
+                          f"{rep.conflicts} conflicts, {len(rep.errors)} errors")
+                    for err in rep.errors:
+                        print(f"  {err}")
+            elif args.cmd == "hold":
+                _hold(svc, args)
+            elif args.cmd == "retention":
+                _retention(svc, cfg, args)
+            elif args.cmd == "controls":
+                _controls_status(svc, args.project)
+            elif args.cmd in ("population", "sample"):
+                _sampling(svc, args)
+            elif args.cmd == "report":
+                _report(svc, cfg, args)
+            elif args.cmd == "export":
+                from ..core.bundle import export_bundle
+
+                dest = export_bundle(svc.ledger, args.dest, projects=args.project,
+                                     include_payloads=not args.no_payloads,
+                                     docs_dir=cfg.docs_dir if args.with_documents else None,
+                                     timestamps=svc.store.timestamps())
+                print(f"Wrote {dest}. Verify it offline with: bpc verify {dest} --anchor <pinned anchor key>")
+            else:
+                doc = issue_ai_provenance(svc.ledger, signer=svc.signer, seal=svc.seal, docs_dir=cfg.docs_dir,
+                                          project=args.project, repo=args.repo, pr=args.pr,
+                                          org_name=cfg.org_name, issued_by="bpcd-cli")
+                print(f"Issued {doc.doc_id} v{doc.version} in {doc.directory}")
+                for check, state in doc.manifest["checks"].items():
+                    print(f"  {check}: {state}")
+            svc.ledger.close()
+    return 0
+
+
+def _export_controls(cfg: ServerConfig, directory: Path) -> None:
+    from ..controls.engine import default_controls, load_controls
+    from ..controls.frameworks import FRAMEWORKS
+    from ..controls.oscal import CATALOG_FILE, controls_catalog, export_bytes, mapping_collection
+
+    cs = load_controls(cfg.controls_file) if cfg.controls_file else default_controls()
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / CATALOG_FILE).write_bytes(export_bytes(controls_catalog(cs)))
+    for fw in sorted(FRAMEWORKS):
+        if any(m["framework"] == fw for c in cs.controls for m in c.mappings):
+            (directory / f"bpc-mapping-{fw}.json").write_bytes(export_bytes(mapping_collection(cs, fw)))
+    print(f"Wrote {CATALOG_FILE} and the framework mappings to {directory}")
+
+
+def _controls_status(svc, project: str) -> None:  # type: ignore[no-untyped-def]
+    from ..controls.engine import evaluate
+
+    if svc.store.project(project) is None:
+        raise CliError(f"no project {project!r}")
+    for r in evaluate(svc.ledger, project, svc.controls):
+        print(f"{r.control:<12} {r.status:<13} {r.detail}")
+
+
+def _sampling(svc, args: argparse.Namespace) -> None:  # type: ignore[no-untyped-def]
+    import json
+
+    from ..controls.sampling import population, record_sample
+
+    control = svc.controls.get(args.control)
+    if control is None:
+        raise CliError(f"no control {args.control!r}")
+    if svc.store.project(args.project) is None:
+        raise CliError(f"no project {args.project!r}")
+    if args.cmd == "population":
+        items = population(svc.ledger, args.project, control, start=args.start, end=args.end)
+        body = json.dumps({"project": args.project, "control": control.id, "period_start": args.start,
+                           "period_end": args.end, "items": items}, indent=2, sort_keys=True) + "\n"
+        if args.out:
+            Path(args.out).write_text(body)
+            print(f"{len(items)} items written to {args.out}")
+        else:
+            print(body, end="")
+        return
+    try:
+        seed = bytes.fromhex(args.seed) if args.seed else None
+    except ValueError as exc:
+        raise CliError("--seed must be hex") from exc
+    rec, chosen = record_sample(svc.ledger, args.project, control, start=args.start, end=args.end, size=args.size,
+                                seed=seed, drawn_by=_operator())
+    a = rec["attrs"]
+    print(f"Sample of {len(chosen)} from {a['population_size']} recorded as {args.project}#{rec['seq']} "
+          f"(seed {a['seed']}, population sha256 {a['population_sha256'][:16]}…)")
+    for key in a["selected"]:
+        print(f"  {key}")
+
+
+def _report(svc, cfg: ServerConfig, args: argparse.Namespace) -> None:  # type: ignore[no-untyped-def]
+    project = svc.store.project(args.project)
+    if project is None:
+        raise CliError(f"no project {args.project!r}")
+    common = {"signer": svc.signer, "seal": svc.seal, "docs_dir": cfg.docs_dir, "project": args.project,
+              "org_name": cfg.org_name, "controls": svc.controls, "project_name": project["name"],
+              "issued_by": _operator()}
+    plain = {k: v for k, v in common.items() if k != "controls"}
+    try:
+        if args.sub == "conformance":
+            doc = issue_conformance(svc.ledger, framework=args.framework, **common)
+        elif args.sub == "change-pack":
+            doc = issue_change_pack(svc.ledger, start=args.start, end=args.end, **common)
+        elif args.sub == "sbom":
+            doc = issue_sbom_bundle(svc.ledger, repo=args.repo, sha=args.sha, **plain)
+        elif args.sub == "poam":
+            doc = issue_poam(svc.ledger, **common)
+        elif args.sub == "overview":
+            doc = issue_overview(svc.ledger, **common)
+        elif args.sub == "agents":
+            doc = issue_agent_inventory(svc.ledger, store=svc.store, **plain)
+        else:
+            if (args.start is None) != (args.end is None):
+                raise CliError("give both --from and --to, or neither")
+            period = {"start": args.start, "end": args.end} if args.start else None
+            doc = issue_ai_bom(svc.ledger, period=period, **plain)
+    except DocumentError as exc:
+        raise CliError(str(exc)) from exc
+    print(f"Issued {doc.manifest['doc_type']} {doc.doc_id} v{doc.version} in {doc.directory}")
+    counts: dict[str, int] = {}
+    for outcome in doc.manifest["checks"].values():
+        counts[outcome] = counts.get(outcome, 0) + 1
+    print("  " + ", ".join(f"{k}: {v}" for k, v in sorted(counts.items())))
+
+
+def _operator() -> str:
+    return f"bpcd-cli:{getpass.getuser()}"
+
+
+def _hold(svc, args: argparse.Namespace) -> None:  # type: ignore[no-untyped-def]
+    if args.sub == "list":
+        rows = svc.ledger.holds(args.project)
+        for h in rows:
+            print(f"{h['project']}#{h['seq']}  {h['holder']}  since {h['placed_ts']}  {h['reason']}")
+        print(f"{len(rows)} holds")
+    elif args.sub == "place":
+        res = svc.ledger.place_hold(args.project, args.seq, holder=args.holder, reason=args.reason, by=_operator())
+        print(f"{args.project}#{args.seq} " + ("already held by " if res is None else "now held by ") + args.holder)
+    else:
+        svc.ledger.release_hold(args.project, args.seq, holder=args.holder, by=_operator())
+        left = [h["holder"] for h in svc.ledger.holds(args.project) if h["seq"] == args.seq]
+        print(f"released {args.holder}; " + (f"still held by {', '.join(left)}" if left else "no holds remain"))
+
+
+def _retention(svc, cfg: ServerConfig, args: argparse.Namespace) -> None:  # type: ignore[no-untyped-def]
+    if cfg.retention_days < 1:
+        raise CliError("retention_days is 0 in bpcd.json (keep everything); set it to the policy's period first")
+    rep = run_retention(svc.ledger, [p["id"] for p in svc.store.projects()], days=cfg.retention_days,
+                        dry_run=args.dry_run)
+    verb = "would erase" if args.dry_run else "erased"
+    print(f"cut-off {rep.cutoff}: {verb} {len(rep.erased)} payloads, {rep.held} kept under legal hold")
+    for project, seq in rep.erased:
+        print(f"  {project}#{seq}")
+    for err in rep.errors:
+        print(f"  error: {err}")
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())

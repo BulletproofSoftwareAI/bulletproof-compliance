@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{ m.title }}</title>
+<style>{{ css | safe }}</style>
+</head>
+<body>
+{% macro cite(refs) %}{% for r in refs %}<a class="cite" href="#{{ r }}">{{ r }}</a>{% endfor %}{% endmacro %}
+{% macro affects(rows) %}{% for f in rows %}{{ f.title }}: {{ f.requirements | join(", ") }}{% if not loop.last %}<br>{% endif %}{% endfor %}{% endmacro %}
+<header>
+  <p class="org">{{ m.org }}</p>
+  <h1>{{ m.title }}</h1>
+  <p class="label">{{ m.label }}</p>
+  <dl class="meta">
+    <dt>Project</dt><dd>{{ m.project_name }} · <code>{{ m.project }}</code></dd>
+    <dt>Document</dt><dd><code>{{ m.doc_id }}</code> · version {{ m.version }}</dd>
+    <dt>Evidence cut-off</dt><dd>checkpoint {{ m.checkpoint.size }} · signed {{ m.checkpoint.time }}</dd>
+    <dt>Checkpoint root</dt><dd><code>{{ m.checkpoint.root }}</code></dd>
+    {% if m.org_checkpoint %}<dt>Organisation</dt><dd>bpc.org checkpoint {{ m.org_checkpoint.size }} · <code>{{ m.org_checkpoint.root | short }}</code></dd>{% endif %}
+    <dt>Controls</dt><dd>version {{ m.controls_version }}</dd>
+  </dl>
+</header>
+
+<section>
+  <h2>Summary</h2>
+  <table>
+    <thead><tr><th>Open items</th><th>Unassigned</th><th>Overdue</th><th>Accepted risks</th><th>Closed{% if m.previous_version %} since v{{ m.previous_version }}{% endif %}</th></tr></thead>
+    <tbody><tr><td class="state {{ 'not-satisfied' if m.summary.open else 'satisfied' }}">{{ m.summary.open }}</td><td>{{ m.summary.unassigned }}</td><td>{{ m.summary.overdue }}</td><td>{{ m.summary.accepted }}</td><td>{{ m.summary.closed }}</td></tr></tbody>
+  </table>
+  <p class="note">Owners and due dates are set by a person in the portal with a fresh TOTP code. Until then an item names the control's owner only as a proposal. Item ids stay the same from one version to the next.</p>
+</section>
+
+<section>
+  <h2>Open items</h2>
+  {% for it in m.open_items %}
+  <h3>{{ it.control }}: {{ it.title }}</h3>
+  <dl class="meta">
+    <dt>Item</dt><dd><code>{{ it.id }}</code> · open · control {{ it.control_status }}</dd>
+    <dt>Weakness</dt><dd>{{ it.detail }}</dd>
+    {% if it.result_refs %}<dt>Evidence judged</dt><dd>{{ cite(it.result_refs) }}</dd>{% endif %}
+    {% if it.failing %}<dt>Failing</dt><dd>{% for f in it.failing %}{{ f.repo }} #{{ f.pr }}: {{ f.failed | join(", ") }} {{ cite([f.ref]) }}{% if not loop.last %}<br>{% endif %}{% endfor %}{% if it.failing_count > it.failing | length %}<br>… {{ it.failing_count }} in total{% endif %}</dd>{% endif %}
+    <dt>Affects</dt><dd>{{ affects(it.affects) }}</dd>
+    <dt>First detected</dt><dd>{% if it.first_detected.ref %}version {{ it.first_detected.version }} · {{ it.first_detected.date }} {{ cite([it.first_detected.ref]) }}{% else %}this version · {{ it.first_detected.date }}{% endif %}</dd>
+    {% if it.assignment %}
+    <dt>Owner</dt><dd>{{ it.assignment.owner }} · set by {{ it.assignment.set_by }} with MFA {{ cite([it.assignment.ref]) }}</dd>
+    <dt>Due</dt><dd class="{{ 'state not-satisfied' if it.assignment.overdue else '' }}">{{ it.assignment.due }}{% if it.assignment.overdue %} (overdue){% endif %}</dd>
+    {% else %}
+    <dt>Owner</dt><dd>unassigned (proposed: {{ it.proposed_owner }})</dd>
+    <dt>Due</dt><dd>not set</dd>
+    {% endif %}
+  </dl>
+  {% else %}
+  <p>No control is failing or stale at the evidence cut-off.</p>
+  {% endfor %}
+</section>
+
+<section>
+  <h2>Accepted risks</h2>
+  {% for it in m.accepted %}
+  <h3>{{ it.control }}: {{ it.title }}</h3>
+  <dl class="meta">
+    <dt>Item</dt><dd><code>{{ it.id }}</code> · accepted risk</dd>
+    <dt>Finding</dt><dd>{{ it.detail }} {{ cite(it.result_refs) }}</dd>
+    <dt>Acceptance</dt><dd>approved by {{ it.acceptance.approved_by }} · requested by {{ it.acceptance.requested_by }} · owner {{ it.acceptance.owner }} · until {{ it.acceptance.expires }} {{ cite([it.acceptance.ref]) }}</dd>
+    <dt>Reason</dt><dd>{{ it.acceptance.reason }}</dd>
+    <dt>Affects</dt><dd>{{ affects(it.affects) }}</dd>
+  </dl>
+  {% else %}
+  <p>No risk acceptance is in effect.</p>
+  {% endfor %}
+</section>
+
+<section>
+  <h2>Closed items</h2>
+  {% if m.closed %}
+  <table>
+    <thead><tr><th>Item</th><th>Control</th><th>Was</th><th>Now</th></tr></thead>
+    <tbody>
+    {% for it in m.closed %}
+      <tr><td><code>{{ it.id }}</code></td><td>{{ it.control or "" }}{% if it.title %}: {{ it.title }}{% endif %}</td><td>{{ it.was }} in v{{ it.previous_version }} {{ cite([it.previous_ref]) }}</td><td class="state satisfied">{{ it.control_status }} {{ cite(it.result_refs) }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% elif m.previous_version %}
+  <p>No item listed in version {{ m.previous_version }} has closed.</p>
+  {% else %}
+  <p>This is the first version, so no item can have closed.</p>
+  {% endif %}
+</section>
+
+<section class="evidence">
+  <h2>Evidence</h2>
+  <p class="note">Assurance: platform_verified = read from GitHub by bpcd · ci_verified = GitHub Actions OIDC · human_mfa = decided with a fresh TOTP code · system = bpcd · declared = the developer's or agent's own tooling.</p>
+  <ol>
+  {% for e in m.evidence %}
+    {% set r = ref(e.project, e.seq, m.project) %}
+    <li id="{{ r }}"><span class="seq">{{ r }}</span> {{ e.project }}/{{ e.seq }} · {{ e.type }} · {{ e.assurance }} · received {{ e.received_ts }}<br><code>{{ e.hash }}</code></li>
+  {% endfor %}
+  </ol>
+</section>
+</body>
+</html>

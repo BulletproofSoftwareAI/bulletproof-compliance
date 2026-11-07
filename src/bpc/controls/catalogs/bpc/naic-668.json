@@ -1,0 +1,166 @@
+{
+ "catalog": {
+  "uuid": "76acce58-bbd4-560d-a7ee-e767cc00b6a7",
+  "metadata": {
+   "title": "NAIC Insurance Data Security Model Law (#668): sections (summaries)",
+   "last-modified": "2026-10-24T00:00:00.000000Z",
+   "version": "Model #668, 2017",
+   "oscal-version": "1.2.3",
+   "props": [
+    {
+     "name": "keywords",
+     "value": "naic-668"
+    }
+   ],
+   "remarks": "Source: National Association of Insurance Commissioners, Insurance Data Security Model Law (MO-668), https://content.naic.org/sites/default/files/model-law-668.pdf.\n\nSection numbers refer to NAIC Model #668 (catalog ids prefix them with sec- because OSCAL ids must start with a letter); states adopt the model with their own changes. The summaries are bulletproof-compliance's own wording and are not legal advice."
+  },
+  "groups": [
+   {
+    "id": "sec-4",
+    "class": "group",
+    "title": "Information security program",
+    "controls": [
+     {
+      "id": "sec-4.A",
+      "class": "requirement",
+      "title": "sec-4.A",
+      "parts": [
+       {
+        "id": "sec-4.A_smt",
+        "name": "statement",
+        "prose": "The licensee implements a written information security program suited to its size, complexity and the sensitivity of the information it holds."
+       }
+      ]
+     },
+     {
+      "id": "sec-4.B",
+      "class": "requirement",
+      "title": "sec-4.B",
+      "parts": [
+       {
+        "id": "sec-4.B_smt",
+        "name": "statement",
+        "prose": "The program protects nonpublic information and information systems and covers retention and disposal."
+       }
+      ]
+     },
+     {
+      "id": "sec-4.C",
+      "class": "requirement",
+      "title": "sec-4.C",
+      "parts": [
+       {
+        "id": "sec-4.C_smt",
+        "name": "statement",
+        "prose": "Risks to nonpublic information are identified and assessed, including from third parties."
+       }
+      ]
+     },
+     {
+      "id": "sec-4.D",
+      "class": "requirement",
+      "title": "sec-4.D",
+      "parts": [
+       {
+        "id": "sec-4.D_smt",
+        "name": "statement",
+        "prose": "Safeguards are designed to manage the assessed risks, including access controls, secure development, monitoring, testing and training."
+       }
+      ]
+     },
+     {
+      "id": "sec-4.E",
+      "class": "requirement",
+      "title": "sec-4.E",
+      "parts": [
+       {
+        "id": "sec-4.E_smt",
+        "name": "statement",
+        "prose": "The board, or a committee, oversees the program and receives regular reports on it."
+       }
+      ]
+     },
+     {
+      "id": "sec-4.F",
+      "class": "requirement",
+      "title": "sec-4.F",
+      "parts": [
+       {
+        "id": "sec-4.F_smt",
+        "name": "statement",
+        "prose": "Third-party service providers are overseen and required to protect information."
+       }
+      ]
+     },
+     {
+      "id": "sec-4.G",
+      "class": "requirement",
+      "title": "sec-4.G",
+      "parts": [
+       {
+        "id": "sec-4.G_smt",
+        "name": "statement",
+        "prose": "The program is monitored and adjusted as technology, threats and the business change."
+       }
+      ]
+     },
+     {
+      "id": "sec-4.H",
+      "class": "requirement",
+      "title": "sec-4.H",
+      "parts": [
+       {
+        "id": "sec-4.H_smt",
+        "name": "statement",
+        "prose": "A written incident response plan covers cybersecurity events."
+       }
+      ]
+     },
+     {
+      "id": "sec-4.I",
+      "class": "requirement",
+      "title": "sec-4.I",
+      "parts": [
+       {
+        "id": "sec-4.I_smt",
+        "name": "statement",
+        "prose": "The licensee certifies compliance to the commissioner every year."
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "sec-5-6",
+    "class": "group",
+    "title": "Cybersecurity events",
+    "controls": [
+     {
+      "id": "sec-5",
+      "class": "requirement",
+      "title": "sec-5",
+      "parts": [
+       {
+        "id": "sec-5_smt",
+        "name": "statement",
+        "prose": "A suspected cybersecurity event is investigated promptly and records are kept."
+       }
+      ]
+     },
+     {
+      "id": "sec-6",
+      "class": "requirement",
+      "title": "sec-6",
+      "parts": [
+       {
+        "id": "sec-6_smt",
+        "name": "statement",
+        "prose": "The commissioner, and consumers where required, are notified of cybersecurity events."
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{ m.title }}</title>
+<style>{{ css | safe }}</style>
+</head>
+<body>
+{% macro cite(refs) %}{% for r in refs %}<a class="cite" href="#{{ r }}">{{ r }}</a>{% endfor %}{% endmacro %}
+<header>
+  <p class="org">{{ m.org }}</p>
+  <h1>{{ m.title }}</h1>
+  <p class="label">{{ m.label }}</p>
+  <dl class="meta">
+    <dt>Project</dt><dd>{{ m.project_name }} · <code>{{ m.project }}</code></dd>
+    <dt>Subject</dt><dd>{{ m.subject.repo }} at <code>{{ m.subject.sha }}</code></dd>
+    <dt>Document</dt><dd><code>{{ m.doc_id }}</code> · version {{ m.version }}</dd>
+    <dt>Evidence cut-off</dt><dd>checkpoint {{ m.checkpoint.size }} · signed {{ m.checkpoint.time }}</dd>
+    <dt>Checkpoint root</dt><dd><code>{{ m.checkpoint.root }}</code></dd>
+  </dl>
+</header>
+
+<section>
+  <h2>SBOMs</h2>
+  <p class="note">Only SBOMs uploaded by GitHub Actions with an OIDC token naming this repository and commit (ci_verified) are included, each passed through unchanged. This tool has not checked that an SBOM is complete or accurate.</p>
+  {% for s in m.sboms %}
+  <h3>{{ s.label }} {{ cite([s.ref]) }}</h3>
+  <dl class="meta">
+    {% if s.status == "present" %}
+    <dt>File</dt><dd><code>{{ s.output }}</code> · {{ s.size }} bytes, unchanged</dd>
+    <dt>sha256</dt><dd><code>{{ s.sha256 }}</code></dd>
+    {% if s.format == "unknown" %}
+    <dt>Format</dt><dd>not recognised as CycloneDX JSON or SPDX JSON; passed through unread</dd>
+    {% else %}
+    <dt>Format</dt><dd>{{ s.format_name }} {{ s.spec_version or "(spec version not stated)" }}</dd>
+    <dt>Produced by</dt><dd>{{ s.tools | join(", ") if s.tools else "not stated in the file" }}</dd>
+    <dt>Components</dt><dd>{{ s.component_count }}</dd>
+    {% endif %}
+    {% elif s.status == "erased" %}
+    <dt>Payload</dt><dd>erased from the ledger{% if s.erasure_ref %} {{ cite([s.erasure_ref]) }}{% endif %}; not in this bundle and cannot be reproduced</dd>
+    {% else %}
+    <dt>Payload</dt><dd>none uploaded with this record</dd>
+    {% endif %}
+    <dt>Uploaded by</dt><dd>{{ s.workflow_ref or "(workflow not named in the token)" }}{% if s.run_id %} · run {{ s.run_id }}{% endif %} · received {{ s.received_ts }}</dd>
+  </dl>
+  {% if s.top %}
+  <table>
+    <thead><tr><th>Top-level component</th><th>Version</th></tr></thead>
+    <tbody>
+    {% for c in s.top[:m.max_listed] %}
+      <tr><td>{{ c.name or "(no name)" }}</td><td>{{ c.version or "" }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if s.top | length > m.max_listed %}<p class="note">{{ s.top | length }} top-level components; the first {{ m.max_listed }} are listed.</p>{% endif %}
+  {% endif %}
+  {% endfor %}
+</section>
+
+<section>
+  <h2>Vulnerability analysis (VEX)</h2>
+  {% if m.vex.statements %}
+  <p>{{ m.vex.output }} (OpenVEX v0.2.0): {{ m.vex.statements | length }} statement(s), each restating the supplier's own CycloneDX analysis.</p>
+  <table>
+    <thead><tr><th>Vulnerability</th><th>Product</th><th>Status</th><th>Justification</th><th>Source</th></tr></thead>
+    <tbody>
+    {% for s in m.vex.statements %}
+      <tr><td>{{ s.vuln }}</td><td>{{ s.product }}</td><td>{{ s.statement.status }}</td><td>{{ s.statement.get("justification", "") }}</td><td>{{ s.sbom }} {{ cite([s.ref]) }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% elif m.vex.with_state %}
+  <p>No VEX statement could be made from the {{ m.vex.with_state }} analysed vulnerabilities. This bundle contains no VEX document.</p>
+  {% else %}
+  <p>No vulnerability analysis was supplied{% if m.vex.listed %}: the SBOMs list {{ m.vex.listed }} vulnerabilities, none with an analysis state{% endif %}. This bundle contains no VEX document.</p>
+  {% endif %}
+  {% if m.vex.skipped %}<ul>{% for w in m.vex.skipped %}<li>{{ w }}</li>{% endfor %}</ul>{% endif %}
+</section>
+
+<section class="evidence">
+  <h2>Evidence</h2>
+  <ol>
+  {% for e in m.evidence %}
+    {% set r = ref(e.project, e.seq, m.project) %}
+    <li id="{{ r }}"><span class="seq">{{ r }}</span> {{ e.project }}/{{ e.seq }} · {{ e.type }} · {{ e.assurance }} · received {{ e.received_ts }}<br><code>{{ e.hash }}</code></li>
+  {% endfor %}
+  </ol>
+</section>
+</body>
+</html>

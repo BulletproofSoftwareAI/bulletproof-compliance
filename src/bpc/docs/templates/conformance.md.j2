@@ -1,0 +1,76 @@
+{% macro cite(refs) %}{% for r in refs %}[^{{ r }}]{% endfor %}{% endmacro %}
+# {{ m.title | md }}
+
+| | |
+|---|---|
+| Organisation | {{ m.org | md }} |
+| Project | {{ m.project_name | md }} (`{{ m.project }}`) |
+| Document | `{{ m.doc_id }}` version {{ m.version }}{% if m.supersedes %} (supersedes manifest `{{ m.supersedes | short }}`){% endif %} |
+| Evidence cut-off | ledger checkpoint {{ m.checkpoint.size }}, root `{{ m.checkpoint.root }}`, signed {{ m.checkpoint.time }} |
+{% if m.org_checkpoint %}
+| Organisation records | `bpc.org` checkpoint {{ m.org_checkpoint.size }}, root `{{ m.org_checkpoint.root }}` |
+{% endif %}
+| Framework catalog | {{ m.framework.title | md }}, sha256 `{{ m.framework.sha256 }}` |
+| Controls | version {{ m.controls_version | md }} |
+
+> **{{ m.label }}**
+
+## About this report
+
+{% for n in m.notes %}
+- {{ n }}
+{% endfor %}
+- Controls are judged at the evidence cut-off, from ledger records inside the signed checkpoint, at the assurance levels each control's rule accepts. Every statement cites the records it rests on.
+- Catalog source: {{ m.framework.source | md }}. {{ m.framework.rights | md }}.
+
+## Summary
+
+| Status | Requirements | Meaning |
+|---|---|---|
+{% for status, n in m.summary %}
+| **{{ status }}** | {{ n }} | {{ m.status_text[status] }} |
+{% endfor %}
+| total | {{ m.total }} | |
+
+## Requirements
+
+{% for g in m.groups %}
+{% if g.title %}
+### {{ g.title | md }}
+
+{% endif %}
+| Requirement | Status | Controls | Text |
+|---|---|---|---|
+{% for r in g.requirements %}
+| {{ r.id | md }} | **{{ r.status }}** | {% for c in r.controls %}{{ c.control | md }} ({{ c.status }}){{ cite(c.refs) }}{% if not loop.last %}; {% endif %}{% else %}none{% endfor %} | {{ r.text | md }} |
+{% endfor %}
+
+{% endfor %}
+## Controls
+
+{% for c in m.controls %}
+### {{ c.id | md }}: {{ c.title | md }}
+
+- **Result:** **{{ c.status }}**. {{ c.detail | md }}{{ cite(c.refs) }}
+- **Owner:** {{ c.owner | md }}; **frequency:** {{ c.frequency | md }}
+{% if c.last_evidence %}
+- **Newest evidence:** received {{ c.last_evidence }}
+{% endif %}
+- **Procedure:** {{ c.procedure | md }}
+- **Addresses:** {{ c.requirements | map("md") | join(", ") }}
+{% if c.failing %}
+- **Failing items** ({{ c.failing_count }}{% if c.failing_count > c.failing | length %}, first {{ c.failing | length }} listed{% endif %}):
+{% for f in c.failing %}
+  - {{ f.repo | md }} #{{ f.pr }}: {{ f.failed | map("md") | join(", ") }} (merge record `{{ m.project }}/{{ f.merge_seq }}`){% if f.get("detail") %}: {{ f.detail | md }}{% endif %}
+
+{% endfor %}
+{% endif %}
+
+{% endfor %}
+## Evidence
+
+{{ assurance_note }}
+
+{% for e in m.evidence %}
+[^{{ ref(e.project, e.seq, m.project) }}]: Ledger record `{{ e.project }}/{{ e.seq }}`, `{{ e.type }}`, {{ e.assurance }}, received {{ e.received_ts }}, sha256 `{{ e.hash }}`.
+{% endfor %}

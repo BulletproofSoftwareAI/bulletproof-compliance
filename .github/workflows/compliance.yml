@@ -1,0 +1,78 @@
+# This repository's own compliance evidence, sent to its bpcd with the run's GitHub OIDC token (ci_verified).
+# Needs two repository variables: BPC_SERVER (the bpcd URL) and BPC_PROJECT (the project this repository
+# is connected to). Until BPC_SERVER is set the tests, image, SBOM and scan still run; only sending the
+# evidence is skipped. On the server, `bpcd report sbom`, `bpcd report conformance PROJECT nist-ssdf-1.1`
+# and the portal then issue the product's own SBOM/VEX bundle and SSDF report from this evidence.
+name: compliance
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: compliance-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  SYFT: anchore/syft@sha256:4cc92b64ca74ffca4c94d4c8fcc01f217731375300be14d0b6eeb2e82eaa110a   # 1.55.0
+  GRYPE: anchore/grype@sha256:621d56d1d68106b787022c81546f7e0a36202a25d1239f0c20195fab8c16f7ea  # 0.121.0
+jobs:
+  tests:
+    # Fork pull requests get no OIDC token, so they run the tests without sending evidence.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0
+          pip install -c deploy/constraints.txt -e ".[server,mcp,dev]"
+      - name: Test
+        id: test
+        run: pytest -q -p no:cacheprovider --junitxml=junit.xml
+      - uses: ./action/ingest
+        if: always() && vars.BPC_SERVER != '' && steps.test.outcome != 'skipped' && github.event.pull_request.head.repo.fork != true
+        with:
+          server: ${{ vars.BPC_SERVER }}
+          project: ${{ vars.BPC_PROJECT }}
+          type: test_run
+          name: pytest
+          status: ${{ steps.test.outcome == 'success' && 'passed' || 'failed' }}
+          file: junit.xml
+
+  image:
+    runs-on: ubuntu-latest
+    if: github.event.pull_request.head.repo.fork != true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the bpcd image
+        run: docker build -f deploy/Dockerfile -t bulletproof-compliance:ci .
+      - name: SBOM of the image (CycloneDX 1.7)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$SYFT" bulletproof-compliance:ci \
+            -o cyclonedx-json@1.7 -q > sbom.cdx.json
+      - name: Scan the SBOM
+        id: scan
+        run: |
+          docker run --rm -v "$PWD":/w "$GRYPE" sbom:/w/sbom.cdx.json -o sarif -q > grype.sarif
+          docker run --rm -v "$PWD":/w "$GRYPE" sbom:/w/sbom.cdx.json -q --only-fixed --fail-on high
+      - uses: ./action/ingest
+        if: vars.BPC_SERVER != ''
+        with:
+          server: ${{ vars.BPC_SERVER }}
+          project: ${{ vars.BPC_PROJECT }}
+          type: sbom
+          name: syft
+          file: sbom.cdx.json
+      - uses: ./action/ingest
+        if: always() && vars.BPC_SERVER != '' && steps.scan.outcome != 'skipped'
+        with:
+          server: ${{ vars.BPC_SERVER }}
+          project: ${{ vars.BPC_PROJECT }}
+          type: scan
+          name: grype
+          status: ${{ steps.scan.outcome == 'success' && 'passed' || 'failed' }}
+          file: grype.sarif

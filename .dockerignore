@@ -1,0 +1,10 @@
+# Only pyproject.toml, README.md, LICENSE, NOTICE, src/ and deploy/constraints.txt go into the image.
+*
+!pyproject.toml
+!README.md
+!LICENSE
+!NOTICE
+!src/
+!deploy/constraints.txt
+**/__pycache__
+**/*.py[cod]

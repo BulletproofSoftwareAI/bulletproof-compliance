@@ -1,0 +1,458 @@
+"""bpcd: the central compliance server.
+
+One process. The ledger, background jobs and session store assume a single
+writer, so startup takes an exclusive lock on the data directory and refuses
+to run a second copy (for example under `uvicorn --workers 2`).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import binascii
+import contextlib
+import fcntl
+import json
+import logging
+import os
+import threading
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, Response
+from starlette.concurrency import run_in_threadpool
+
+from ..controls.engine import ControlSet, default_controls, evaluate, load_controls, requirement_status
+from ..controls.frameworks import FRAMEWORKS
+from ..core.ledger import IdempotencyConflict, Ledger
+from ..core.signing import FileSigner, Signer, public_jwk
+from ..core.merkle import consistency_proof
+from ..docs.issue import Seal, issued_documents, output_path
+from .config import ServerConfig, SingleProcessError
+from .github import GitHubSync, SyncReport
+from .headers import SecurityHeadersMiddleware
+from .auth import hash_token
+from .oidc import GitHubOidc, OidcError, ci_attrs
+from .ratelimit import TokenBucket, retry_after_header
+from .retention import RetentionReport, run_retention
+from .store import Store
+from .trust import CREDENTIALS, TrustError, authorise
+from .tsa import TsaError, http_stamper, timestamp
+from .tsa import verify as verify_timestamp
+
+log = logging.getLogger("bpcd")
+
+INGEST_FIELDS = frozenset({"type", "idempotency_key", "actor", "classification", "client_ts", "attrs",
+                           "payload_b64"})
+SERVER_SET_FIELDS = frozenset({"assurance", "actor_kind"})
+MAX_GATE_TITLE = 200
+
+
+__all__ = ["SingleProcessError", "create_app", "open_services", "run_sync_once", "single_process_lock"]
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, message: str, headers: dict[str, str] | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+        self.headers = headers
+
+
+@dataclass
+class Services:
+    cfg: ServerConfig
+    ledger: Ledger
+    store: Store
+    signer: Signer
+    seal: Seal
+    oidc: GitHubOidc
+    github_client_factory: Any = None
+    tsa_stamper: Any = None
+    controls: ControlSet | None = None
+    ingest_limiter: TokenBucket | None = None
+    issue_lock: threading.Lock = field(default_factory=threading.Lock)
+    last_sync: dict[str, Any] = field(default_factory=dict)
+
+
+def open_services(cfg: ServerConfig, *, oidc: GitHubOidc | None = None,
+                  github_client_factory: Any = None, tsa_stamper: Any = None) -> Services:
+    signer = FileSigner.load_or_create(cfg.ledger_key)
+    return Services(
+        cfg=cfg,
+        ledger=Ledger(cfg.ledger_db, cfg.blob_dir, signer=signer, origin=cfg.origin),
+        store=Store(cfg.store_db),
+        signer=signer,
+        seal=Seal(cfg.seal_key, cfg.seal_cert),
+        oidc=oidc or GitHubOidc(cfg.oidc_audience),
+        github_client_factory=github_client_factory,
+        tsa_stamper=tsa_stamper if tsa_stamper is not None else (http_stamper(cfg.tsa_url) if cfg.tsa_url else None),
+        controls=load_controls(cfg.controls_file) if cfg.controls_file else default_controls(),
+        ingest_limiter=TokenBucket(rate_per_s=cfg.ingest_rate_per_min / 60, burst=max(1, cfg.ingest_burst))
+        if cfg.ingest_rate_per_min > 0 else None,
+    )
+
+
+def latest_global(ledger: Ledger) -> dict[str, Any] | None:
+    cps = [c for c in ledger.checkpoints() if c["kind"] == "global"]
+    return max(cps, key=lambda c: c["size"]) if cps else None
+
+
+def stamp_latest(svc: Services) -> bool:
+    """Get an RFC 3161 token for the newest global checkpoint if it has none. True if one was stored."""
+    cp = latest_global(svc.ledger)
+    if svc.tsa_stamper is None or cp is None or svc.store.timestamp_for(cp["size"]) is not None:
+        return False
+    note = cp["note"].encode("utf-8")
+    token = timestamp(note, stamper=svc.tsa_stamper)
+    status = verify_timestamp(token, note)  # imprint and signature; trust is the auditor's call
+    if not (status.intact and status.valid):
+        raise TsaError("the TSA returned a token that does not verify")
+    svc.store.add_timestamp(cp["size"], cp["root"], token, gen_time=status.gen_time, tsa=status.tsa)
+    return True
+
+
+def checkpoint_job(svc: Services) -> None:
+    svc.ledger.checkpoint()
+    try:
+        stamp_latest(svc)
+    except TsaError:
+        log.exception("timestamping the global checkpoint failed; it stays unstamped and is retried")
+
+
+@contextlib.contextmanager
+def single_process_lock(path: Path):  # type: ignore[no-untyped-def]
+    if int(os.environ.get("WEB_CONCURRENCY", "1")) > 1:
+        raise SingleProcessError("bpcd runs as exactly one worker; unset WEB_CONCURRENCY or set it to 1")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise SingleProcessError(f"another bpcd process holds {path}; bpcd runs as exactly one worker") from exc
+        os.ftruncate(fd, 0)
+        os.write(fd, str(os.getpid()).encode())
+        yield
+    finally:
+        os.close(fd)
+
+
+# ── background jobs ──────────────────────────────────────────────────────────
+
+
+def run_sync_once(svc: Services) -> list[SyncReport]:
+    factory = svc.github_client_factory
+    if factory is None:
+        token = svc.cfg.github_token()
+        if not token:
+            return []
+        import httpx
+
+        def factory():  # type: ignore[no-untyped-def]
+            return httpx.Client(headers={"Authorization": f"Bearer {token}"}, timeout=20, follow_redirects=False)
+    reports = []
+    with factory() as client:
+        sync = GitHubSync(svc.ledger, client=client, api=svc.cfg.github_api)
+        for project in svc.store.projects():
+            for repo in project["repos"]:
+                rep = SyncReport()
+                try:
+                    sync.sync_repo(project["id"], repo, rep)
+                except Exception as exc:  # one repo failing must not stop the others
+                    rep.errors.append(f"{repo}: {type(exc).__name__}: {exc}")
+                reports.append(rep)
+                svc.last_sync[repo] = {"appended": rep.appended, "errors": rep.errors[:5]}
+    return reports
+
+
+def retention_job(svc: Services) -> RetentionReport:
+    projects = [p["id"] for p in svc.store.projects()]
+    report = run_retention(svc.ledger, projects, days=svc.cfg.retention_days)
+    if report.erased or report.errors:
+        log.info("retention: erased %d payloads (cut-off %s), %d kept under hold, %d errors",
+                 len(report.erased), report.cutoff, report.held, len(report.errors))
+    return report
+
+
+async def _every(seconds: int, fn, name: str) -> None:  # type: ignore[no-untyped-def]
+    while True:
+        try:
+            await run_in_threadpool(fn)
+        except Exception:
+            log.exception("job %s failed", name)
+        await asyncio.sleep(seconds)
+
+
+# ── ingest ───────────────────────────────────────────────────────────────────
+
+
+async def _read_json(request: Request, limit: int) -> dict[str, Any]:
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > limit:
+        raise ApiError(413, f"request body over {limit} bytes")
+    chunks, size = [], 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > limit:
+            raise ApiError(413, f"request body over {limit} bytes")
+        chunks.append(chunk)
+    try:
+        body = json.loads(b"".join(chunks))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise ApiError(422, "body must be JSON") from exc
+    if not isinstance(body, dict):
+        raise ApiError(422, "body must be a JSON object")
+    return body
+
+
+def _credential(svc: Services, request: Request, project: str) -> tuple[str, dict[str, Any] | None]:
+    """Return (credential class, OIDC claims or None) for the request, checked against the project."""
+    auth = request.headers.get("authorization", "")
+    scheme, _, token = auth.partition(" ")
+    if scheme.lower() != "bearer" or not token:
+        raise ApiError(401, "missing bearer credential")
+    if token.startswith("bpci_"):
+        owner = svc.store.project_for_ingest_token(token)
+        if owner is None:
+            raise ApiError(401, "unknown or revoked ingest token")
+        if owner != project:
+            raise ApiError(403, "this ingest token belongs to a different project")
+        return "ingest", None
+    if token.count(".") == 2:
+        try:
+            claims = svc.oidc.verify(token)
+        except OidcError as exc:
+            raise ApiError(401, f"GitHub OIDC token rejected: {exc}") from exc
+        owner = svc.store.project_for_repo(claims["repository"])
+        if owner != project:
+            raise ApiError(403, f"repository {claims['repository']} is not connected to project {project}")
+        return "github_oidc", claims
+    raise ApiError(401, "unrecognised credential")
+
+
+def _rate_limit(svc: Services, request: Request, project: str, credential: str,
+                claims: dict[str, Any] | None) -> None:
+    """Spend a token from this credential's bucket; only authenticated callers reach it."""
+    if svc.ingest_limiter is None:
+        return
+    if credential == "ingest":
+        key = "ingest:" + hash_token(request.headers["authorization"].partition(" ")[2])
+    else:
+        key = f"oidc:{project}:{(claims or {}).get('repository')}"
+    wait = svc.ingest_limiter.take(key)
+    if wait is not None:
+        raise ApiError(429, "ingest rate limit reached for this credential; retry later",
+                       headers={"Retry-After": retry_after_header(wait)})
+
+
+def ingest(svc: Services, project: str, credential: str, claims: dict[str, Any] | None,
+           body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    forced = SERVER_SET_FIELDS & set(body)
+    if forced:
+        raise ApiError(403, f"{', '.join(sorted(forced))} cannot be supplied: the server sets them from your credential")
+    unknown = set(body) - INGEST_FIELDS
+    if unknown:
+        raise ApiError(422, f"unknown fields: {sorted(unknown)}")
+    rtype = body.get("type")
+    if type(rtype) is not str:
+        raise ApiError(422, "type must be a string")
+    try:
+        assurance = authorise(credential, rtype)
+    except TrustError as exc:
+        raise ApiError(403, str(exc)) from exc
+    attrs = {} if body.get("attrs") is None else body["attrs"]
+    if type(attrs) is not dict:
+        raise ApiError(422, "attrs must be an object")
+    actor = body.get("actor")
+    if credential == "github_oidc":
+        if "ci" in attrs or actor is not None:
+            raise ApiError(422, "attrs.ci and actor are set by the server from the OIDC token")
+        attrs = {**attrs, "ci": ci_attrs(claims or {})}
+        actor = f"github-actions:{claims['workflow_ref']}"[:320] if claims else None
+    payload = None
+    if body.get("payload_b64") is not None:
+        if type(body["payload_b64"]) is not str:
+            raise ApiError(422, "payload_b64 must be a string")
+        try:
+            payload = base64.b64decode(body["payload_b64"], validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ApiError(422, "payload_b64 is not valid base64") from exc
+    if rtype == "gate_request":
+        title = attrs.get("title")
+        if type(title) is not str or not 0 < len(title.strip()) <= MAX_GATE_TITLE:
+            raise ApiError(422, f"gate_request needs attrs.title (1-{MAX_GATE_TITLE} characters)")
+    try:
+        res = svc.ledger.append(
+            project, type=rtype, actor=actor, actor_kind=CREDENTIALS[credential].actor_kind, assurance=assurance,
+            idempotency_key=body.get("idempotency_key"), classification=body.get("classification", "internal"),
+            payload=payload, client_ts=body.get("client_ts"), attrs=attrs,
+        )
+    except IdempotencyConflict as exc:
+        raise ApiError(409, str(exc)) from exc
+    except ValueError as exc:  # LedgerError and timestamp/shape errors from the core
+        raise ApiError(422, str(exc)) from exc
+    out: dict[str, Any] = {"record": res.record, "receipt": res.receipt, "replayed": res.replayed}
+    if rtype == "gate_request":
+        out["gate_id"] = svc.store.open_gate(project, attrs["title"].strip(), res.record["seq"])
+    return (200 if res.replayed else 201), out
+
+
+# ── app ──────────────────────────────────────────────────────────────────────
+
+
+def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_client_factory: Any = None,
+               tsa_stamper: Any = None, run_jobs: bool = True) -> FastAPI:
+    @contextlib.asynccontextmanager
+    async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
+        with single_process_lock(cfg.lock_file):
+            svc = open_services(cfg, oidc=oidc, github_client_factory=github_client_factory,
+                                tsa_stamper=tsa_stamper)
+            app.state.svc = svc
+            tasks = []
+            if run_jobs:
+                if cfg.checkpoint_interval_s > 0:
+                    tasks.append(asyncio.create_task(_every(cfg.checkpoint_interval_s,
+                                                            lambda: checkpoint_job(svc), "checkpoint")))
+                if cfg.sync_interval_s > 0:
+                    tasks.append(asyncio.create_task(_every(cfg.sync_interval_s, lambda: run_sync_once(svc),
+                                                            "github-sync")))
+                if cfg.retention_days > 0 and cfg.retention_interval_s > 0:
+                    tasks.append(asyncio.create_task(_every(cfg.retention_interval_s, lambda: retention_job(svc),
+                                                            "retention")))
+            try:
+                yield
+            finally:
+                for t in tasks:
+                    t.cancel()
+                svc.ledger.checkpoint()
+                svc.ledger.close()
+
+    app = FastAPI(title="bpcd", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(SecurityHeadersMiddleware)
+
+    @app.exception_handler(ApiError)
+    async def api_error(_request: Request, exc: ApiError) -> JSONResponse:
+        return JSONResponse({"error": exc.message}, status_code=exc.status, headers=exc.headers)
+
+    def svc_of(request: Request) -> Services:
+        return request.app.state.svc
+
+    @app.get("/healthz")
+    def healthz(request: Request) -> dict[str, Any]:
+        svc = svc_of(request)
+        return {"ok": True, "origin": svc.cfg.origin, "projects": len(svc.store.projects())}
+
+    @app.get("/.well-known/jwks.json")
+    def jwks(request: Request) -> dict[str, Any]:
+        svc = svc_of(request)
+        return {"keys": [{**public_jwk(svc.signer.public_key), "use": "sig", "alg": "EdDSA"}]}
+
+    @app.get("/v1/checkpoints/latest")
+    def latest_checkpoints(request: Request) -> dict[str, Any]:
+        cps = svc_of(request).ledger.checkpoints()
+        latest: dict[str, Any] = {}
+        for cp in cps:
+            key = "global" if cp["kind"] == "global" else f"project/{cp['project']}"
+            if key not in latest or cp["size"] > latest[key]["size"]:
+                latest[key] = {"size": cp["size"], "root": cp["root"], "time": cp["ts"], "note": cp["note"]}
+        if "global" in latest:
+            ts = svc_of(request).store.timestamp_for(latest["global"]["size"])
+            latest["global"]["timestamp"] = {"gen_time": ts["gen_time"], "tsa": ts["tsa"]} if ts else None
+        return latest
+
+    @app.get("/v1/proofs/global/consistency")
+    def global_consistency(request: Request, old: int) -> dict[str, Any]:
+        """Proof that the latest global checkpoint extends the one of size `old` (for witnesses)."""
+        ledger = svc_of(request).ledger
+        cp = latest_global(ledger)
+        if cp is None:
+            raise ApiError(404, "no global checkpoint yet")
+        if not 0 < old <= cp["size"]:
+            raise ApiError(400, f"old must be between 1 and {cp['size']}")
+        leaves = ledger.global_leaves()[: cp["size"]]
+        proof = [] if old == cp["size"] else consistency_proof(leaves, old)
+        return {"old_size": old, "new_size": cp["size"], "new_root": cp["root"], "note": cp["note"],
+                "proof": [p.hex() for p in proof]}
+
+    @app.get("/v1/checkpoints/global/{size}/timestamp")
+    def global_timestamp(size: int, request: Request) -> Response:
+        row = svc_of(request).store.timestamp_for(size)
+        if row is None:
+            raise ApiError(404, "no timestamp for that checkpoint")
+        return Response(row["token"], media_type="application/timestamp-reply")
+
+    @app.get("/v1/projects/{project}/status")
+    def project_status(project: str, request: Request) -> dict[str, Any]:
+        svc = svc_of(request)
+        _credential(svc, request, project)
+        cps = [c for c in svc.ledger.checkpoints() if c["kind"] == "project" and c["project"] == project]
+        cp = max(cps, key=lambda c: c["size"]) if cps else None
+        return {
+            "project": project,
+            "records": svc.ledger.size(project),
+            "checkpoint": {"size": cp["size"], "root": cp["root"], "time": cp["ts"]} if cp else None,
+            "open_gates": [{"id": g["id"], "title": g["title"], "requested_ts": g["requested_ts"]}
+                           for g in svc.store.gates(status="open", project=project)],
+            "documents": [{"doc_id": r["attrs"]["doc_id"], "doc_type": r["attrs"]["doc_type"],
+                           "subject": r["attrs"]["subject"], "version": r["attrs"]["version"],
+                           "checks": r["attrs"].get("checks", {}), "issued": r["received_ts"]}
+                          for r in issued_documents(svc.ledger, project)],
+        }
+
+    @app.get("/v1/projects/{project}/controls")
+    def project_controls(project: str, request: Request, framework: str | None = None) -> dict[str, Any]:
+        """Control results now, with each framework's requirements rolled up (all of them for `framework`)."""
+        svc = svc_of(request)
+        _credential(svc, request, project)
+        if framework is not None and framework not in FRAMEWORKS:
+            raise ApiError(400, f"unknown framework; one of {', '.join(sorted(FRAMEWORKS))}")
+        results = evaluate(svc.ledger, project, svc.controls)
+        frameworks = {}
+        for fw in ([framework] if framework else sorted(FRAMEWORKS)):
+            reqs = requirement_status(results, svc.controls, fw)
+            counts: dict[str, int] = {}
+            for r in reqs:
+                counts[r["status"]] = counts.get(r["status"], 0) + 1
+            frameworks[fw] = {"title": FRAMEWORKS[fw].title, "counts": counts,
+                              **({"requirements": reqs} if framework else {})}
+        return {"project": project, "controls_version": svc.controls.version,
+                "controls": [r.to_dict() for r in results], "frameworks": frameworks}
+
+    @app.get("/v1/projects/{project}/documents/{doc_id}/markdown")
+    def document_markdown(project: str, doc_id: str, request: Request) -> Response:
+        svc = svc_of(request)
+        _credential(svc, request, project)
+        rec = next((r for r in issued_documents(svc.ledger, project) if r["attrs"].get("doc_id") == doc_id), None)
+        if rec is None:
+            raise ApiError(404, "no such document")
+        path = output_path(svc.cfg.docs_dir, project, rec["attrs"], "md")
+        if not path.is_file():
+            raise ApiError(410, "document file is missing from storage")
+        return Response(path.read_bytes(), media_type="text/markdown; charset=utf-8")
+
+    @app.post("/v1/projects/{project}/records")
+    async def post_record(project: str, request: Request) -> JSONResponse:
+        svc = svc_of(request)
+        credential, claims = await run_in_threadpool(_credential, svc, request, project)
+        _rate_limit(svc, request, project, credential, claims)
+        body = await _read_json(request, svc.cfg.max_body_bytes)
+        status, out = await run_in_threadpool(ingest, svc, project, credential, claims, body)
+        return JSONResponse(out, status_code=status)
+
+    @app.get("/v1/projects/{project}/gates/{gate_id}")
+    def gate_status(project: str, gate_id: str, request: Request) -> dict[str, Any]:
+        svc = svc_of(request)
+        _credential(svc, request, project)  # authorises the caller for this project
+        gate = svc.store.gate(gate_id)
+        if gate is None or gate["project"] != project:
+            raise ApiError(404, "no such gate")
+        return {k: gate[k] for k in ("id", "project", "title", "status", "request_seq", "decision_seq",
+                                     "requested_ts", "decided_ts")}
+
+    from .portal import mount_portal
+
+    mount_portal(app)
+    return app

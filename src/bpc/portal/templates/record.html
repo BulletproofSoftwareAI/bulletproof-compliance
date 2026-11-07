@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}Record {{ project.id }}#{{ rec.seq }}{% endblock %}
+{% block main %}
+{% if is_org %}
+<p class="crumbs"><a href="/">Overview</a> / <a href="/policies">Organisation</a> / Record {{ rec.seq }}</p>
+{% else %}
+<p class="crumbs"><a href="/">Overview</a> / <a href="/projects/{{ project.id }}">{{ project.name }}</a> / <a href="/projects/{{ project.id }}/controls">Controls</a> / Record {{ rec.seq }}</p>
+{% endif %}
+<h1><code>{{ rec.type }}</code> · {% if is_org %}org{% else %}{{ project.id }}{% endif %}#{{ rec.seq }} <span class="assurance {{ rec.assurance }}">{{ rec.assurance | replace("_", " ") }}</span></h1>
+
+<section class="card">
+  <h2>Record</h2>
+  <dl class="meta">
+    <dt>Type</dt><dd><code>{{ rec.type }}</code></dd>
+    <dt>Sequence</dt><dd>{{ rec.seq }}</dd>
+    <dt>Received</dt><dd>{{ rec.received_ts }} <span class="muted">(set by bpcd)</span></dd>
+    <dt>Claimed</dt><dd>{% if rec.client_ts %}{{ rec.client_ts }} <span class="muted">(stated by the sender, not checked)</span>{% else %}<span class="muted">none</span>{% endif %}</dd>
+    <dt>Actor</dt><dd>{% if actor_erased %}<em>erased</em> <span class="muted">(the identity was removed; the record still verifies)</span>{% elif actor %}{{ actor }}{% else %}<span class="muted">none</span>{% endif %} <span class="muted">· {{ rec.actor_kind }}</span></dd>
+    <dt>Assurance</dt><dd><span class="assurance {{ rec.assurance }}">{{ rec.assurance | replace("_", " ") }}</span> {{ assurance_meaning }}</dd>
+    <dt>Classification</dt><dd>{{ rec.classification }}</dd>
+    <dt>Hash</dt><dd><code>{{ rec.hash }}</code></dd>
+    <dt>Previous hash</dt><dd>{% if rec.seq > 1 %}<a href="/projects/{{ project.id }}/records/{{ rec.seq - 1 }}"><code>{{ rec.prev_hash }}</code></a>{% else %}<code>{{ rec.prev_hash }}</code> <span class="muted">(start of the chain)</span>{% endif %}</dd>
+  </dl>
+</section>
+
+<section class="card">
+  <h2>Attributes</h2>
+  <pre><code>{{ attrs_json }}</code></pre>
+</section>
+
+<section class="card">
+  <h2>Payload</h2>
+  {% if payload.state == "none" %}
+  <p class="muted">This record has no payload.</p>
+  {% elif payload.state == "present" %}
+  <dl class="meta">
+    <dt>State</dt><dd>Stored, matches its commitment</dd>
+    <dt>Size</dt><dd>{{ payload.size }} bytes</dd>
+    <dt>sha256</dt><dd><code>{{ payload.sha256 }}</code></dd>
+    <dt>Commitment</dt><dd><code>{{ rec.payload_commit }}</code></dd>
+  </dl>
+  {% elif payload.state == "erased" %}
+  <p>Erased by <a href="/projects/{{ project.id }}/records/{{ payload.by_seq }}">record {{ payload.by_seq }}</a>{% if payload.reason %}: {{ payload.reason }}{% endif %}{% if payload.legal_basis %} ({{ payload.legal_basis }}){% endif %}. The commitment <code>{{ rec.payload_commit }}</code> stays in the chain but can no longer be linked to the data.</p>
+  {% elif payload.state == "missing" %}
+  <p class="error" role="alert">The payload is missing from storage and no erasure was recorded.</p>
+  {% else %}
+  <p class="error" role="alert">The stored payload does not match its commitment.</p>
+  {% endif %}
+  {% if holds %}
+  <p><span class="badge">under legal hold</span> The payload cannot be erased while any hold remains.</p>
+  <ul>{% for h in holds %}<li><code>{{ h.holder }}</code> since {{ h.placed_ts }}: {{ h.reason }}</li>{% endfor %}</ul>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Proof</h2>
+  {% if not proof %}
+  <p class="muted">Not yet in a checkpoint. The next signed checkpoint will cover this record.</p>
+  {% else %}
+  {% if proof.included %}<p><span class="badge approved">inclusion proof verified ✓</span></p>
+  {% else %}<p class="error" role="alert">Inclusion proof failed: this record is not in checkpoint {{ proof.number }} as signed.</p>{% endif %}
+  <dl class="meta">
+    <dt>Checkpoint</dt><dd>#{{ proof.number }} · {{ proof.size }} records · {{ proof.time }}</dd>
+    <dt>Root</dt><dd><code>{{ proof.root }}</code></dd>
+    <dt>Signature</dt><dd>{% if proof.signature %}<span class="badge approved">signed by a ledger key ✓</span>{% else %}<span class="badge rejected">signature does not verify</span>{% endif %}</dd>
+    <dt>Leaf index</dt><dd>{{ rec.seq - 1 }}</dd>
+    <dt>Audit path</dt><dd>{% if proof.path %}<ol>{% for h in proof.path %}<li><code>{{ h }}</code></li>{% endfor %}</ol>{% else %}<span class="muted">empty (the record is the whole tree)</span>{% endif %}</dd>
+  </dl>
+  <h2>Global log</h2>
+  {% set g = proof.anchor %}
+  {% if not g %}
+  <p class="muted">This checkpoint is not yet in a global checkpoint.</p>
+  {% else %}
+  {% if g.included %}<p><span class="badge approved">checkpoint is in the global log ✓</span></p>
+  {% else %}<p class="error" role="alert">The project checkpoint is not in global checkpoint {{ g.number }} as signed.</p>{% endif %}
+  <dl class="meta">
+    <dt>Global checkpoint</dt><dd>#{{ g.number }} · {{ g.size }} entries · {{ g.time }}</dd>
+    <dt>Root</dt><dd><code>{{ g.root }}</code></dd>
+    <dt>Signature</dt><dd>{% if g.signature %}<span class="badge approved">signed by a ledger key ✓</span>{% else %}<span class="badge rejected">signature does not verify</span>{% endif %}</dd>
+    <dt>Entry index</dt><dd>{{ g.index }}</dd>
+    <dt>Audit path</dt><dd>{% if g.path %}<ol>{% for h in g.path %}<li><code>{{ h }}</code></li>{% endfor %}</ol>{% else %}<span class="muted">empty (the entry is the whole tree)</span>{% endif %}</dd>
+    <dt>Timestamp</dt><dd>{% if not g.tsa %}<span class="muted">no TSA token for this checkpoint yet</span>{% elif g.tsa.ok %}<span class="badge approved">TSA token verified ✓</span> {{ g.tsa.tsa }} at {{ g.tsa.gen_time }}{% else %}<span class="badge rejected">TSA token does not verify</span> {{ g.tsa.problem }}{% endif %}</dd>
+  </dl>
+  {% endif %}
+  <p class="muted">Checked by bpcd against its own keys. For independent assurance, verify an exported bundle offline with <code>bpc verify</code> against the pinned anchor key.</p>
+  {% endif %}
+</section>
+{% endblock %}

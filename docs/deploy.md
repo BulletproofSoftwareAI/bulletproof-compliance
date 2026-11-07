@@ -1,0 +1,130 @@
+# Running bpcd with Docker
+
+bpcd is one process on SQLite. `deploy/` holds a single image and a compose file that puts it behind
+[Caddy](https://caddyserver.com/), which gets and renews the TLS certificate. Which host runs it is
+your decision; the files assume only Docker and a DNS name pointing at the host.
+
+| File | What it is |
+|---|---|
+| `deploy/Dockerfile` | the image: Python 3.12 slim (Debian bookworm), Pango for PDFs, bpcd and its pinned dependencies, run as uid 10001 with pip removed |
+| `deploy/constraints.txt` | every Python dependency pinned to the version the image was tested with |
+| `deploy/compose.yaml` | Caddy plus bpcd; bpcd shares Caddy's network namespace and listens on 127.0.0.1 only |
+| `deploy/Caddyfile` | one site, `{$BPCD_DOMAIN}`, reverse-proxied to bpcd |
+
+Both base images are pinned by digest: `python:3.12-slim-bookworm` (Python 3.12.15) and
+`caddy:2-alpine` (Caddy 2.11.7), both as published on 2026-10-21.
+
+## First run
+
+```bash
+cd deploy
+export BPCD_DOMAIN=compliance.acme.com          # the DNS name of this host
+docker compose build
+docker compose run --rm bpcd init --origin compliance.acme.com/acme --org "Acme Ltd" \
+    --public-url https://compliance.acme.com --admin-email you@acme.com
+```
+
+`init` asks for the admin password twice (what you type is hidden), then prints an `otpauth://` URI.
+Add it to an authenticator app and type the six-digit code the app shows. It prints
+`Initialised /data. Back up /data/keys: it holds the ledger and seal keys.` and exits.
+
+```bash
+docker compose run --rm bpcd project add payments --name "Payments API" --repo acme/payments
+BPC_GITHUB_TOKEN=<read-only token from your secrets manager> docker compose up -d
+```
+
+Open `https://compliance.acme.com/` and sign in. As admin, **Connect a project** in the top bar
+mints an ingest token and shows the commands and workflow YAML for that project.
+
+## What the compose file does
+
+- **TLS and client addresses.** Caddy terminates TLS. bpcd runs with
+  `serve --host 127.0.0.1 --trusted-proxy 127.0.0.1`: only Caddy can reach it, and it takes the client
+  address from Caddy's `X-Forwarded-For`. Caddy discards any `X-Forwarded-For` a client sends and
+  sets the real peer address. This matters because the sign-in throttle counts failures per client
+  address: without the flag every request would come from Caddy's address, and five failed sign-ins
+  by anyone would lock everyone out for 15 minutes. Without `--trusted-proxy`, bpcd ignores forwarded
+  headers entirely, so don't add the flag unless a proxy you control is the only way in.
+  Failures also count per email address, so anyone who knows a user's address can lock that user out of
+  sign-in for 15 minutes, from any address.
+- **Hardening.** The bpcd container has a read-only root filesystem, a tmpfs `/tmp`, no Linux
+  capabilities and `no-new-privileges`. The only writable path is the `bpcd_data` volume at `/data`.
+- **Health.** The image's `HEALTHCHECK` requests `/healthz` every 30 seconds.
+- **Background jobs.** bpcd itself signs checkpoints every 60 seconds, runs the GitHub sync every
+  5 minutes and, if `retention_days` is set in `/data/bpcd.json`, runs retention daily.
+
+## Behind a reverse proxy the host already runs
+
+If the host already serves other sites through nginx (or another proxy) on ports 80 and 443, skip Caddy:
+
+```bash
+cd deploy
+docker compose -f compose.host-proxy.yaml build
+docker compose -f compose.host-proxy.yaml run --rm bpcd init ...   # as in First run
+docker compose -f compose.host-proxy.yaml up -d
+```
+
+- **Network.** bpcd uses the host's network and listens on `127.0.0.1:8740` only. Set `BPCD_PORT` to change the port; the compose file passes it to the image's healthcheck too, and `proxy_pass` in `deploy/nginx-site.conf` must name the same port.
+- **nginx.** `deploy/nginx-site.conf` is the nginx site. Replace the host name, then run `certbot --nginx -d <name>`. The site **sets** `X-Forwarded-For` to the peer address instead of appending to it, because bpcd trusts that header for the sign-in throttle.
+- **After a reload,** check that the site answers or that nginx's error log has no new `emerg` line. A failed reconfigure can still exit 0.
+
+## Back up
+
+Everything is in the `bpcd_data` volume: `ledger.sqlite`, `server.sqlite`, `blobs/`, `documents/`,
+`bpcd.json` and `keys/`. `keys/` holds the ledger signing key and the organisation seal. Lose them and
+you cannot sign new checkpoints or seal documents under the same identity; leak them and someone else
+can. Back the volume up with bpcd stopped, or copy the SQLite files with `sqlite3 .backup`.
+
+Auditors pin the ledger's anchor key. Until the first key rotation it is the key served at
+`https://compliance.acme.com/.well-known/jwks.json` (the `x` value). Note it right after `init` and
+publish it somewhere independent of the server, for example in the witness repository.
+
+## Upgrade
+
+```bash
+git pull
+docker compose build
+docker compose up -d
+```
+
+## Changing dependencies
+
+The pinned dependency set is `deploy/constraints.txt`. Dependency scanners that look for a lockfile by name
+(`trivy fs`, for example) do not read that file and see only the version ranges in `pyproject.toml`, so scan
+the pins explicitly: copy `deploy/constraints.txt` into an empty directory as `requirements.txt` and run
+`trivy fs` on that directory.
+
+After editing `pyproject.toml`, regenerate the pins inside the same base image and rebuild:
+
+```bash
+PY=python:3.12-slim-bookworm@sha256:6a0e06f5ba0b373d051aabd3fffb9b873f27f9a2a3a14bcbe37dee6f0e3bbc70
+docker run --rm -v "$PWD":/src:ro $PY sh -c 'mkdir /tmp/b && cp -r /src/pyproject.toml /src/README.md /src/LICENSE /src/NOTICE /src/src /tmp/b/ && cd /tmp/b && pip install -q --root-user-action=ignore ".[server]" >/dev/null && pip freeze --exclude bulletproof-compliance' > deploy/constraints.txt
+```
+
+## The image's own SBOM and vulnerabilities (2026-10-26)
+
+The image's SBOM was generated with Syft 1.55.0 (CycloneDX 1.7, 3,670 components; it validates against
+the vendored CycloneDX 1.7 schema) and scanned with Grype 0.121.0:
+
+- **Python packages: no known vulnerabilities.** The scan found two in the dependencies first pinned,
+  so they were upgraded: WeasyPrint 69.0 → 70.0 (GHSA-r543-q48m-4c9j, EPS images reaching Ghostscript;
+  GHSA-jf6q-chmf-3h3v, SSRF) and cryptography 49.0.0 → 50.0.2 (GHSA-g6cj-pr64-35w5, PKCS#7
+  decryption oracle). None was reachable: the image has no Ghostscript, the PDF renderer refuses every
+  URL fetch (`bpc.docs.pdf`), and bpcd never decrypts PKCS#7. The base image's pip had five
+  advisories; pip is now removed from the image.
+- **Debian bookworm packages:** 301 matches, which Debian marks `wont-fix` or `not-fixed`. 4 are
+  rated critical (glib, glibc, SQLite) and none has a fixed package to install.
+- **CPython 3.12.15:** 7 Medium or Negligible CVEs that the scanner lists as fixed only in 3.13 or
+  later (base64 decoding, imaplib, poplib, `tempfile.TemporaryDirectory` clean-up, `http.cookies`).
+  bpcd uses none of imaplib, poplib or `http.cookies`.
+
+**Update 2026-10-29.** The Debian bullet above no longer holds as written: Debian later fixed
+CVE-2026-84782 in openssl/libssl3 (`3.0.22-1~deb12u2`). The Dockerfile now runs `apt-get upgrade` at
+build time, so every OS fix Debian has published lands in the image. The current HIGH/CRITICAL list for the
+release image (Trivy) is in [SECURITY-ACCEPTED-RISK.md](SECURITY-ACCEPTED-RISK.md): 70 OS findings
+(3 critical, 67 high) with no fixed package, and none in the Python dependencies. Rebuild the image to pick
+up new fixes.
+
+The SBOM/VEX bundle document only accepts SBOMs uploaded by CI with a GitHub OIDC token, so the
+product's own SBOM/VEX bundle and SSDF conformance report are produced by
+`.github/workflows/compliance.yml` once this repository is on GitHub and connected to a running bpcd.

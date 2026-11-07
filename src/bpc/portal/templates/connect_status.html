@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Connect {{ project.name }}{% endblock %}
+{% block main %}
+<p class="crumbs"><a href="/">Overview</a> / <a href="/connect">Connect a project</a> / {{ project.id }}</p>
+<h1>Connect {{ project.name }}</h1>
+<section class="card">
+  {% if event %}
+  <h2>First event received ✓</h2>
+  <dl class="meta">
+    <dt>Record</dt><dd><code>{{ project.id }}#{{ event.seq }}</code></dd>
+    <dt>Type</dt><dd><code>{{ event.type }}</code> <span class="assurance {{ event.assurance }}">{{ event.assurance }}</span></dd>
+    <dt>Received</dt><dd>{{ event.received_ts }}</dd>
+  </dl>
+  <p><a href="/projects/{{ project.id }}">Open {{ project.name }}</a></p>
+  {% else %}
+  <h2>Waiting for the first event</h2>
+  <p class="muted">Nothing has arrived from a client for <code>{{ project.id }}</code> yet. Run the setup commands, for example <code>bpc log</code>, then check again.</p>
+  <p><a href="/connect/{{ project.id }}">Check again</a></p>
+  {% endif %}
+</section>
+{% endblock %}

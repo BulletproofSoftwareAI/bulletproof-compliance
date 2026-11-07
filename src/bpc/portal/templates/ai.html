@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+{% block title %}AI activity: {{ project.name }}{% endblock %}
+{% block main %}
+<p class="crumbs"><a href="/">Overview</a> / <a href="/projects/{{ project.id }}">{{ project.name }}</a> / AI activity</p>
+<h1>AI activity</h1>
+<p class="muted">Agent records are declared by the agents' own tooling; approvals and merges come from bpcd's GitHub sync. Whole project, up to the newest ledger record.</p>
+
+<div class="tiles">
+  <div class="tile"><span class="num" data-tile="sessions">{{ session_count }}</span> agent sessions</div>
+  <div class="tile"><span class="num" data-tile="models">{{ models | length }}</span> distinct models</div>
+  <div class="tile"><span class="num" data-tile="changes">{{ change_count }}</span> AI-assisted changes merged</div>
+  <div class="tile"><span class="num" data-tile="coverage">{% if coverage is none %}–{% else %}{{ coverage }}%{% endif %}</span>
+    {% if change_count %}independently reviewed ({{ reviewed }} of {{ change_count }}){% else %}independently reviewed (no AI-assisted changes yet){% endif %}</div>
+</div>
+
+<section class="card">
+  <h2>AI controls</h2>
+  <table>
+    <thead><tr><th scope="col">Control</th><th scope="col">Status</th><th scope="col">Detail</th></tr></thead>
+    <tbody>
+    {% for r in results %}
+      <tr>
+        <td><code>{{ r.control }}</code> {{ r.title }}</td>
+        <td><span class="badge {{ r.status }}">{{ r.status | replace("_", " ") }}</span></td>
+        <td>{{ r.detail }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="3" class="muted">No AI controls in this control set.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="muted"><a href="/projects/{{ project.id }}/controls">All controls and risk acceptances</a></p>
+</section>
+
+<section class="card">
+  <h2>AI-assisted changes</h2>
+  {% if changes %}
+  <p class="muted">Gaps first. Reviewed means a platform-verified approval by someone other than the author.
+    {% if change_count > changes | length %}Showing {{ changes | length }} of {{ change_count }}.{% endif %}</p>
+  <table>
+    <thead><tr><th scope="col">Change</th><th scope="col">Merged</th><th scope="col">AI signal</th><th scope="col">Independent review</th></tr></thead>
+    <tbody>
+    {% for c in changes %}
+      <tr data-change="{{ c.repo }}#{{ c.pr }}">
+        <td><a href="/projects/{{ project.id }}/records/{{ c.seq }}"><code>{{ c.repo }}#{{ c.pr }}</code></a> {{ c.title }}</td>
+        <td>{{ c.merged[:16] | replace("T", " ") }}</td>
+        <td>{{ c.signals | join("; ") }}{% if c.models %}<br><span class="muted">{{ c.models | join(", ") }}</span>{% endif %}</td>
+        <td>{% if c.reviewed %}<span class="badge approved">yes</span> {{ c.reviewers | join(", ") }}{% else %}<span class="badge rejected">no</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">No agent activity recorded yet: no merged change shows AI involvement.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Models used</h2>
+  {% if models %}
+  <table>
+    <thead><tr><th scope="col">Model</th><th scope="col" class="n">Sessions</th><th scope="col" class="n">Records</th><th scope="col" class="n">AI-assisted changes</th><th scope="col">Last seen</th></tr></thead>
+    <tbody>
+    {% for m in models %}
+      <tr data-model="{{ m.name }}"><td><code>{{ m.name }}</code></td><td class="n">{{ m.sessions }}</td><td class="n">{{ m.records }}</td>
+        <td class="n">{{ m.changes }}</td><td>{{ m.last_seen[:16] | replace("T", " ") }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">No agent activity recorded yet: no agent has named a model.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Agents and tools</h2>
+  {% if agents %}
+  <table>
+    <thead><tr><th scope="col">Agent</th><th scope="col" class="n">Sessions</th><th scope="col" class="n">Tool calls</th><th scope="col">Models</th><th scope="col">Tools</th><th scope="col">MCP servers</th></tr></thead>
+    <tbody>
+    {% for a in agents %}
+      <tr><td><code>{{ a.name }}</code></td><td class="n">{{ a.sessions }}</td><td class="n">{{ a.actions }}</td>
+        <td>{{ a.models | join(", ") }}</td><td>{{ a.tools | join(", ") }}</td><td>{{ a.servers | join(", ") }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if tools or servers %}
+  <table>
+    <thead><tr><th scope="col">Tool</th><th scope="col" class="n">Calls</th><th scope="col" class="n">Sessions</th></tr></thead>
+    <tbody>
+    {% for t in tools %}<tr><td><code>{{ t.name }}</code></td><td class="n">{{ t.records }}</td><td class="n">{{ t.sessions }}</td></tr>{% endfor %}
+    {% for sv in servers %}
+      <tr><td>MCP server <code>{{ sv.name }}</code>: {% for t in sv.tools %}<code>{{ t.name }}</code> ({{ t.records }}){% if not loop.last %}, {% endif %}{% endfor %}</td>
+        <td class="n">{{ sv.records }}</td><td class="n">{{ sv.sessions }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% else %}
+  <p class="muted">No agent activity recorded yet.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Recent agent sessions</h2>
+  {% if sessions %}
+  <p class="muted">Newest first.{% if session_count > sessions | length %} Showing {{ sessions | length }} of {{ session_count }}.{% endif %}</p>
+  <table>
+    <thead><tr><th scope="col">Started</th><th scope="col">Agent</th><th scope="col">Model</th><th scope="col">Actor</th><th scope="col">Repository / branch</th><th scope="col" class="n">Records</th></tr></thead>
+    <tbody>
+    {% for s in sessions %}
+      <tr data-session="{{ s.session_id }}">
+        <td><a href="/projects/{{ project.id }}/records/{{ s.seq }}">{{ s.started[:19] | replace("T", " ") }}</a></td>
+        <td><code>{{ s.agent }}</code></td>
+        <td>{% if s.model %}<code>{{ s.model }}</code>{% else %}<span class="muted">not sent</span>{% endif %}</td>
+        <td>{{ s.actor }}</td>
+        <td>{% if s.repo %}<code>{{ s.repo }}</code>{% if s.branch %} / <code>{{ s.branch }}</code>{% endif %}{% else %}<span class="muted">not sent</span>{% endif %}</td>
+        <td class="n">{{ s.records }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">No agent activity recorded yet. Agents running with the bulletproof-compliance plugin or MCP server record their sessions here.</p>
+  {% endif %}
+</section>
+{% endblock %}

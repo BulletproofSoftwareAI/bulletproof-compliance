@@ -1,0 +1,219 @@
+{
+ "catalog": {
+  "uuid": "06289f4e-9c28-51d3-9d57-be0c03521f8e",
+  "metadata": {
+   "title": "NYDFS Cybersecurity Regulation, 23 NYCRR Part 500 (as amended November 2023): sections (summaries)",
+   "last-modified": "2026-10-24T00:00:00.000000Z",
+   "version": "Second Amendment, 1 November 2023",
+   "oscal-version": "1.2.3",
+   "props": [
+    {
+     "name": "keywords",
+     "value": "nydfs-500-2023"
+    }
+   ],
+   "remarks": "Source: New York State Department of Financial Services, 23 NYCRR Part 500, Cybersecurity Requirements for Financial Services Companies.\n\nSection numbers refer to 23 NYCRR Part 500 (catalog ids prefix them with sec- because OSCAL ids must start with a letter). The summaries are bulletproof-compliance's own wording and are not legal advice; the regulation's text is authoritative."
+  },
+  "groups": [
+   {
+    "id": "part-500",
+    "class": "group",
+    "title": "Cybersecurity requirements",
+    "controls": [
+     {
+      "id": "sec-500.2",
+      "class": "requirement",
+      "title": "sec-500.2",
+      "parts": [
+       {
+        "id": "sec-500.2_smt",
+        "name": "statement",
+        "prose": "The covered entity maintains a cybersecurity program based on its risk assessment."
+       }
+      ]
+     },
+     {
+      "id": "sec-500.3",
+      "class": "requirement",
+      "title": "sec-500.3",
+      "parts": [
+       {
+        "id": "sec-500.3_smt",
+        "name": "statement",
+        "prose": "Written cybersecurity policies, approved at least annually, cover the required areas."
+       }
+      ]
+     },
+     {
+      "id": "sec-500.4",
+      "class": "requirement",
+      "title": "sec-500.4",
+      "parts": [
+       {
+        "id": "sec-500.4_smt",
+        "name": "statement",
+        "prose": "Governance: a CISO reports to the senior governing body, which oversees cybersecurity risk."
+       }
+      ]
+     },
+     {
+      "id": "sec-500.5",
+      "class": "requirement",
+      "title": "sec-500.5",
+      "parts": [
+       {
+        "id": "sec-500.5_smt",
+        "name": "statement",
+        "prose": "Vulnerability management includes penetration testing, automated scans and timely remediation."
+       }
+      ]
+     },
+     {
+      "id": "sec-500.6",
+      "class": "requirement",
+      "title": "sec-500.6",
+      "parts": [
+       {
+        "id": "sec-500.6_smt",
+        "name": "statement",
+        "prose": "Audit trails reconstruct material financial transactions and detect cybersecurity events."
+       }
+      ]
+     },
+     {
+      "id": "sec-500.7",
+      "class": "requirement",
+      "title": "sec-500.7",
+      "parts": [
+       {
+        "id": "sec-500.7_smt",
+        "name": "statement",
+        "prose": "Access privileges are limited to need, privileged accounts are restricted, and access is reviewed at least annually."
+       }
+      ]
+     },
+     {
+      "id": "sec-500.8",
+      "class": "requirement",
+      "title": "sec-500.8",
+      "parts": [
+       {
+        "id": "sec-500.8_smt",
+        "name": "statement",
+        "prose": "In-house applications are developed securely and third-party applications are assessed."
+       }
+      ]
+     },
+     {
+      "id": "sec-500.9",
+      "class": "requirement",
+      "title": "sec-500.9",
+      "parts": [
+       {
+        "id": "sec-500.9_smt",
+        "name": "statement",
+        "prose": "Risk assessments are carried out and reviewed at least annually and on material change."
+       }
+      ]
+     },
+     {
+      "id": "sec-500.10",
+      "class": "requirement",
+      "title": "sec-500.10",
+      "parts": [
+       {
+        "id": "sec-500.10_smt",
+        "name": "statement",
+        "prose": "Qualified cybersecurity personnel and threat intelligence support the program."
+       }
+      ]
+     },
+     {
+      "id": "sec-500.11",
+      "class": "requirement",
+      "title": "sec-500.11",
+      "parts": [
+       {
+        "id": "sec-500.11_smt",
+        "name": "statement",
+        "prose": "Policies cover the security of third-party service providers."
+       }
+      ]
+     },
+     {
+      "id": "sec-500.12",
+      "class": "requirement",
+      "title": "sec-500.12",
+      "parts": [
+       {
+        "id": "sec-500.12_smt",
+        "name": "statement",
+        "prose": "Multi-factor authentication protects remote access and access to information systems."
+       }
+      ]
+     },
+     {
+      "id": "sec-500.13",
+      "class": "requirement",
+      "title": "sec-500.13",
+      "parts": [
+       {
+        "id": "sec-500.13_smt",
+        "name": "statement",
+        "prose": "Information system assets are inventoried and data no longer needed is disposed of."
+       }
+      ]
+     },
+     {
+      "id": "sec-500.14",
+      "class": "requirement",
+      "title": "sec-500.14",
+      "parts": [
+       {
+        "id": "sec-500.14_smt",
+        "name": "statement",
+        "prose": "Activity is monitored and staff receive cybersecurity awareness training at least annually."
+       }
+      ]
+     },
+     {
+      "id": "sec-500.15",
+      "class": "requirement",
+      "title": "sec-500.15",
+      "parts": [
+       {
+        "id": "sec-500.15_smt",
+        "name": "statement",
+        "prose": "Nonpublic information is encrypted in transit and at rest."
+       }
+      ]
+     },
+     {
+      "id": "sec-500.16",
+      "class": "requirement",
+      "title": "sec-500.16",
+      "parts": [
+       {
+        "id": "sec-500.16_smt",
+        "name": "statement",
+        "prose": "Incident response and business continuity plans exist and are tested."
+       }
+      ]
+     },
+     {
+      "id": "sec-500.17",
+      "class": "requirement",
+      "title": "sec-500.17",
+      "parts": [
+       {
+        "id": "sec-500.17_smt",
+        "name": "statement",
+        "prose": "Cybersecurity incidents are notified to the superintendent, with annual certification of compliance."
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

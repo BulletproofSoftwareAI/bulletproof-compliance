@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}{{ project.name }}{% endblock %}
+{% block main %}
+<p class="crumbs"><a href="/">Overview</a> / {{ project.id }}</p>
+<h1>{{ project.name }}</h1>
+<p class="muted">{{ size }} ledger records · {{ project.repos | join(", ") or "no repositories connected" }}</p>
+<nav class="sub" aria-label="Project">
+  <a href="/projects/{{ project.id }}/controls">Controls</a>
+  <a href="/projects/{{ project.id }}/ai">AI activity</a>
+  {% if can_audit %}<a href="/projects/{{ project.id }}/audit">Auditor workspace</a>{% endif %}
+  {% if user.has("admin") %}<a href="/connect/{{ project.id }}">Connection status</a>{% endif %}
+</nav>
+<section class="card">
+  <h2>Pull requests</h2>
+  {% if pulls %}
+  <table>
+    <thead><tr><th>Pull request</th><th>Author</th><th>AI co-authors (declared)</th>{% if can_issue %}<th><span class="sr-only">Document</span></th>{% endif %}</tr></thead>
+    <tbody>
+    {% for p in pulls %}
+      <tr>
+        <td><code>{{ p.repo }}#{{ p.pr }}</code> {{ p.title }}</td>
+        <td>{{ p.author }}</td>
+        <td>{{ p.ai_coauthors | join("; ") or "none" }}</td>
+        {% if can_issue %}<td>
+          <form method="post" action="/projects/{{ project.id }}/documents">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="kind" value="ai-provenance">
+            <input type="hidden" name="repo" value="{{ p.repo }}">
+            <input type="hidden" name="pr" value="{{ p.pr }}">
+            <button type="submit" class="small">Issue AI provenance record</button>
+          </form>
+        </td>{% endif %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p>No pull requests synced from GitHub yet.</p>{% endif %}
+</section>
+{% if can_issue %}
+<section class="card">
+  <h2>Reports</h2>
+  <form method="post" action="/projects/{{ project.id }}/documents" class="inline">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="kind" value="conformance">
+    <label>Conformance report for
+      <select name="framework">{% for id, title in frameworks %}<option value="{{ id }}">{{ title }}</option>{% endfor %}</select>
+    </label>
+    <button type="submit" class="small">Issue</button>
+  </form>
+  <form method="post" action="/projects/{{ project.id }}/documents" class="inline">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="kind" value="change-pack">
+    <label>SOC 2 CC8.1 change-management pack from <input type="date" name="from" required></label>
+    <label>to (exclusive) <input type="date" name="to" required></label>
+    <button type="submit" class="small">Issue</button>
+  </form>
+  <div class="inline">
+  {% for kind, label in [("poam", "POA&M"), ("overview", "Compliance overview"), ("ai-bom", "AI-BOM"), ("agents", "Agent inventory")] %}
+  <form method="post" action="/projects/{{ project.id }}/documents" class="inline">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="kind" value="{{ kind }}">
+    <button type="submit" class="small">Issue {{ label }}</button>
+  </form>
+  {% endfor %}
+  </div>
+  {% if project.repos %}
+  <form method="post" action="/projects/{{ project.id }}/documents" class="inline">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="kind" value="sbom">
+    <label>SBOM/VEX bundle for <select name="repo">{% for r in project.repos %}<option value="{{ r }}">{{ r }}</option>{% endfor %}</select></label>
+    <label>at commit <input name="sha" pattern="[0-9a-fA-F]{40}|[0-9a-fA-F]{64}" required></label>
+    <button type="submit" class="small">Issue</button>
+  </form>
+  {% endif %}
+  <p class="muted">Reports are judged at a fresh signed checkpoint. A change pack needs a period that has ended.</p>
+  <details>
+    <summary>Prepare a CISA secure software development attestation (draft for signature)</summary>
+    <form method="post" action="/projects/{{ project.id }}/attestations" class="stack">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Product name <input name="software" maxlength="200" required></label>
+      <label>Version <input name="version" maxlength="100" required></label>
+      <label>Company <input name="company" maxlength="300" required></label>
+      <label>Address <input name="address" maxlength="300" required></label>
+      <label>Website <input name="website" maxlength="300" required></label>
+      <label>Primary contact name <input name="contact_name" maxlength="300" required></label>
+      <label>Primary contact title <input name="contact_title" maxlength="300" required></label>
+      <label>Primary contact email <input name="contact_email" type="email" maxlength="300" required></label>
+      <button type="submit" class="small">Prepare draft</button>
+    </form>
+  </details>
+</section>
+{% endif %}
+<section class="card">
+  <h2>Issued documents</h2>
+  {% if docs %}
+  <ul class="list">
+  {% for d in docs %}
+    <li><a href="/projects/{{ project.id }}/documents/{{ d.attrs.doc_id }}">{% if d.attrs.title %}{{ d.attrs.title }}{% else %}{{ d.attrs.doc_type }} · {{ d.attrs.subject.repo }}#{{ d.attrs.subject.pr }}{% endif %} v{{ d.attrs.version }}</a> <span class="muted">{{ d.received_ts[:16] | replace("T", " ") }}</span></li>
+  {% endfor %}
+  </ul>
+  {% else %}<p>None yet.</p>{% endif %}
+</section>
+{% endblock %}

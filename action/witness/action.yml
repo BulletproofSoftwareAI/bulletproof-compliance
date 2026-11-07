@@ -1,0 +1,33 @@
+name: bulletproof-compliance witness
+description: >
+  Advance an independent witness copy of a bpcd server's global checkpoint. Fails if the
+  server rolled back, forked or rewrote its history since the last witnessed checkpoint.
+  Use it from a schedule in a separate, branch-protected repository (see witness-workflow.yml).
+inputs:
+  server:
+    description: bpcd URL
+    required: true
+  origin:
+    description: the server's ledger origin (from bpcd.json)
+    required: true
+  anchor:
+    description: the server's pinned Ed25519 public key (base64url, the "x" of /.well-known/jwks.json at setup)
+    required: true
+  state:
+    description: directory in this repository that holds the witness state
+    required: false
+    default: witness
+runs:
+  using: composite
+  steps:
+    - name: Install bpc
+      shell: bash
+      run: python3 -m pip install --quiet "${{ github.action_path }}/../.."
+    - name: Witness
+      shell: bash
+      env:
+        BPC_WITNESS_SERVER: ${{ inputs.server }}
+        BPC_WITNESS_ORIGIN: ${{ inputs.origin }}
+        BPC_WITNESS_ANCHOR: ${{ inputs.anchor }}
+        BPC_WITNESS_STATE: ${{ inputs.state }}
+      run: bpc witness "$BPC_WITNESS_SERVER" --origin "$BPC_WITNESS_ORIGIN" --anchor "$BPC_WITNESS_ANCHOR" --state "$BPC_WITNESS_STATE"

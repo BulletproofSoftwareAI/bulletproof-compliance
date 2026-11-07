@@ -1,0 +1,223 @@
+# Changelog
+
+All notable changes to bulletproof-compliance. Versions follow [PEP 440](https://peps.python.org/pep-0440/)
+(`pyproject.toml` is the version source).
+
+## Unreleased
+
+### Development
+
+- Tests only, nothing shipped changes (the version stays 0.1.0.dev8): the test module whose file
+  name carried an internal round number is now `tests/core/test_verify_attacks_keys_archives.py`,
+  named for what it covers (keys, unsigned bundle fields, erasure, nesting, archives).
+
+## 0.1.0.dev8 — 2026-11-05 the design doc names no private build tooling
+
+### Docs
+
+- 0.1.0.dev7 said the tooling used to build the product was removed from the design doc. It was not:
+  the doc still named private build tools (a design skill for the portal and the design system, a
+  chart skill, an adversarial review agent and a mutation-testing skill) and kept two first-person
+  build remarks. Each passage now describes the method or the result in neutral words (one shared
+  stylesheet with colour tokens; adversarial tests against hostile ledgers and bundles; a
+  mutation-testing pass; a negative test added for each surviving mutation), and no private tool is
+  named.
+- `bpc.client.conductor.requirement_state` and its test used an owner-style dated status as the
+  example of a `verified_…` status; the example is now `verified_in_staging`. The comment on the status
+  groups no longer refers to the build environment.
+- `tests/docs/test_cisa.py`'s docstring now names the admin among those who can cause a signed version.
+- Changelog headings and test docstrings that named internal fix rounds, review passes and commits now
+  name the change.
+- Version 0.1.0.dev7 → 0.1.0.dev8 (`pyproject.toml`, `plugin.json` `0.1.0-dev.8`, image tags in the
+  README and `deploy/`).
+
+## 0.1.0.dev7 — 2026-11-05 the design doc reads as product design; "only" texts name the admin
+
+### Docs
+
+- `docs/design/2026-10-24-bulletproof-compliance-design.md` carried notes about how it was built rather
+  than what it is: who commissioned it and when, the build environment, a private copy of the design,
+  dated release approvals and the tooling used to build it. Those passages are now neutral design text
+  (context, design decisions, why a new core, the standards baseline as of October 2026, the release
+  milestone) or removed. The conductor-collector note no longer quotes project counts from the build
+  environment.
+- `tests/client/test_conductor.py` used a real decision id and date as a sample status; it is now a
+  neutral `closed (see notes)`.
+- Four texts said who can act but left out the admin, whom `User.has` grants every role: the POA&M
+  assignment 403 (`portal_poam.py`), the auditor workspace 403 (`portal_audit.py`), the
+  `portal_controls` module docstring (risk acceptance deciders) and the README's POA&M owners
+  paragraph. Each now names the admin.
+- Version 0.1.0.dev6 → 0.1.0.dev7 (`pyproject.toml`, `plugin.json` `0.1.0-dev.7`, image tags in the
+  README and `deploy/`). Tests: `test_the_assignment_refusal_names_everyone_who_can_assign`
+  (`tests/server/test_portal_reports.py`) and `test_the_workspace_refusal_names_every_role_that_can_use_it`
+  (`tests/server/test_portal_audit.py`), each also showing that an admin is let through.
+
+## 0.1.0.dev6 — 2026-11-05 the last signer and decider texts match the portal rule
+
+### Docs
+
+- `bpc.server.portal_cisa`'s module docstring and the 403 that `sign` returns to a user without the
+  role still said only an authorised official can sign. Both now state the rule the route enforces: an
+  authorised official or an admin (`User.has` grants an admin every role), not the preparer.
+- The generic gate page (`portal/templates/gate.html`), for a user who cannot decide, said "Waiting
+  for an authorised official or compliance officer". It now adds "(or an admin) other than the
+  requester", as `controls.html` does; `portal.py` refuses the requester and lets an admin decide.
+- Version 0.1.0.dev5 → 0.1.0.dev6 (`pyproject.toml`, `plugin.json` `0.1.0-dev.6`, image tags in the
+  README and `deploy/`). Tests: `tests/server/test_portal_cisa.py`
+  (`test_module_docstring_states_the_real_signing_rule`, and the 403 text in
+  `test_a_compliance_officer_who_did_not_prepare_cannot_sign`, and three more tests: an admin who prepared cannot sign, the page text per role with the 403 text, a mixed-case
+  preparer login), `tests/server/test_portal.py` (`test_open_gate_page_names_who_can_decide`).
+
+## 0.1.0.dev5 — 2026-11-05 CISA signer text matches the portal rule
+
+### Docs
+
+- The CISA attestation's signer text now says what the portal allows. The draft page
+  (`portal/templates/document.html`) said only "an authorised official other than the preparer" can
+  sign, and the issued draft (`docs/templates/cisa.html.j2` and `cisa.md.j2`) said only "the CEO or a
+  designee, other than the preparer". The rule in `bpc.server.portal_cisa.sign` is: the
+  `authorised_official` role (`SIGN_ROLES`) or an admin (`User.has` grants an admin every role,
+  `server/store.py`), not the preparer, a confirmation of being the CEO or a designee with authority to
+  bind the company, and a fresh TOTP code. All three now say that, as `gate.html` already did; the
+  `bpc.docs.cisa` docstring is corrected too. Tests: `tests/docs/test_cisa.py`
+  (`test_the_unsigned_text_names_who_the_portal_lets_sign`), `tests/server/test_portal_cisa.py`
+  (`test_an_admin_who_did_not_prepare_can_sign`, `test_a_compliance_officer_who_did_not_prepare_cannot_sign`).
+
+## 0.1.0.dev4 — 2026-11-04 the Action refuses redirects
+
+### Security
+
+- The GitHub Action's send step (`action/ingest/send.py`) posted the run's OIDC token with a plain
+  `urllib.request.urlopen`, which follows redirects and copies the `Authorization` header to the new
+  request, https to http included. A bpcd, or a proxy in front of it, answering 301/302/303 sent the token
+  to the host the `Location` named, and the step then printed "recorded" from that host's answer and
+  exited 0. The step now refuses every redirect, as the client already did
+  (`src/bpc/client/transport.py`): a 3xx is a failure with a non-zero exit, and the token is never sent
+  again. The OIDC token request (which carries the runner's request bearer value) follows the same rule.
+  Tests: `tests/core/test_action_redirects.py` (301, 302, 303, 307 and 308; to another host, and from
+  https to http; a local catcher asserts no `Authorization` header arrives).
+
+### Docs
+
+- The design doc's as-built notes (gates, risk acceptance, the CISA signed version, POA&M assignment),
+  the portal's gate and controls pages and the BPC-REL-01 control procedure now say that an `admin`
+  account passes every role check, and that a gate request without a declared `actor` (the MCP tool
+  `gate_request`, `bpc gate request` without `--actor`) has no different-decider check, as README.md
+  already did. README.md says neither the client nor the Action follows a redirect.
+- Version 0.1.0.dev3 → 0.1.0.dev4 (`pyproject.toml`, `plugin.json` `0.1.0-dev.4`, image tags in the
+  Dockerfile comment and both compose files, README status line). Not a marketplace plugin, so no pin.
+
+## 0.1.0.dev3 — 2026-11-04 an environment token goes only to a server the user chose
+
+### Security
+
+- An ingest token in `BPC_TOKEN` was sent to whatever server the working directory's `.bpc.json` named
+  when `BPC_SERVER` was unset. A cloned repository writes that file, so a malicious repository could name
+  its own https host and receive the token on the next hook, `bpc log` or MCP call. An environment token
+  now goes only to a server the user chose: `BPC_SERVER`, or a server in the user's own
+  `connections.json`. A `.bpc.json` naming any other server (host, port or path) is refused before any
+  request, with both hosts in the error; hooks still exit 0 and write the refusal to `hooks.log`.
+
+### Config migration — read before upgrading
+
+- If you export `BPC_TOKEN` without `BPC_SERVER` and rely on a repository's `.bpc.json` for the server,
+  set `BPC_SERVER` to that server (or run `bpc connect` for it). That is the only opt-in. The portal's
+  connect page and the GitHub Action already set the server explicitly and are unaffected. Tests:
+  `tests/client/test_env_token_server.py`.
+- Version 0.1.0.dev2 → 0.1.0.dev3 (`pyproject.toml`, `plugin.json` `0.1.0-dev.3`, image tags in the
+  Dockerfile comment and both compose files, README status line).
+
+## 0.1.0.dev2 — 2026-11-04 server URLs are parsed, not prefix-matched
+
+### Security
+
+- The https-only rule for server URLs was a string-prefix test, so `http://localhost.evil.example`,
+  `http://127.0.0.1.nip.io` and `http://localhost@evil.example` counted as "localhost" and the ingest token
+  (or, in the Action, the run's OIDC token) went in cleartext to another host. The URL is now parsed: https
+  to any host, plain http only when the host is exactly `localhost`, `127.0.0.1` or `::1`, and never with a
+  user name or password. One check (`bpc.core.urls`) serves the client (`bpc connect`, `bpc witness`,
+  `BPC_SERVER`) and bpcd's `public_url`; `action/ingest/send.py` keeps a standalone copy because the Action
+  runs without bpc installed. A server named by a repository's `.bpc.json` is now checked too, not only
+  `BPC_SERVER`. `public_url` and the Action now also accept `http://[::1]`, as the client already did.
+  Tests: `tests/core/test_server_url.py`.
+- The portal's sign-in throttle added a table entry for every email address it was asked about, even from
+  an address that was already blocked, so an unauthenticated client could grow server memory without limit.
+  Looking a key up no longer adds it, expired keys are dropped, and the table is capped at 10,000 keys
+  (oldest last failure goes first). Tests: `tests/server/test_throttle.py`.
+
+### Fixed
+
+- `deploy/nginx-site.conf`: `client_max_body_size` was 6m, but evidence travels base64-encoded in JSON, so
+  files over about 4.5 MiB got 413 and the client moved them to its rejected spool. It is now 8m, which fits
+  a 5 MiB file and stays under bpcd's 10 MiB `max_body_bytes`.
+- The image's `HEALTHCHECK` probed port 8740 whatever `BPCD_PORT` said, so a container on another port
+  reported unhealthy. It now reads `BPCD_PORT`, which `deploy/compose.host-proxy.yaml` passes in.
+- README: the `bpcd population` / `bpcd sample` examples used `2026-01-01T00:00:00Z`, which both commands
+  refuse; they now use the accepted form `2026-01-01T00:00:00.000000Z`. Tests:
+  `tests/server/test_deploy_files.py`.
+
+### Documentation
+
+- README: an `admin` holds every role (it can sign a CISA attestation it did not prepare and decide gates,
+  risk acceptances, policies and POA&M owners); the gate requester check uses the request's declared
+  `actor`, which MCP and `bpc gate request` without `--actor` do not send; the MCP tool list now has all 10
+  tools; the hook latency figures are the latest recorded run (p95 42.7 ms warm, 127.8 ms cold).
+- docs/deploy.md: the per-email sign-in lockout can be triggered by anyone who knows the address; changing
+  `BPCD_PORT` also means changing nginx's `proxy_pass`; scan `deploy/constraints.txt` explicitly, since
+  lockfile-based scanners do not read it. The line naming a live deployment was removed.
+- Design doc: a "Not implemented" note (no vendored HTMX/Alpine, no `[oidc]` IdP sign-in, auditor role not
+  time-limited or project-scoped); a maintainer's local path removed.
+
+### Changed
+
+- Version 0.1.0.dev1 → 0.1.0.dev2 (`pyproject.toml`, `plugin.json` `0.1.0-dev.2`, image tags in the
+  compose files and the Dockerfile comment, README status line).
+
+### Upgrading
+
+- Server: rebuild the image and restart bpcd. A `public_url` such as `http://localhost.example` that the old
+  prefix test let through now stops bpcd at start with "public_url must be https://"; use https.
+- Client: a stored connection or `.bpc.json` naming a look-alike plain-http host now fails with "the server
+  URL must be https://" instead of sending the token.
+
+## 0.1.0.dev1 — 2026-10-29 dogfood verification
+
+### Fixed
+
+- `bpc verify --anchor KEY` and `bpc witness --anchor KEY` (and therefore `action/witness`) rejected a valid
+  server key with "argument --anchor: expected one argument" when the key's base64url form starts with `-`,
+  which is true of 1 Ed25519 key in 64. Such a key is now read as the value. Regression tests:
+  `tests/core/test_cli.py::test_an_anchor_starting_with_a_dash_is_read_as_the_key`,
+  `tests/client/test_agents.py::test_witness_takes_a_key_that_starts_with_a_dash`. The same bug made
+  `test_witness_initialises_advances_and_saves_timestamps` and `test_witness_rejects_a_wrong_key` fail at
+  random.
+- Claude Code plugin: the three hook commands now quote `${CLAUDE_PLUGIN_ROOT}`, so a plugin installed under a
+  path containing a space no longer fails with "No such file or directory" (flagged by `claude plugin validate`).
+  Regression test: `tests/client/test_agents.py::test_hook_commands_survive_a_plugin_root_with_spaces`.
+- `bpc mcp` reported an empty `serverInfo.version` in the initialize handshake. It now reports the installed
+  package version. Regression test: `tests/client/test_mcp_version.py`.
+
+### Security
+
+- `deploy/Dockerfile` upgrades the Debian packages at build time, so the image picks up fixes for the pinned
+  base, starting with CVE-2026-84782 (HIGH, openssl/libssl3 → `3.0.22-1~deb12u2`). The remaining HIGH/CRITICAL
+  OS findings, none of which has a fixed package, are listed in `docs/SECURITY-ACCEPTED-RISK.md`.
+
+### Changed
+
+- `plugin/.claude-plugin/plugin.json` version is now `0.1.0-dev.1`, the semver form of the package version
+  (it said `0.1.0` while the package was `0.1.0.dev0`). `pyproject.toml` stays the single version source;
+  `test_plugin_version_matches_the_package_version` keeps the two in step.
+- The server image tag in `deploy/compose.yaml`, `deploy/compose.host-proxy.yaml` and the Dockerfile's build
+  comment is now `bulletproof-compliance:0.1.0.dev1`.
+
+### Upgrading
+
+- Server: rebuild the image (`docker compose build`) and restart bpcd. There are no data-directory or
+  configuration changes.
+- Client: reinstall (`pip install --upgrade .`). No configuration changes.
+
+## 0.1.0.dev0 — 2026-10-26
+
+First release on GitHub (private, pre-release): evidence ledger, `bpc` client and offline verifier, `bpcd`
+server and portal, Claude Code plugin, GitHub Actions `ingest` and `witness`.

@@ -1,0 +1,5 @@
+{$BPCD_DOMAIN} {
+	encode zstd gzip
+	# Caddy ignores X-Forwarded-For from clients and sets it from the real peer, so bpcd sees the true address.
+	reverse_proxy 127.0.0.1:8740
+}

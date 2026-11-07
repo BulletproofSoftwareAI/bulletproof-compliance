@@ -1,0 +1,15 @@
+{
+  "name": "bulletproof-compliance",
+  "version": "0.1.0-dev.8",
+  "description": "Records Claude Code sessions and tool use as declared evidence in your team's bulletproof-compliance server, and gives the agent MCP tools for audit logs, evidence and human approval gates.",
+  "author": {
+    "name": "bulletproofsoftware-ai"
+  },
+  "license": "Apache-2.0",
+  "mcpServers": {
+    "bulletproof-compliance": {
+      "command": "bpc",
+      "args": ["mcp"]
+    }
+  }
+}

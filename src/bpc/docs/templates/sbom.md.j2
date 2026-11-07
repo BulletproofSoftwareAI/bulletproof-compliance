@@ -1,0 +1,81 @@
+{% macro cite(refs) %}{% for r in refs %}[^{{ r }}]{% endfor %}{% endmacro %}
+# {{ m.title | md }}
+
+| | |
+|---|---|
+| Organisation | {{ m.org | md }} |
+| Project | {{ m.project_name | md }} (`{{ m.project }}`) |
+| Subject | {{ m.subject.repo | md }} at commit `{{ m.subject.sha }}` |
+| Document | `{{ m.doc_id }}` version {{ m.version }}{% if m.supersedes %} (supersedes manifest `{{ m.supersedes | short }}`){% endif %} |
+| Evidence cut-off | ledger checkpoint {{ m.checkpoint.size }}, root `{{ m.checkpoint.root }}`, signed {{ m.checkpoint.time }} |
+
+> **{{ m.label }}** Each SBOM in this bundle is the file CI uploaded, unchanged. This tool records where it came from; it has not checked that the SBOM is complete or accurate.
+
+## SBOMs
+
+Only SBOMs uploaded by GitHub Actions with an OIDC token naming {{ m.subject.repo | md }} at this commit (ci\_verified) are included. SBOMs reported by developer or agent tooling (declared) are not SBOM evidence and are left out.
+
+{% for s in m.sboms %}
+### {{ s.label }}{{ cite([s.ref]) }}
+
+{% if s.status == "present" %}
+- **File in this bundle:** `{{ s.output }}`, passed through byte for byte ({{ s.size }} bytes, sha256 `{{ s.sha256 }}`)
+{% if s.format == "unknown" %}
+- **Format:** not recognised as CycloneDX JSON or SPDX JSON; passed through unread
+{% else %}
+- **Format:** {{ s.format_name }} {{ s.spec_version | md or "(spec version not stated)" }}
+- **Produced by:** {{ (s.tools | map("md") | join(", ")) if s.tools else "not stated in the file" }}
+- **Components:** {{ s.component_count }}{% if s.format == "cyclonedx" %} (nested components included){% endif %}
+
+{% endif %}
+{% elif s.status == "erased" %}
+- **Payload erased:** the uploaded file was erased from the ledger{% if s.erasure_ref %} {{ cite([s.erasure_ref]) }}{% endif %}. It is not in this bundle and cannot be reproduced; the record and its commitment remain.
+{% else %}
+- **No file:** this record carries no uploaded file.
+{% endif %}
+- **Uploaded by:** workflow {{ s.workflow_ref | md or "(not named in the token)" }}{% if s.run_id %}, run {{ s.run_id | md }}{% endif %}, received {{ s.received_ts }}
+{% if s.top %}
+
+| Top-level component | Version |
+|---|---|
+{% for c in s.top[:m.max_listed] %}
+| {{ c.name | md or "(no name)" }} | {{ c.version | md }} |
+{% endfor %}
+{% if s.top | length > m.max_listed %}
+
+{{ s.top | length }} top-level components; the first {{ m.max_listed }} are listed. The full list is in `{{ s.output }}`.
+{% endif %}
+{% endif %}
+
+{% endfor %}
+## Vulnerability analysis (VEX)
+
+{% if m.vex.statements %}
+`{{ m.vex.output }}` (OpenVEX v0.2.0) holds {{ m.vex.statements | length }} statement(s), each restating the supplier's own CycloneDX analysis in the SBOMs above. This tool makes no exploitability judgement of its own.
+
+| Vulnerability | Product | Status | Justification | Source |
+|---|---|---|---|---|
+{% for s in m.vex.statements %}
+| {{ s.vuln | md }} | {{ s.product | md }} | {{ s.statement.status }} | {{ s.statement.get("justification", "") }} | {{ s.sbom }}{{ cite([s.ref]) }} |
+{% endfor %}
+{% elif m.vex.with_state %}
+No VEX statement could be made from the {{ m.vex.with_state }} analysed vulnerabilities; the reasons are below. This bundle contains no VEX document.
+{% else %}
+No vulnerability analysis was supplied{% if m.vex.listed %}: the SBOMs list {{ m.vex.listed }} vulnerabilities, none with an analysis state{% endif %}. This bundle contains no VEX document.
+{% endif %}
+{% if m.vex.skipped %}
+
+Not restated:
+
+{% for w in m.vex.skipped %}
+- {{ w | md }}
+{% endfor %}
+{% endif %}
+
+## Evidence
+
+{{ assurance_note }}
+
+{% for e in m.evidence %}
+[^{{ ref(e.project, e.seq, m.project) }}]: Ledger record `{{ e.project }}/{{ e.seq }}`, `{{ e.type }}`, {{ e.assurance }}, received {{ e.received_ts }}, sha256 `{{ e.hash }}`.
+{% endfor %}

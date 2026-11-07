@@ -1,0 +1,145 @@
+{% macro cite(refs) %}{% for r in refs %}[^{{ r }}]{% endfor %}{% endmacro %}
+# {{ m.title | md }}
+
+> **{{ m.label }}**
+
+## 0. Document control
+
+| Field | Value |
+|---|---|
+| Organisation | {{ m.org | md }} |
+| Project | {{ m.project_name | md }} (`{{ m.project }}`) |
+| Document | `{{ m.doc_id }}` version {{ m.version }}{% if m.supersedes %} (supersedes manifest `{{ m.supersedes | short }}`){% endif %} |
+| Date issued | {{ m.generated_at }} |
+| Evidence cut-off | ledger checkpoint {{ m.checkpoint.size }}, root `{{ m.checkpoint.root }}`, signed {{ m.checkpoint.time }} |
+{% if m.org_checkpoint %}
+| Organisation records | `bpc.org` checkpoint {{ m.org_checkpoint.size }}, root `{{ m.org_checkpoint.root }}` |
+{% endif %}
+| Controls | version {{ m.controls_version | md }} |
+| Structure | seeded from `{{ m.template }}` |
+
+## 1. Executive summary
+
+Of {{ m.controls | length }} internal controls at the evidence cut-off: {% for s, n in m.status_counts %}{{ n }} {{ s }}{% if not loop.last %}, {% endif %}{% endfor %}. {{ m.open_items | length }} weakness{{ "es" if m.open_items | length != 1 else "" }} need{{ "" if m.open_items | length != 1 else "s" }} action and {{ m.accepted | length }} risk{{ "s are" if m.accepted | length != 1 else " is" }} accepted. {{ m.ai.ai_merged }} of {{ m.ai.merged }} merged changes were AI-assisted, and {{ m.ai.independent }} of those had an independent approval. {{ m.gates.open | length }} release gate{{ "s are" if m.gates.open | length != 1 else " is" }} open.
+
+Every figure below is computed at the evidence cut-off. Items cite the ledger records they rest on; counts over a whole chain (records by assurance level, agent sessions, models) are computed from every record inside the signed checkpoint named above.
+
+## 2. Scope
+
+| Item | Value |
+|---|---|
+| Project | `{{ m.project }}` |
+| Repositories seen by the GitHub sync | {% for r in m.scope.repos %}{{ r | md }}{% if not loop.last %}, {% endif %}{% else %}none yet{% endfor %} |
+| Evidence period | {% if m.scope.first %}{{ m.scope.first }} to {{ m.checkpoint.time }}{% else %}no records{% endif %} |
+| Project records | {{ m.scope.records }} (checkpoint {{ m.checkpoint.size }}) |
+| Organisation records | {{ m.scope.org_records }}{% if m.org_checkpoint %} (`bpc.org` checkpoint {{ m.org_checkpoint.size }}){% endif %} |
+
+## 3. Framework posture
+
+Requirements roll up from the controls in section 4. Statuses: {% for s in m.statuses %}**{{ s }}** = {{ m.status_text[s] }}{% if not loop.last %} {% endif %}{% endfor %} Counts are computed from the control results, each cited in section 4.
+
+| Framework | Met | Accepted | Attention | Gap | No activity | Not covered | Total | Last conformance report |
+|---|---|---|---|---|---|---|---|---|
+{% for p in m.posture %}
+| {{ p.title | md }} (`{{ p.id }}`) | {% for s, n in p.counts %}{{ n }} | {% endfor %}{{ p.total }} | {% if p.report %}version {{ p.report.version }}, {{ p.report.date }}{{ cite([p.report.ref]) }}{% else %}none issued{% endif %} |
+{% endfor %}
+
+## 4. Controls and owners
+
+| Control | Owner | Frequency | Status | Finding |
+|---|---|---|---|---|
+{% for c in m.controls %}
+| {{ c.id | md }}: {{ c.title | md }} | {{ c.owner | md }} | {{ c.frequency | md }} | **{{ c.status }}** | {{ c.detail | md }}{{ cite(c.refs) }} |
+{% endfor %}
+
+Owner roles: {% for owner, ids in m.roles %}{{ owner | md }} ({{ ids | map("md") | join(", ") }}){% if not loop.last %}; {% endif %}{% endfor %}.
+
+## 5. Open weaknesses
+
+{% for it in m.open_items %}
+- **{{ it.id | md }}** ({{ it.status }}): {{ it.detail | md }}{{ cite(it.refs) }} POA&M item `{{ it.item_id }}`.
+{% else %}
+No control is failing or stale at the evidence cut-off.
+{% endfor %}
+
+{% if m.poam %}
+The latest POA&M is version {{ m.poam.version }}, issued {{ m.poam.date }}{{ cite([m.poam.ref]) }}; owners and due dates live there.
+{% else %}
+No POA&M has been issued for this project yet; owners and due dates are set on its items.
+{% endif %}
+
+## 6. Accepted risks
+
+{% for it in m.accepted %}
+- **{{ it.id | md }}**: accepted until {{ it.acceptance.expires | md }} by {{ it.acceptance.approved_by | md }}, risk owner {{ it.acceptance.owner | md }}{{ cite([it.acceptance.ref]) }}.
+{% else %}
+No risk acceptance is in effect.
+{% endfor %}
+
+## 7. AI activity
+
+| Measure | Value |
+|---|---|
+| Agent sessions | {{ m.ai.sessions }}{% if m.ai.last_session %} (latest {{ m.ai.last_session.date }}{{ cite([m.ai.last_session.ref]) }}){% endif %} |
+| Agent actions | {{ m.ai.actions }} |
+| Model use records | {{ m.ai.model_use }} |
+| Models seen | {% for name, n in m.ai.models %}{{ name | md }} ({{ n }}){% if not loop.last %}, {% endif %}{% else %}none{% endfor %} |
+| Merged changes | {{ m.ai.merged }} |
+| AI-assisted merged changes | {{ m.ai.ai_merged }} |
+| ... with an independent approval | {{ m.ai.independent }} |
+| ... without one | {{ m.ai.ai_merged - m.ai.independent }} |
+
+Agent activity is *declared* by the agents' own tooling. Independent approval is *platform_verified* (read from GitHub by bpcd).
+
+{% for c in m.ai.changes %}
+- {{ c.key | md }}{{ cite([c.ref]) }}: {% if c.independent %}independently approved{{ cite(c.approval_refs) }}{% else %}**no independent approval**{% endif %}
+
+{% endfor %}
+
+## 8. Release gates
+
+{% for g in m.gates.open %}
+- **Open:** {{ g.title | md }}{% if g.repo %} ({{ g.repo | md }}{% if g.pr %} #{{ g.pr }}{% endif %}){% endif %}, requested {{ g.requested }}{{ cite([g.ref]) }}
+{% else %}
+No release gate is open.
+{% endfor %}
+
+Decided gates: {% for d, n in m.gates.decided %}{{ d | md }} ({{ n }}){% if not loop.last %}, {% endif %}{% else %}none{% endfor %}{{ cite(m.gates.decided_refs) }}.
+
+## 9. Documents issued
+
+{% if m.documents %}
+| Document | Type | Version | Issued |
+|---|---|---|---|
+{% for d in m.documents %}
+| {{ d.title | md }} | `{{ d.type }}` | {{ d.version }} | {{ d.date }}{{ cite([d.ref]) }} |
+{% endfor %}
+{% else %}
+No document has been issued for this project yet.
+{% endif %}
+
+## 10. Evidence by assurance level
+
+| Assurance | Project records | Organisation records |
+|---|---|---|
+{% for a, n in m.assurance.project %}
+| {{ a }} | {{ n }} | {{ m.assurance.org[loop.index0][1] }} |
+{% endfor %}
+
+{{ assurance_note }}
+
+## 11. Not covered by this overview
+
+The ledger holds evidence of development activity and the decisions people make in the portal. These template sections need evidence from outside it:
+
+| Section | Why |
+|---|---|
+{% for section, why in m.not_covered %}
+| {{ section }} | {{ why }} |
+{% endfor %}
+
+## Evidence
+
+{% for e in m.evidence %}
+[^{{ ref(e.project, e.seq, m.project) }}]: Ledger record `{{ e.project }}/{{ e.seq }}`, `{{ e.type }}`, {{ e.assurance }}, received {{ e.received_ts }}, sha256 `{{ e.hash }}`.
+{% endfor %}

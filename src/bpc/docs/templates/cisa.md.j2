@@ -1,0 +1,77 @@
+{% macro cite(refs) %}{% for r in refs %}[^{{ r }}]{% endfor %}{% endmacro %}
+{% macro box(on) %}{{ "[x]" if on else "[ ]" }}{% endmacro %}
+# {{ m.title | md }}
+
+| | |
+|---|---|
+| Status | **{{ m.state | upper }}** |
+| Organisation | {{ m.org | md }} |
+| Project | {{ m.project_name | md }} (`{{ m.project }}`) |
+| Document | `{{ m.doc_id }}` version {{ m.version }}{% if m.supersedes %} (supersedes manifest `{{ m.supersedes | short }}`){% endif %} |
+| Evidence cut-off | ledger checkpoint {{ m.checkpoint.size }}, root `{{ m.checkpoint.root }}`, signed {{ m.checkpoint.time }} |
+| Form | {{ m.form.title }} ({{ m.form.issuer }}, {{ m.form.date }}), sha256 `{{ m.form.sha256 }}` |
+
+> **{{ m.label }}**
+>
+> {{ m.voluntary_note }}
+
+## Section I
+
+- **Type of attestation:** {{ m.attestation_type }}; individual product
+- **Product:** {{ m.software | md }}, version {{ m.software_version | md }}
+
+This form does not cover software or components that are: software developed by Federal agencies; open source software freely and directly obtained by a Federal agency; third-party open source and proprietary components incorporated into the software end product; or software that is freely obtained and publicly available. The attestation covers code developed by the producer.
+
+## Section II
+
+| | |
+|---|---|
+| Company | {{ m.producer.company | md }} |
+| Address | {{ m.producer.address | md }} |
+| Website | {{ m.producer.website | md }} |
+| Primary contact | {{ m.producer.contact_name | md }}, {{ m.producer.contact_title | md }}, {{ m.producer.contact_email | md }} |
+
+## Section III: attestation and signature
+
+{{ m.preamble | md }}
+
+{% for it in m.attestation %}
+- {{ box(it.affirmed) }} **{{ it.id }})** {{ it.text }}
+{% for p in it.parts %}
+  - **{{ p.id }})** {{ p.text }}
+{% endfor %}
+{% endfor %}
+
+{{ m.closing }}
+
+{% if m.signature %}
+**Signed** by {{ m.signature.name | md }}, {{ m.signature.title | md }}, chief executive officer or designee with authority to bind the company, on {{ m.signature.date }}, with a fresh authenticator code {{ cite([m.signature.ref]) }}. Prepared by {{ m.preparer | md }}; signed draft `{{ m.signature.draft_doc_id }}` (manifest `{{ m.signature.draft_manifest_sha256 | short }}`).
+{% else %}
+**Not signed.** Each box is ticked only in the compliance portal, with a fresh authenticator code, by an authorised official (or an admin) who did not prepare this draft and who confirms they are the CEO or a designee with authority to bind the company. If an item cannot be attested, the form's instructions call for identifying it and submitting a plan of actions and milestones instead.
+{% endif %}
+
+## Evidence annex
+
+The SSDF tasks below are the ones the form's appendix relates to each item. Their status comes from the internal controls at the evidence cut-off; *not_covered* means no control assesses that task here, and evidence for it must come from elsewhere.
+
+{% for it in m.attestation %}
+### Item {{ it.id }} (E.O. 14028 {{ it.eo }})
+
+{% if it.counts %}Summary: {% for s, n in it.counts %}{{ s }} {{ n }}{% if not loop.last %}, {% endif %}{% endfor %}.{% endif %}
+{% if it.gaps %} **Gaps to resolve before signing:** {{ it.gaps | join(", ") }}.{% endif %}
+
+
+| SSDF task | Status | Controls |
+|---|---|---|
+{% for t in it.tasks %}
+| {{ t.id }} | **{{ t.status }}** | {% for c in t.controls %}{{ c.control | md }} ({{ c.status }}){{ cite(c.refs) }}{% if not loop.last %}; {% endif %}{% else %}none{% endfor %} |
+{% endfor %}
+
+{% endfor %}
+## Evidence
+
+{{ assurance_note }}
+
+{% for e in m.evidence %}
+[^{{ ref(e.project, e.seq, m.project) }}]: Ledger record `{{ e.project }}/{{ e.seq }}`, `{{ e.type }}`, {{ e.assurance }}, received {{ e.received_ts }}, sha256 `{{ e.hash }}`.
+{% endfor %}

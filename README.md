@@ -1,0 +1,177 @@
+# bulletproof-compliance
+
+A central compliance system for a team developing many projects, including
+with AI coding agents. Projects send evidence to one server. The server keeps it
+in a tamper-evident ledger and generates standards-based compliance documents:
+NIST SSDF, SOC 2 change management, AI provenance, SBOM/VEX, and OSCAL.
+
+Status: pre-release (0.1.0.dev8), not yet published. The design is in
+[`docs/design/2026-10-24-bulletproof-compliance-design.md`](docs/design/2026-10-24-bulletproof-compliance-design.md).
+
+## What works today: the evidence ledger (`bpc.core`)
+
+- Per-project hash chains, with RFC 6962 Merkle checkpoints in C2SP signed-note format.
+- Salted payload commitments, so erasing personal data leaves the chain verifiable.
+- DSSE-signed ingest receipts, key rotation signed by both keys, and key revocation.
+- Offline verification of an auditor bundle:
+
+```bash
+pip install .
+bpc verify bundle/ --anchor <ledger-public-key> --witness latest.note --receipts receipts.jsonl
+```
+
+`bpc verify` exits 0 when the bundle verifies. It exits 1 when it finds problems, naming each one with its project and record. It exits 2 on a usage error.
+
+Bundles exported by bpcd also carry the TSA token for each stamped global checkpoint. With the `[tsa]` extra installed (`pip install '.[tsa]'`, which adds pyHanko), `bpc verify` checks that each token covers a global checkpoint the ledger signed and is intact; add `--tsa-root tsa-root.pem` to also check that the TSA's certificate chains to a root you trust. Without the extra the tokens are reported as not checked, never as checked.
+
+Verification is strict by default. A record after the latest signed checkpoint is not covered by any signature, so it fails verification. Exported bundles are checkpointed first, so a genuine bundle passes. To check a live ledger without anchoring it first, use `--allow-unanchored`; the unanchored records then only produce warnings, and they never count as evidence.
+
+## What works today: the server (`bpcd`), first slice
+
+One process on SQLite. It holds the ledger, reads GitHub itself, takes evidence from agents and CI, records human decisions, and issues documents.
+
+```bash
+pip install '.[server]'          # WeasyPrint also needs Pango: brew install pango / apt install libpango-1.0-0
+bpcd --data-dir /srv/bpcd init --origin compliance.acme.com/acme --org "Acme Ltd" \
+     --public-url https://compliance.acme.com --admin-email you@acme.com
+bpcd --data-dir /srv/bpcd project add payments --name "Payments API" --repo acme/payments
+bpcd --data-dir /srv/bpcd token mint payments --label "agent hooks"
+BPC_GITHUB_TOKEN=<read-only token> bpcd --data-dir /srv/bpcd serve --port 8740
+```
+
+`init` asks for the admin password and shows an `otpauth://` URI to add to an authenticator app. Then it checks one code from the app before it saves anything. Put `serve` behind a TLS proxy, and pass `--trusted-proxy <proxy address>` so the sign-in throttle sees real client addresses. [`docs/deploy.md`](docs/deploy.md) runs it as one Docker image behind Caddy.
+
+Who may write what is fixed by the credential, never by the request:
+
+| Credential | May write | Assurance recorded |
+|---|---|---|
+| Project ingest token (`bpci_…`) | agent sessions, actions, model use, logs, evidence, gate requests, incident reports | `declared` |
+| GitHub Actions OIDC token (`id-token: write`) | test runs, scans, SBOMs, builds; the CI context is copied from the signed token | `ci_verified` |
+| bpcd's own GitHub sync | changes, reviews, approvals (marked independent or not), merges | `platform_verified` |
+| Portal session plus a fresh TOTP code | gate decisions, risk acceptances, policy approvals, sign-offs | `human_mfa` |
+
+A request that sets `assurance` or `actor_kind` is refused with 403.
+
+The first document is the **per-pull-request AI provenance record**. It covers what agents and models contributed, the human review and CI evidence, and four checks: independent approval, approval of the final head, CI on the final head, and approval before merge. It is issued as:
+
+- Markdown and OSCAL 1.2.3 `assessment-results`, both byte-reproducible from the checkpoint they cite;
+- a PDF sealed with the organisation's X.509 seal (PAdES), which validates in pyHanko;
+- a DSSE-signed manifest of every output hash.
+
+Issuing it appends a `document.issued` record and places every cited record under legal hold.
+
+Every global checkpoint also gets an RFC 3161 timestamp from an independent TSA (`tsa_url` in `bpcd.json`, Sectigo by default; `""` turns it off). A TSA outage leaves the checkpoint unstamped, and the next checkpoint run retries.
+
+## What works today: documents
+
+Every document is issued the same way: Markdown (and JSON where a standard format exists) reproducible byte for byte from the checkpoint it cites, a PDF sealed with the organisation's seal, a DSSE-signed manifest, a `document.issued` ledger record, and legal holds on every record it cites. `bpc verify` checks issued documents offline in an exported bundle (`bpcd export bundle.tar --with-documents`).
+
+| Document | Standard output | Issue it with |
+|---|---|---|
+| AI provenance record for one pull request | OSCAL 1.2.3 assessment-results | `bpcd issue PROJECT REPO PR`, or the project page |
+| Conformance report for one framework (any in the table below) | OSCAL 1.2.3 assessment-results | `bpcd report conformance PROJECT nist-ssdf-1.1` |
+| SOC 2 CC8.1 change-management pack for an ended period | OSCAL 1.2.3 assessment-results | `bpcd report change-pack PROJECT --from --to` |
+| SBOM/VEX bundle for one commit, from CI-verified SBOM uploads only | the uploaded CycloneDX/SPDX files unchanged, plus OpenVEX 0.2.0 | `bpcd report sbom PROJECT REPO SHA` |
+| Plan of action and milestones from failing and stale controls | OSCAL 1.2.3 plan-of-action-and-milestones | `bpcd report poam PROJECT` |
+| Compliance overview of one project | | `bpcd report overview PROJECT` |
+| AI bill of materials | CycloneDX 1.7 | `bpcd report ai-bom PROJECT [--from --to]` |
+| AI agent identity and permission inventory | the inventory as JSON (this tool's own format) | `bpcd report agents PROJECT` |
+| CISA Secure Software Development Attestation, draft and signed | | portal only (below) |
+
+Each can also be issued from the project page by a compliance officer.
+
+**CISA attestation.** A compliance officer prepares the draft from the project page; every box is empty and the annex shows each item's SSDF evidence and gaps. Only an authorised official who did not prepare it can sign it (an `admin` account holds every role, so an admin who did not prepare it can sign too), ticking each item, giving name and title, and entering a fresh authenticator code. The signed version is a new document version whose PDF seal names the signer.
+
+**POA&M owners.** On the newest POA&M, an authorised official or compliance officer (or an admin, who holds every role) sets each open item's owner and due date with a fresh authenticator code; the next version shows them.
+
+## What works today: the portal
+
+Sign in with password and authenticator code at the server's URL. From the overview:
+
+1. **Team overview:** each project's control posture, the failing and stale controls, the gates waiting on you, and whether the newest checkpoint's signature verifies and has a TSA timestamp.
+2. **Connect a project** (admins): create the project, mint its ingest token (shown once, after a fresh authenticator code), copy the `bpc connect` commands and the workflow YAML, then watch for its first event.
+3. **Drill-down:** a project's Controls page links each piece of evidence to its ledger record, which shows the record, its assurance, its payload state and holds, and its inclusion proof in the newest checkpoint, verified on the server.
+4. **Documents:** issue, download each output, and sign or assign where the document asks for it.
+5. **Gates:** decide with a reason and a fresh authenticator code; the person who asked cannot decide. "The person who asked" is the request's declared `actor`: the MCP tool `gate_request`, and `bpc gate request` without `--actor`, send none, so for those requests this check does not apply. As everywhere in the portal, an `admin` passes every role check (authorised official, compliance officer) on gates, risk acceptance, policies and POA&M owners.
+6. **AI activity:** agent sessions, models and tools, and AI-assisted changes against independent human review, using the same functions as the AI-BOM and the AI controls.
+7. **Auditor workspace** (auditors, compliance officers, authorised officials): download a control's population for a period, draw a recorded reproducible sample, and download this project's offline bundle (verify it with `bpc verify bundle.tar --anchor KEY --allow-partial`).
+
+## What works today: controls and frameworks
+
+bpcd judges each project against a set of internal controls (`src/bpc/controls/controls.json`, or your own via `controls_file` in `bpcd.json`). Each control has an owner, a frequency, a procedure and a rule:
+
+- **Per-change rules** reuse the AI provenance checks for every pull request merged in a window: independent approval, approval of the final head, approval before merge, CI on the final commit. AI-assisted changes can be singled out.
+- **Evidence rules** need a record of given types *at given assurance levels* within a freshness window. A scan an agent declares never satisfies a control that needs CI-verified scans, and an annual policy approval goes stale after a year.
+
+Results are `satisfied`, `failing` (listing the failing pull requests), `stale`, `no_population` or `risk_accepted`, and each cites the ledger records it rests on. Controls map to framework requirements (NIST IR 8477 relationships), which roll up to `met`, `gap`, `attention`, `accepted`, `no_activity` or `not_covered`:
+
+| Framework | Requirements | Catalog |
+|---|---|---|
+| NIST SP 800-218 SSDF v1.1 | 42 tasks | NIST OSCAL, vendored unchanged and hash-pinned |
+| NIST AI RMF 1.0 | 72 subcategories | NIST OSCAL, vendored unchanged and hash-pinned |
+| NIST SP 800-218A SSDF profile for generative AI | 48 tasks (SSDF's 42 plus 6 on training data) | extracted verbatim from the NIST PDF, hash-pinned |
+| NIST AI 600-1 Generative AI Profile | 212 suggested actions | extracted verbatim from the NIST PDF, hash-pinned |
+| SOC 2 TSC common criteria CC6, CC7, CC8 | 14 | identifiers plus our own summaries |
+| ISO/IEC 27001:2022 A.8.25 to A.8.34 | 10 | identifiers plus our own summaries |
+| SLSA v1.2 Build and Source tracks | 7 | our own summaries |
+| ISO/IEC 42001:2023 Annex A | 38 | identifiers plus our own summaries |
+| EU AI Act, Regulation (EU) 2024/1689 | 24 articles | article numbers plus our own summaries |
+| NYDFS 23 NYCRR Part 500 (2023 amendment) | 16 sections | section numbers plus our own summaries |
+| IT general controls for SOX 404 | 14 | our own model (SOX and PCAOB do not number ITGCs) |
+| NAIC Insurance Data Security Model Law #668 | 11 | section numbers plus our own summaries |
+
+```bash
+bpc controls --framework nist-ssdf-1.1     # exit 1 while any control is failing
+bpcd controls export oscal/                 # OSCAL catalog of the controls + one mapping-collection per framework
+```
+
+Requirements no control speaks to stay `not_covered` rather than being claimed: most EU AI Act obligations bind providers and deployers of high-risk AI systems or general-purpose models, which a team using coding agents usually is not, so only Article 4 (AI literacy) is mapped. The summaries for ISO, EU, NYDFS and NAIC are not legal advice; the published texts are authoritative.
+
+Agents get the same through the MCP tools `controls_status` and `requirement_status`.
+
+**Policies, reviews and risk acceptance (portal).** Compliance officers and authorised officials approve policy versions and sign off access reviews on the Policies page, each with a fresh authenticator code. These are organisation-wide, so they are recorded in the reserved ledger project `bpc.org` and count for every project; a control cites them as `org#N`. On a project's Controls page anyone signed in except an auditor can ask to accept the risk of a failing or stale control, giving a reason, an owner and an end date at most 366 days away. An authorised official or compliance officer *other than the asker* decides, with a fresh code. While the acceptance lasts the control reads `risk_accepted`; when it lapses the control fails again.
+
+**Evidence that expires.** `bpc evidence add cert.pdf --expires 2027-03-31` (or `expires` on the MCP tool `evidence_add`) records the last day the evidence counts, such as a certificate's expiry. After that day it no longer satisfies any control; a malformed date counts as expired.
+
+**Populations and samples for period testing.** An auditor testing a control over a period gets the full population and a sample anyone can repeat:
+
+```bash
+bpcd population api BPC-CHG-01 --from 2026-01-01T00:00:00.000000Z --to 2026-07-01T00:00:00.000000Z --out pop.json
+bpcd sample api BPC-CHG-01 --from 2026-01-01T00:00:00.000000Z --to 2026-07-01T00:00:00.000000Z --size 25 [--seed HEX]
+```
+
+The sample is the `size` items with the smallest sha256(seed ‖ item key). The seed, the population's sha256 and the selection are written to the ledger as a `sample.drawn` record before they are shown, so every draw is on the record and a sample cannot be quietly redrawn until it looks good. Reconciling the population against GitHub's own list of merged pull requests is not built yet.
+
+**Legal holds and retention.** Every issued document holds the payloads it cites, one hold per document version, so a payload stays held while any document or litigation hold still needs it (`bpcd hold list|place|release`). With `retention_days` set in `bpcd.json`, payloads older than that are erased daily, except held ones; the chained records and hashes stay, so the ledger still verifies (`bpcd retention run --dry-run` shows what would go).
+
+## What works today: connecting projects
+
+The `bpc` client needs only `cryptography`. It never blocks on the server. Records go to a local spool first (`~/.local/state/bpc/spool/`), and the server's signed receipt for each one is kept, so `bpc audit-receipts` can later prove the server kept everything it acknowledged.
+
+```bash
+pip install 'bulletproof-compliance @ git+https://github.com/bulletproofsoftware-ai/bulletproof-compliance'   # [mcp] extra for the MCP server
+bpc connect https://compliance.acme.com --project payments --repo .   # asks for the ingest token
+bpc log "rotated the staging DB password" --attr ticket=OPS-12
+bpc evidence add pentest-2026.pdf --name "annual pentest"
+bpc gate request "Release v2.0" --pr 41      # prints the gate id; a human decides in the portal
+bpc collect conductor                        # conductor phase and every BRD requirement, as declared evidence
+bpc status
+```
+
+`connect` pins the server's ledger key and stores the token in `~/.config/bpc/connections.json` (0600). `--repo` writes a `.bpc.json` holding the server and project, with no secrets, so hooks and the MCP server find the right connection from the working directory. The server URL must be `https://`; plain http is accepted only when the host is exactly `localhost`, `127.0.0.1` or `[::1]`, and a URL carrying a user name or password is refused. The same rule applies to `BPC_SERVER`, a `.bpc.json` server, bpcd's `public_url` and the Action's `server` input. Neither the client nor the Action follows a redirect: a 3xx answer is a failure (the Action's step exits non-zero), and the token is never sent to the URL it names.
+
+`BPC_SERVER`, `BPC_PROJECT` and `BPC_TOKEN` override both files, with one rule: a `BPC_TOKEN` from the environment is sent only to a server you chose, that is `BPC_SERVER` or a server in your own `connections.json`. A cloned repository writes its own `.bpc.json`, so when `BPC_SERVER` is unset and `.bpc.json` names a server that is not in `connections.json` (another host, port or path), bpc refuses before any request, and the error names both hosts. To send an environment token to the server a repository names, set `BPC_SERVER` to it; that is the only opt-in. A token stored by `bpc connect` is kept per server and only ever goes to that server.
+
+**Conductor projects.** `bpc collect conductor` reads `conductor-state.json` and `BRD-tracker.json` in the project directory (or `--path`) and records the current phase, the tier and every requirement with its raw status, also counted as done, implemented, in progress, open, closed without being done, or other. A status it does not recognise is `other`, never done. The record is `declared` evidence: a summary for readers of the ledger, not proof that the requirements are met.
+
+**Claude Code plugin** (`plugin/`). It records session start and stop with the model, and each tool call with the tool name and repo-relative file paths. Shell commands are recorded only as a salted hash, never as text. Records are `declared` and go to the spool; a detached `bpc flush` sends them at session start and stop. The hook always exits 0. Last measured in the end-to-end run (2026-10-26) on an idle Apple M4 Max: p95 42.7 ms warm, 127.8 ms cold (target: under 50 ms warm, under 150 ms cold); a loaded machine is slower. On machines that force `PYTHONPYCACHEPREFIX` to a directory the user can't write, Python recompiles every import on every run and the hook takes about 100 ms.
+
+**MCP server** (`bpc mcp`, stdio). Tools: `audit_log`, `evidence_add` (files inside the project only), `incident_report`, `gate_request`, `gate_status`, `compliance_status`, `controls_status`, `requirement_status`, `docs_list`, `doc_get`. There is no tool to decide a gate, and the server refuses a decision sent with an ingest token anyway.
+
+**GitHub Action** (`action/ingest`). Sends test results, scans, SBOMs and builds using the run's GitHub OIDC token. The records are stored as `ci_verified`, with the repository, workflow, ref and commit taken from the signed token. The job needs `permissions: id-token: write`.
+
+**Witness** (`action/witness`, template `witness-workflow.yml`). Run it on a schedule from a separate repository with branch protection. Each run checks that the newest global checkpoint is signed by the pinned key and is consistent with the last one witnessed, then commits it with its TSA token. A rollback, a fork or rewritten history fails the run. Auditors read checkpoints from the witness repository, not from the server. The same check runs locally:
+
+```bash
+bpc witness https://compliance.acme.com --origin compliance.acme.com/acme --anchor <server-key> --state witness/
+```

@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Connect {{ project.name }}{% endblock %}
+{% block main %}
+<p class="crumbs"><a href="/">Overview</a> / <a href="/connect">Connect a project</a> / {{ project.id }}</p>
+<h1>Connect {{ project.name }}</h1>
+{% if created %}<p class="muted">Created project <code>{{ project.id }}</code>{% if project.repos %} for {{ project.repos | join(", ") }}{% endif %}.</p>{% endif %}
+
+<section class="card">
+  <h2>Ingest token</h2>
+  <p class="label">Shown once. Copy it into your secrets manager now: the server keeps only its hash.</p>
+  <pre><code id="ingest-token">{{ token }}</code></pre>
+  <p class="muted">It may write agent sessions, actions, model use, logs, evidence, gate requests and incident reports for <code>{{ project.id }}</code>, all recorded as <em>declared</em>. It cannot decide gates.</p>
+</section>
+
+<section class="card">
+  <h2>1. Connect a developer machine and this repository</h2>
+  <p>Run this in the repository root. <code>bpc connect</code> asks for the ingest token (typing is hidden), pins the server's key and writes <code>.bpc.json</code>. The <code>bpc log</code> line sends a first event.</p>
+  <pre><code>{{ snippets.connect }}</code></pre>
+  <p>Commit the <code>.bpc.json</code> it writes; it holds no secrets:</p>
+  <pre><code>{{ snippets.repo_file }}</code></pre>
+  <p class="muted">In a container or CI job, set these variables instead; they override any saved connection.</p>
+  <pre><code>{{ snippets.env }}</code></pre>
+</section>
+
+<section class="card">
+  <h2>2. Claude Code plugin</h2>
+  <p>Install the plugin in <code>plugin/</code> of the bulletproof-compliance repository. Its hooks record session start and stop and each tool call as declared evidence, using the connection above (found through <code>.bpc.json</code>). They never block the agent. For its MCP tools (audit log, evidence, gates, compliance status) install the MCP extra:</p>
+  <pre><code>{{ snippets.mcp }}</code></pre>
+</section>
+
+<section class="card">
+  <h2>3. CI evidence from GitHub Actions</h2>
+  {% if snippets.workflow %}
+  <p>Add a step to a workflow. It uses the run's GitHub OIDC token, not the ingest token, so the records are <em>ci_verified</em>. <code>type</code> is one of test_run, scan, sbom or build; <code>file</code> is optional (max 5 MiB).</p>
+  <pre><code>{{ snippets.workflow }}</code></pre>
+  {% if snippets.audience_mismatch %}<p class="error" role="alert">This server's OIDC audience is not its public URL, and the Action asks for a token with the server URL as its audience, so the server will refuse it.</p>{% endif %}
+  {% else %}
+  <p class="muted">This project has no GitHub repositories, so the server refuses CI evidence for it: a workflow's OIDC token must come from a repository connected to the project.</p>
+  {% endif %}
+</section>
+
+<p><a href="/connect/{{ project.id }}">Check for the first event</a></p>
+{% endblock %}

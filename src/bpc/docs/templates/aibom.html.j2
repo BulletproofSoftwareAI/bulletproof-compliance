@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{ m.title }}</title>
+<style>{{ css | safe }}</style>
+</head>
+<body>
+{% macro cite(refs) %}{% for r in refs %}<a class="cite" href="#{{ r }}">{{ r }}</a>{% endfor %}{% endmacro %}
+<header>
+  <p class="org">{{ m.org }}</p>
+  <h1>{{ m.title }}</h1>
+  <p class="label">{{ m.label }}</p>
+  <dl class="meta">
+    <dt>Project</dt><dd>{{ m.project_name }} · <code>{{ m.project }}</code></dd>
+    <dt>Scope</dt><dd>{% if m.period %}{{ m.period.start }} → {{ m.period.end }}{% else %}every agent record up to the evidence cut-off{% endif %}</dd>
+    <dt>Document</dt><dd><code>{{ m.doc_id }}</code> · version {{ m.version }}</dd>
+    <dt>Evidence cut-off</dt><dd>checkpoint {{ m.checkpoint.size }} · signed {{ m.checkpoint.time }}</dd>
+    <dt>Checkpoint root</dt><dd><code>{{ m.checkpoint.root }}</code></dd>
+    <dt>CycloneDX</dt><dd>{{ m.spec_version }} · <code>{{ m.serial }}</code> · version {{ m.version }}</dd>
+  </dl>
+</header>
+
+<section>
+  <h2>Summary</h2>
+  <p class="label">Declared, not verified. {{ m.declared_note }}</p>
+  <dl class="meta">
+    <dt>Models</dt><dd>{{ m.models | length }}</dd>
+    <dt>Agents</dt><dd>{{ m.agents | length }} · {{ m.sessions }} session(s) · {{ m.actions }} tool call(s)</dd>
+    <dt>Tools</dt><dd>{{ m.tool_count }} · {{ m.tools | length }} built-in · {{ m.servers | length }} MCP server(s)</dd>
+    <dt>Independent approval</dt><dd>{{ m.approval.approved }} of {{ m.approval.total }} merged AI-assisted change(s){% if m.approval.unknown %} · {{ m.approval.unknown }} without a change record, counted as not approved{% endif %}</dd>
+  </dl>
+</section>
+
+<section>
+  <h2>Models</h2>
+  {% if m.models %}
+  <table>
+    <thead><tr><th>Model (as recorded)</th><th>Sessions</th><th>Records</th><th>First seen</th><th>Last seen</th></tr></thead>
+    <tbody>
+    {% for x in m.models %}
+      <tr><td>{{ x.name }} {{ cite(x.refs) }}</td><td>{{ x.sessions }}</td><td>{{ x.records }}</td><td>{{ x.first_seen }}</td><td>{{ x.last_seen }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p>No agent record names a model.</p>{% endif %}
+</section>
+
+<section>
+  <h2>Agents</h2>
+  {% if m.agents %}
+  <table>
+    <thead><tr><th>Agent</th><th>Sessions</th><th>Tool calls</th><th>Models</th><th>First seen</th><th>Last seen</th></tr></thead>
+    <tbody>
+    {% for x in m.agents %}
+      <tr><td>{{ x.name }} {{ cite(x.refs) }}</td><td>{{ x.sessions }}</td><td>{{ x.actions }}</td><td>{{ x.models | join(", ") or "none recorded" }}</td><td>{{ x.first_seen }}</td><td>{{ x.last_seen }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p>No agent records.</p>{% endif %}
+</section>
+
+<section>
+  <h2>Tools and MCP servers</h2>
+  {% if m.tools or m.servers %}
+  <table>
+    <thead><tr><th>Tool</th><th>Calls</th><th>Sessions</th><th>First seen</th><th>Last seen</th></tr></thead>
+    <tbody>
+    {% for x in m.tools %}
+      <tr><td>{{ x.name }} {{ cite(x.refs) }}</td><td>{{ x.records }}</td><td>{{ x.sessions }}</td><td>{{ x.first_seen }}</td><td>{{ x.last_seen }}</td></tr>
+    {% endfor %}
+    {% for x in m.servers %}
+      <tr><td>MCP server <strong>{{ x.name }}</strong> {{ cite(x.refs) }}<br>{% for t in x.tools %}{{ t.name }} ({{ t.records }}){% if not loop.last %}, {% endif %}{% endfor %}</td><td>{{ x.records }}</td><td>{{ x.sessions }}</td><td>{{ x.first_seen }}</td><td>{{ x.last_seen }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p>No tool calls were recorded.</p>{% endif %}
+</section>
+
+<section>
+  <h2>AI-assisted changes</h2>
+  {% if m.changes %}
+  <table>
+    <thead><tr><th>Change</th><th>Independent approval</th></tr></thead>
+    <tbody>
+    {% for c in m.changes %}
+      <tr><td>{{ c.repo }} #{{ c.pr }}{% if c.title %}: {{ c.title }}{% endif %} {{ cite(c.refs) }}</td><td class="state {{ 'satisfied' if c.approved else 'not-satisfied' }}">{{ "yes" if c.approved else "no" }}{% if c.detail %} ({{ c.detail }}){% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p>No merged change in scope was AI-assisted.</p>{% endif %}
+</section>
+
+<section class="evidence">
+  <h2>Evidence</h2>
+  <p class="note">Assurance: platform_verified = read from GitHub by bpcd · ci_verified = GitHub Actions OIDC · human_mfa = decided with a fresh TOTP code · system = bpcd · declared = the developer's or agent's own tooling.</p>
+  <ol>
+  {% for e in m.evidence %}
+    {% set r = ref(e.project, e.seq, m.project) %}
+    <li id="{{ r }}"><span class="seq">{{ r }}</span> {{ e.project }}/{{ e.seq }} · {{ e.type }} · {{ e.assurance }} · received {{ e.received_ts }}<br><code>{{ e.hash }}</code></li>
+  {% endfor %}
+  </ol>
+</section>
+</body>
+</html>

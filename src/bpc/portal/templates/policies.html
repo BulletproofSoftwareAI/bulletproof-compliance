@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Policies and reviews{% endblock %}
+{% block main %}
+<h1>Policies and reviews</h1>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<section class="card">
+  <h2>Policies</h2>
+  <table>
+    <thead><tr><th scope="col">Policy</th><th scope="col">Approved version</th><th scope="col">Approved</th><th scope="col">By</th></tr></thead>
+    <tbody>
+    {% for p in policies %}{% set a = latest.get(p) %}
+      <tr><td><code>{{ p }}</code></td>
+        <td>{{ a.attrs.version if a else "none" }}</td>
+        <td>{{ a.received_ts[:10] if a else "never" }}</td>
+        <td>{{ a.attrs.decided_by if a else "" }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if can_decide %}
+  <form method="post" action="/policies" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Policy <select name="policy" required>{% for p in policies %}<option value="{{ p }}">{{ p }}</option>{% endfor %}</select></label>
+    <label>Version <input type="text" name="version" maxlength="40" required></label>
+    <label>Policy text (the approved wording is stored with its hash) <textarea name="text" rows="10" required></textarea></label>
+    <label>Authenticator code (confirms it is you) <input type="text" name="totp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label>
+    <button type="submit">Approve this version</button>
+  </form>
+  {% endif %}
+</section>
+<section class="card">
+  <h2>Review sign-offs</h2>
+  {% for r in signoffs %}
+  <p><code>{{ r.attrs.subject }}</code> signed off {{ r.received_ts[:10] }} by {{ r.attrs.decided_by }}: {{ r.attrs.notes }}</p>
+  {% else %}<p class="muted">None yet.</p>{% endfor %}
+  {% if can_decide %}
+  <form method="post" action="/signoffs" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Review <select name="subject">{% for x in subjects %}<option value="{{ x }}">{{ x }}</option>{% endfor %}</select></label>
+    <label>What was reviewed and what changed <textarea name="notes" rows="4" maxlength="4000" required></textarea></label>
+    <label>Authenticator code (confirms it is you) <input type="text" name="totp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label>
+    <button type="submit">Sign off</button>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

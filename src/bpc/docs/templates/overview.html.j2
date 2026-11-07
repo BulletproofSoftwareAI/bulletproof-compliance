@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{ m.title }}</title>
+<style>{{ css | safe }}</style>
+</head>
+<body>
+{% macro cite(refs) %}{% for r in refs %}<a class="cite" href="#{{ r }}">{{ r }}</a>{% endfor %}{% endmacro %}
+{% macro state(s) %}{{ 'satisfied' if s in ('met', 'satisfied') else ('not-satisfied' if s in ('gap', 'attention', 'failing', 'stale') else '') }}{% endmacro %}
+<header>
+  <p class="org">{{ m.org }}</p>
+  <h1>{{ m.title }}</h1>
+  <p class="label">{{ m.label }}</p>
+  <dl class="meta">
+    <dt>Project</dt><dd>{{ m.project_name }} · <code>{{ m.project }}</code></dd>
+    <dt>Document</dt><dd><code>{{ m.doc_id }}</code> · version {{ m.version }}</dd>
+    <dt>Evidence cut-off</dt><dd>checkpoint {{ m.checkpoint.size }} · signed {{ m.checkpoint.time }}</dd>
+    <dt>Checkpoint root</dt><dd><code>{{ m.checkpoint.root }}</code></dd>
+    {% if m.org_checkpoint %}<dt>Organisation</dt><dd>bpc.org checkpoint {{ m.org_checkpoint.size }} · <code>{{ m.org_checkpoint.root | short }}</code></dd>{% endif %}
+    <dt>Controls</dt><dd>version {{ m.controls_version }}</dd>
+    <dt>Repositories</dt><dd>{{ m.scope.repos | join(", ") or "none yet" }}</dd>
+    <dt>Evidence period</dt><dd>{% if m.scope.first %}{{ m.scope.first }} to {{ m.checkpoint.time }}{% else %}no records{% endif %}</dd>
+  </dl>
+</header>
+
+<section>
+  <h2>Summary</h2>
+  <p>{% for s, n in m.status_counts %}{{ n }} {{ s }}{% if not loop.last %} · {% endif %}{% endfor %} of {{ m.controls | length }} controls ·
+     {{ m.open_items | length }} open weaknesses · {{ m.accepted | length }} accepted risks ·
+     {{ m.ai.ai_merged }} of {{ m.ai.merged }} merged changes AI-assisted, {{ m.ai.independent }} independently approved ·
+     {{ m.gates.open | length }} open gates.</p>
+  <p class="note">Items cite the ledger records they rest on. Counts over a whole chain are computed from every record inside the signed checkpoint above.</p>
+</section>
+
+<section>
+  <h2>Framework posture</h2>
+  <table>
+    <thead><tr><th>Framework</th>{% for s in m.statuses %}<th>{{ s }}</th>{% endfor %}<th>Total</th><th>Last report</th></tr></thead>
+    <tbody>
+    {% for p in m.posture %}
+      <tr><td>{{ p.title }}</td>{% for s, n in p.counts %}<td class="{{ 'state ' ~ state(s) if n and s in ('met', 'gap', 'attention') else '' }}">{{ n }}</td>{% endfor %}<td>{{ p.total }}</td>
+          <td>{% if p.report %}v{{ p.report.version }} · {{ p.report.date[:10] }} {{ cite([p.report.ref]) }}{% else %}none{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>Controls and owners</h2>
+  <table>
+    <thead><tr><th>Control</th><th>Owner</th><th>Status</th><th>Finding</th></tr></thead>
+    <tbody>
+    {% for c in m.controls %}
+      <tr><td><code>{{ c.id }}</code> {{ c.title }}</td><td>{{ c.owner }}</td><td class="state {{ state(c.status) }}">{{ c.status }}</td><td>{{ c.detail }} {{ cite(c.refs) }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>Open weaknesses and accepted risks</h2>
+  {% if m.open_items %}
+  <ul>{% for it in m.open_items %}<li><strong>{{ it.id }}</strong> ({{ it.status }}): {{ it.detail }} {{ cite(it.refs) }}</li>{% endfor %}</ul>
+  {% else %}<p>No control is failing or stale at the evidence cut-off.</p>{% endif %}
+  {% if m.poam %}<p class="note">Latest POA&amp;M: version {{ m.poam.version }}, {{ m.poam.date }} {{ cite([m.poam.ref]) }}.</p>{% else %}<p class="note">No POA&amp;M has been issued yet.</p>{% endif %}
+  {% if m.accepted %}
+  <ul>{% for it in m.accepted %}<li><strong>{{ it.id }}</strong>: accepted until {{ it.acceptance.expires }} by {{ it.acceptance.approved_by }}, owner {{ it.acceptance.owner }} {{ cite([it.acceptance.ref]) }}</li>{% endfor %}</ul>
+  {% else %}<p>No risk acceptance is in effect.</p>{% endif %}
+</section>
+
+<section>
+  <h2>AI activity</h2>
+  <dl class="meta">
+    <dt>Agent sessions</dt><dd>{{ m.ai.sessions }}{% if m.ai.last_session %} · latest {{ m.ai.last_session.date }} {{ cite([m.ai.last_session.ref]) }}{% endif %}</dd>
+    <dt>Agent actions</dt><dd>{{ m.ai.actions }}</dd>
+    <dt>Model use</dt><dd>{{ m.ai.model_use }}</dd>
+    <dt>Models seen</dt><dd>{% for name, n in m.ai.models %}{{ name }} ({{ n }}){% if not loop.last %}, {% endif %}{% else %}none{% endfor %}</dd>
+    <dt>AI-assisted merges</dt><dd>{{ m.ai.ai_merged }} of {{ m.ai.merged }} · {{ m.ai.independent }} with an independent approval · {{ m.ai.ai_merged - m.ai.independent }} without</dd>
+    {% if m.ai.changes %}<dt>Changes</dt><dd>{% for c in m.ai.changes %}{{ c.key }} {{ cite([c.ref]) }}: {{ 'independently approved' if c.independent else 'no independent approval' }}{% if not loop.last %}<br>{% endif %}{% endfor %}</dd>{% endif %}
+  </dl>
+</section>
+
+<section>
+  <h2>Release gates</h2>
+  {% if m.gates.open %}
+  <ul>{% for g in m.gates.open %}<li><strong>Open:</strong> {{ g.title }}{% if g.repo %} ({{ g.repo }}{% if g.pr %} #{{ g.pr }}{% endif %}){% endif %} · requested {{ g.requested }} {{ cite([g.ref]) }}</li>{% endfor %}</ul>
+  {% else %}<p>No release gate is open.</p>{% endif %}
+  <p class="note">Decided: {% for d, n in m.gates.decided %}{{ d }} ({{ n }}){% if not loop.last %}, {% endif %}{% else %}none{% endfor %} {{ cite(m.gates.decided_refs) }}</p>
+</section>
+
+<section>
+  <h2>Documents issued</h2>
+  {% if m.documents %}
+  <table>
+    <thead><tr><th>Document</th><th>Type</th><th>Version</th><th>Issued</th></tr></thead>
+    <tbody>
+    {% for d in m.documents %}
+      <tr><td>{{ d.title }}</td><td><code>{{ d.type }}</code></td><td>{{ d.version }}</td><td>{{ d.date }} {{ cite([d.ref]) }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p>No document has been issued for this project yet.</p>{% endif %}
+</section>
+
+<section>
+  <h2>Evidence by assurance level</h2>
+  <table>
+    <thead><tr><th>Assurance</th><th>Project records</th><th>Organisation records</th></tr></thead>
+    <tbody>
+    {% for a, n in m.assurance.project %}<tr><td>{{ a }}</td><td>{{ n }}</td><td>{{ m.assurance.org[loop.index0][1] }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>Not covered by this overview</h2>
+  <table>
+    <thead><tr><th>Section</th><th>Why</th></tr></thead>
+    <tbody>{% for section, why in m.not_covered %}<tr><td>{{ section }}</td><td>{{ why }}</td></tr>{% endfor %}</tbody>
+  </table>
+</section>
+
+<section class="evidence">
+  <h2>Evidence</h2>
+  <p class="note">Assurance: platform_verified = read from GitHub by bpcd · ci_verified = GitHub Actions OIDC · human_mfa = decided with a fresh TOTP code · system = bpcd · declared = the developer's or agent's own tooling.</p>
+  <ol>
+  {% for e in m.evidence %}
+    {% set r = ref(e.project, e.seq, m.project) %}
+    <li id="{{ r }}"><span class="seq">{{ r }}</span> {{ e.project }}/{{ e.seq }} · {{ e.type }} · {{ e.assurance }} · received {{ e.received_ts }}<br><code>{{ e.hash }}</code></li>
+  {% endfor %}
+  </ol>
+</section>
+</body>
+</html>

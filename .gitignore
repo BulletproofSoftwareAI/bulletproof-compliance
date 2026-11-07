@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+.venv/
+*.egg-info/
+build/
+dist/
+# runtime state: ledgers, blobs, signing keys
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.pem
+/state/
+# local Claude Code state (agent memory, agent worktrees); never part of the product
+/.claude/

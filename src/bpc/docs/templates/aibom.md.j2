@@ -1,0 +1,90 @@
+{% macro cite(refs) %}{% for r in refs %}[^{{ r }}]{% endfor %}{% endmacro %}
+# {{ m.title | md }}
+
+| | |
+|---|---|
+| Organisation | {{ m.org | md }} |
+| Project | {{ m.project_name | md }} (`{{ m.project }}`) |
+| Scope | {% if m.period %}{{ m.period.start }} to {{ m.period.end }} (start inclusive, end exclusive; by the time bpcd received each record){% else %}every agent record up to the evidence cut-off{% endif %} |
+| Document | `{{ m.doc_id }}` version {{ m.version }}{% if m.supersedes %} (supersedes manifest `{{ m.supersedes | short }}`){% endif %} |
+| Evidence cut-off | ledger checkpoint {{ m.checkpoint.size }}, root `{{ m.checkpoint.root }}`, signed {{ m.checkpoint.time }} |
+| Bill of materials | CycloneDX {{ m.spec_version }} JSON, serial number `{{ m.serial }}`, version {{ m.version }} |
+
+> **{{ m.label }}**
+
+> **Declared, not verified.** {{ m.declared_note }}
+
+## Summary
+
+- **Models:** {{ m.models | length }}
+- **Agents:** {{ m.agents | length }} ({{ m.sessions }} session(s), {{ m.actions }} tool call(s))
+- **Tools:** {{ m.tool_count }} ({{ m.tools | length }} built-in, {{ m.tool_count - m.tools | length }} from {{ m.servers | length }} MCP server(s))
+- **Merged AI-assisted changes with independent approval:** {{ m.approval.approved }} of {{ m.approval.total }}{% if m.approval.unknown %} ({{ m.approval.unknown }} merge(s) without a change record count as not approved, since they cannot be shown to be free of AI){% endif %}. Approval is read by bpcd from GitHub (platform verified); AI involvement is declared.
+
+## Models
+
+{% if m.models %}
+| Model (as recorded) | Sessions | Records | First seen | Last seen |
+|---|---|---|---|---|
+{% for x in m.models %}
+| {{ x.name | md }}{{ cite(x.refs) }} | {{ x.sessions }} | {{ x.records }} | {{ x.first_seen }} | {{ x.last_seen }} |
+{% endfor %}
+{% else %}
+No agent record names a model.
+{% endif %}
+
+## Agents
+
+{% if m.agents %}
+| Agent | Sessions | Tool calls | Models | First seen | Last seen |
+|---|---|---|---|---|---|
+{% for x in m.agents %}
+| {{ x.name | md }}{{ cite(x.refs) }} | {{ x.sessions }} | {{ x.actions }} | {{ x.models | map("md") | join(", ") or "none recorded" }} | {{ x.first_seen }} | {{ x.last_seen }} |
+{% endfor %}
+{% else %}
+No agent records.
+{% endif %}
+
+## Tools
+
+{% if m.tools %}
+| Tool | Calls | Sessions | First seen | Last seen |
+|---|---|---|---|---|
+{% for x in m.tools %}
+| {{ x.name | md }}{{ cite(x.refs) }} | {{ x.records }} | {{ x.sessions }} | {{ x.first_seen }} | {{ x.last_seen }} |
+{% endfor %}
+{% else %}
+No built-in tool calls were recorded.
+{% endif %}
+
+## MCP servers
+
+{% if m.servers %}
+| MCP server | Calls | Sessions | Tools (calls) | First seen | Last seen |
+|---|---|---|---|---|---|
+{% for x in m.servers %}
+| {{ x.name | md }}{{ cite(x.refs) }} | {{ x.records }} | {{ x.sessions }} | {% for t in x.tools %}{{ t.name | md }} ({{ t.records }}){% if not loop.last %}, {% endif %}{% endfor %} | {{ x.first_seen }} | {{ x.last_seen }} |
+{% endfor %}
+{% else %}
+No MCP tool calls were recorded.
+{% endif %}
+
+## AI-assisted changes
+
+{% if m.changes %}
+| Change | Independent approval |
+|---|---|
+{% for c in m.changes %}
+| {{ c.repo | md }} #{{ c.pr }}{% if c.title %}: {{ c.title | md }}{% endif %}{{ cite(c.refs) }} | {{ "yes" if c.approved else "**no**" }}{% if c.detail %} ({{ c.detail | md }}){% endif %} |
+{% endfor %}
+{% else %}
+No merged change in scope was AI-assisted.
+{% endif %}
+
+## Evidence
+
+{{ assurance_note }}
+
+{% for e in m.evidence %}
+[^{{ ref(e.project, e.seq, m.project) }}]: Ledger record `{{ e.project }}/{{ e.seq }}`, `{{ e.type }}`, {{ e.assurance }}, received {{ e.received_ts }}, sha256 `{{ e.hash }}`.
+{% endfor %}

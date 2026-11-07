@@ -1,0 +1,75 @@
+{% macro cite(refs) %}{% for r in refs %}[^{{ r }}]{% endfor %}{% endmacro %}
+{% macro counts(items) %}{% for name, n in items %}{{ name | md }} ({{ n }}){% if not loop.last %}, {% endif %}{% else %}none{% endfor %}{% endmacro %}
+# {{ m.title | md }}
+
+| | |
+|---|---|
+| Organisation | {{ m.org | md }} |
+| Project | {{ m.project_name | md }} (`{{ m.project }}`) |
+| Document | `{{ m.doc_id }}` version {{ m.version }}{% if m.supersedes %} (supersedes manifest `{{ m.supersedes | short }}`){% endif %} |
+| Evidence cut-off | ledger checkpoint {{ m.checkpoint.size }}, root `{{ m.checkpoint.root }}`, signed {{ m.checkpoint.time }} |
+
+> **{{ m.label }}**
+
+## Summary
+
+- **Agent identities seen:** {{ m.identities | length }}
+- **Credential agents hold:** the project ingest token, which may write only {{ m.permissions.agent_types | map("md") | join(", ") }}, always at assurance **{{ m.permissions.agent_assurance }}**.
+- **Active ingest tokens:** {% if m.store.included %}{{ m.active_tokens }} of {{ m.store.tokens | length }} (from the server's store, see below){% else %}not included (no credential store was read){% endif %}
+
+## Agent identities
+
+Each identity is the agent its tooling names and the actor the record carries. Everything an agent reports is *declared*. The plugin hooks and the MCP server send no actor ("not sent"); an actor removed by erasure shows as "erased".
+
+{% for i in m.identities %}
+### {{ i.agent | md }} as {{ i.actor | md }}
+
+- **Actor:** {{ i.actor | md }}{% if i.actor_ref %} (actor reference `{{ i.actor_ref }}`){% endif %}{{ cite(i.refs) }}
+- **Seen:** {{ i.first_seen }} to {{ i.last_seen }}; {{ i.records }} record(s), {{ i.sessions }} session(s)
+- **Record types:** {{ counts(i.types) }}
+- **Models:** {{ counts(i.models) }}
+- **Tools:** {{ counts(i.tools) }}
+- **MCP servers:** {% for s in i.servers %}{{ s.name | md }} ({{ counts(s.tools) }}){% if not loop.last %}; {% endif %}{% else %}none{% endfor %}
+- **Repositories and branches:** {% for r in i.repos %}{{ r.repo | md }} ({{ r.branches | map("md") | join(", ") or "no branch recorded" }}){% if not loop.last %}; {% endif %}{% else %}none recorded{% endfor %}
+
+{% else %}
+No agent has written a record to this project.
+
+{% endfor %}
+## Permissions by credential
+
+Who may assert what is fixed by the credential that delivers a record, never by the caller (trust matrix of this generator version).
+
+| Credential | Assurance | Record types it may write |
+|---|---|---|
+{% for c in m.permissions.credentials %}
+| {{ c.title }}{% if c.agent_held %} **(held by agents)**{% endif %} | {{ c.assurance }} | {{ c.record_types | join(", ") }} |
+{% endfor %}
+
+An agent holding the ingest token cannot write {{ m.permissions.agent_cannot_write | join(", ") }}: reviews, approvals and merges come from bpcd's own GitHub sync, CI results need a GitHub OIDC token, and decisions need a person in the portal with a fresh TOTP code.
+
+## Ingest tokens
+
+> {{ m.store_note }}
+
+{% if m.store.included %}
+{% if m.store.tokens %}
+| Label | Created | Revoked |
+|---|---|---|
+{% for t in m.store.tokens %}
+| {{ t.label | md }} | {{ t.created }} | {{ t.revoked or "active" }} |
+{% endfor %}
+{% else %}
+The project has no ingest tokens.
+{% endif %}
+{% else %}
+Not included: this version was issued without reading the server's credential store.
+{% endif %}
+
+## Evidence
+
+{{ assurance_note }}
+
+{% for e in m.evidence %}
+[^{{ ref(e.project, e.seq, m.project) }}]: Ledger record `{{ e.project }}/{{ e.seq }}`, `{{ e.type }}`, {{ e.assurance }}, received {{ e.received_ts }}, sha256 `{{ e.hash }}`.
+{% endfor %}

@@ -1,0 +1,95 @@
+{% macro cite(seqs) %}{% for s in seqs %}[^r{{ s }}]{% endfor %}{% endmacro %}
+# {{ m.title | md }}
+
+| | |
+|---|---|
+| Organisation | {{ m.org | md }} |
+| Project | `{{ m.project }}` |
+| Document | `{{ m.doc_id }}` version {{ m.version }}{% if m.supersedes %} (supersedes manifest `{{ m.supersedes | short }}`){% endif %} |
+| Evidence cut-off | ledger checkpoint {{ m.checkpoint.size }}, root `{{ m.checkpoint.root }}`, signed {{ m.checkpoint.time }} |
+
+> **{{ m.label }}**
+
+## Change
+
+- **Pull request:** {{ m.subject.repo | md }} #{{ m.subject.pr }}: {{ m.subject.title | md }} {{ cite(m.subject.cite) }}
+- **Author:** {{ m.subject.author | md }}
+- **Branch:** {{ m.subject.head_ref | md }} → {{ m.subject.base_ref | md }}, {{ m.subject.commit_count }} commit(s)
+- **Final head commit:** `{{ m.subject.final_sha }}`
+{% if m.subject.merged %}
+- **Merged** {{ m.subject.merged_at }} by {{ m.subject.merged_by | md }} as `{{ m.subject.merge_commit_sha }}`
+{% else %}
+- **Not merged** at the evidence cut-off.
+{% endif %}
+
+## AI involvement
+
+{% if m.ai.involved %}
+{% if m.ai.declared_coauthors %}
+- **Declared AI co-authors** (commit trailers, *declared*): {{ m.ai.declared_coauthors | map("md") | join("; ") }} {{ cite(m.ai.coauthor_cite) }}
+{% endif %}
+- **Agent sessions:** {{ m.ai.sessions }}; **agent actions:** {{ m.ai.actions }}{% if m.ai.cite %} {{ cite(m.ai.cite) }}{% endif %}
+
+{% if m.ai.models %}
+- **Models:** {{ m.ai.models | counts }}
+{% endif %}
+{% if m.ai.tools %}
+- **Tools:** {{ m.ai.tools | counts }}
+{% endif %}
+
+Agent activity is reported by the agent's own tooling and is shown at the *declared* assurance level.
+{% else %}
+No AI involvement was declared for this change: no AI co-author trailers and no agent records reference it.
+{% endif %}
+
+## Human review
+
+{% if m.reviews %}
+| Reviewer | Outcome | Commit | Independent | When | Assurance |
+|---|---|---|---|---|---|
+{% for r in m.reviews %}
+| {{ r.reviewer | md }} | {{ r.state | md }} | `{{ r.commit_id | short }}` | {{ "yes" if r.independent else "no" }} | {{ r.at }} | {{ r.assurance }} {{ cite([r.seq]) }} |
+{% endfor %}
+{% else %}
+No reviews recorded.
+{% endif %}
+
+## CI evidence
+
+{% if m.ci %}
+| Check | Result | Commit | Workflow | Assurance |
+|---|---|---|---|---|
+{% for c in m.ci %}
+| {{ c.name | md }} | {{ c.status | md }} | `{{ c.sha | short }}` | {{ c.workflow | md }} | {{ c.assurance }} {{ cite([c.seq]) }} |
+{% endfor %}
+{% else %}
+No CI-verified evidence recorded for this change's commits.
+{% endif %}
+{% if m.gates %}
+
+## Gates
+
+{% for g in m.gates %}
+- {{ g.type }}: {{ g.title | md }}{% if g.decision %} → **{{ g.decision | md }}**{% endif %} ({{ g.assurance }}) {{ cite([g.seq]) }}
+{% endfor %}
+{% endif %}
+
+## Checks
+
+| Check | Result | Basis |
+|---|---|---|
+{% for c in m.checks %}
+| {{ c.title }} | **{{ c.state }}** | {{ c.detail | md }} {{ cite(c.cite) }} |
+{% endfor %}
+
+## Evidence assurance
+
+{% for level, n in m.assurance_counts %}
+- {{ level }}: {{ n }} record(s)
+{% endfor %}
+
+Assurance levels: *platform_verified* = read from GitHub by bpcd; *ci_verified* = delivered with a GitHub Actions OIDC token; *human_mfa* = decided in the portal with a fresh TOTP code; *declared* = reported by the developer's or agent's own tooling.
+
+{% for e in m.evidence %}
+[^r{{ e.seq }}]: Ledger record `{{ m.project }}/{{ e.seq }}`, `{{ e.type }}`, {{ e.assurance }}, received {{ e.received_ts }}, sha256 `{{ e.hash }}`.
+{% endfor %}

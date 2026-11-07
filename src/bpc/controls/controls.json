@@ -1,0 +1,232 @@
+{
+  "version": "2026.10.3",
+  "title": "bulletproof-compliance default controls for SDLC and AI-assisted development",
+  "controls": [
+    {
+      "id": "BPC-CHG-01",
+      "title": "Every merged change has an independent approval",
+      "owner": "engineering lead",
+      "frequency": "per change",
+      "procedure": "Branch protection requires an approving review from someone other than the author. bpcd reads approvals from GitHub itself.",
+      "rule": {"kind": "pr_check", "checks": ["independent-approval"], "window_days": 90},
+      "mappings": [
+        {"framework": "nist-ssdf-1.1", "requirement": "PW.7.2", "relationship": "subset-of"},
+        {"framework": "aicpa-tsc-2017", "requirement": "CC8.1", "relationship": "subset-of"},
+        {"framework": "iso-27001-2022-a8", "requirement": "A.8.32", "relationship": "subset-of"},
+        {"framework": "slsa-1.2", "requirement": "source-l4", "relationship": "intersects-with"},
+        {"framework": "nist-sp-800-218a", "requirement": "PW.7.2", "relationship": "subset-of"},
+        {"framework": "sox-itgc", "requirement": "PC-3", "relationship": "subset-of"},
+        {"framework": "sox-itgc", "requirement": "PC-4", "relationship": "intersects-with"},
+        {"framework": "nydfs-500-2023", "requirement": "sec-500.8", "relationship": "intersects-with"}
+      ]
+    },
+    {
+      "id": "BPC-CHG-02",
+      "title": "The approval covers the final code and comes before the merge",
+      "owner": "engineering lead",
+      "frequency": "per change",
+      "procedure": "Branch protection dismisses stale approvals when new commits are pushed, so the approved commit is the one merged.",
+      "rule": {"kind": "pr_check", "checks": ["approval-covers-final-head", "approved-before-merge"], "window_days": 90},
+      "mappings": [
+        {"framework": "aicpa-tsc-2017", "requirement": "CC8.1", "relationship": "subset-of"},
+        {"framework": "iso-27001-2022-a8", "requirement": "A.8.32", "relationship": "subset-of"},
+        {"framework": "slsa-1.2", "requirement": "source-l4", "relationship": "intersects-with"},
+        {"framework": "sox-itgc", "requirement": "PC-3", "relationship": "subset-of"}
+      ]
+    },
+    {
+      "id": "BPC-CI-01",
+      "title": "CI tests every merged change",
+      "owner": "engineering lead",
+      "frequency": "per change",
+      "procedure": "The CI workflow runs the test suite on the final commit and sends the result with the run's GitHub OIDC token.",
+      "rule": {"kind": "pr_check", "checks": ["ci-on-final-head"], "window_days": 90},
+      "mappings": [
+        {"framework": "nist-ssdf-1.1", "requirement": "PW.8.2", "relationship": "subset-of"},
+        {"framework": "aicpa-tsc-2017", "requirement": "CC8.1", "relationship": "subset-of"},
+        {"framework": "iso-27001-2022-a8", "requirement": "A.8.29", "relationship": "subset-of"},
+        {"framework": "nist-sp-800-218a", "requirement": "PW.8.2", "relationship": "subset-of"},
+        {"framework": "sox-itgc", "requirement": "PC-2", "relationship": "subset-of"},
+        {"framework": "nydfs-500-2023", "requirement": "sec-500.8", "relationship": "intersects-with"}
+      ]
+    },
+    {
+      "id": "BPC-SCAN-01",
+      "title": "Automated code and dependency analysis runs in CI",
+      "owner": "security lead",
+      "frequency": "weekly or on every change",
+      "procedure": "CI runs static analysis, dependency and secret scanning and sends each scan with its OIDC token.",
+      "rule": {"kind": "evidence", "types": ["scan"], "assurance": ["ci_verified"], "freshness_days": 14},
+      "mappings": [
+        {"framework": "nist-ssdf-1.1", "requirement": "PW.7.2", "relationship": "intersects-with"},
+        {"framework": "nist-ssdf-1.1", "requirement": "RV.1.2", "relationship": "subset-of"},
+        {"framework": "aicpa-tsc-2017", "requirement": "CC7.1", "relationship": "subset-of"},
+        {"framework": "iso-27001-2022-a8", "requirement": "A.8.28", "relationship": "intersects-with"},
+        {"framework": "iso-27001-2022-a8", "requirement": "A.8.29", "relationship": "intersects-with"},
+        {"framework": "nist-sp-800-218a", "requirement": "PW.7.2", "relationship": "intersects-with"},
+        {"framework": "nist-sp-800-218a", "requirement": "RV.1.2", "relationship": "subset-of"},
+        {"framework": "nydfs-500-2023", "requirement": "sec-500.5", "relationship": "intersects-with"},
+        {"framework": "naic-668", "requirement": "sec-4.D", "relationship": "intersects-with"}
+      ]
+    },
+    {
+      "id": "BPC-SBOM-01",
+      "title": "CI produces a software bill of materials",
+      "owner": "security lead",
+      "frequency": "per release",
+      "procedure": "The release workflow generates a CycloneDX or SPDX SBOM and sends it with its OIDC token.",
+      "rule": {"kind": "evidence", "types": ["sbom"], "assurance": ["ci_verified"], "freshness_days": 30},
+      "mappings": [
+        {"framework": "nist-ssdf-1.1", "requirement": "PS.3.2", "relationship": "subset-of"},
+        {"framework": "nist-sp-800-218a", "requirement": "PS.3.2", "relationship": "subset-of"}
+      ]
+    },
+    {
+      "id": "BPC-PROV-01",
+      "title": "The build platform attests build provenance",
+      "owner": "engineering lead",
+      "frequency": "per release",
+      "procedure": "Release builds run actions/attest-build-provenance; bpcd verifies the attestation through GitHub.",
+      "rule": {"kind": "evidence", "types": ["build_attestation"], "assurance": ["platform_verified"], "freshness_days": 30},
+      "mappings": [
+        {"framework": "nist-ssdf-1.1", "requirement": "PS.2.1", "relationship": "intersects-with"},
+        {"framework": "nist-ssdf-1.1", "requirement": "PS.3.1", "relationship": "intersects-with"},
+        {"framework": "slsa-1.2", "requirement": "build-l1", "relationship": "superset-of"},
+        {"framework": "slsa-1.2", "requirement": "build-l2", "relationship": "intersects-with"},
+        {"framework": "nist-sp-800-218a", "requirement": "PS.2.1", "relationship": "intersects-with"},
+        {"framework": "nist-sp-800-218a", "requirement": "PS.3.1", "relationship": "intersects-with"}
+      ]
+    },
+    {
+      "id": "BPC-REL-01",
+      "title": "Releases are approved by a person through a gate",
+      "owner": "authorised official",
+      "frequency": "per release",
+      "procedure": "A release opens a gate; an authorised official or compliance officer (or an admin) other than the requester approves it in the portal with a fresh MFA code. The requester is the gate request's declared actor; a request sent without one (the MCP tool gate_request, bpc gate request without --actor) has no different-decider check.",
+      "rule": {"kind": "evidence", "types": ["gate_decision"], "assurance": ["human_mfa"], "attrs": {"decision": ["approved"]}, "freshness_days": 90},
+      "mappings": [
+        {"framework": "aicpa-tsc-2017", "requirement": "CC8.1", "relationship": "subset-of"},
+        {"framework": "iso-27001-2022-a8", "requirement": "A.8.32", "relationship": "intersects-with"},
+        {"framework": "nist-ai-600-1", "requirement": "GV-1.3-002", "relationship": "intersects-with"},
+        {"framework": "sox-itgc", "requirement": "PC-3", "relationship": "intersects-with"}
+      ]
+    },
+    {
+      "id": "BPC-AGT-01",
+      "title": "AI agent activity is recorded",
+      "owner": "engineering lead",
+      "frequency": "continuous",
+      "procedure": "Agents run with the bulletproof-compliance plugin or MCP server, which record sessions, models and tool use.",
+      "rule": {"kind": "evidence", "types": ["agent_session"], "assurance": ["declared"], "freshness_days": 30},
+      "mappings": [
+        {"framework": "nist-ai-rmf-1.0", "requirement": "GOVERN_1.6", "relationship": "intersects-with"},
+        {"framework": "nist-ai-rmf-1.0", "requirement": "MEASURE_2.8", "relationship": "intersects-with"},
+        {"framework": "nist-ai-rmf-1.0", "requirement": "MANAGE_3.2", "relationship": "intersects-with"},
+        {"framework": "nist-ai-600-1", "requirement": "GV-1.6-001", "relationship": "intersects-with"},
+        {"framework": "nist-ai-600-1", "requirement": "MS-2.8-003", "relationship": "intersects-with"},
+        {"framework": "nist-ai-600-1", "requirement": "MG-2.2-007", "relationship": "intersects-with"},
+        {"framework": "iso-42001-2023", "requirement": "A.9.2", "relationship": "intersects-with"}
+      ]
+    },
+    {
+      "id": "BPC-AGT-02",
+      "title": "AI-assisted changes are approved by an independent person",
+      "owner": "engineering lead",
+      "frequency": "per change",
+      "procedure": "Changes with agent activity or AI co-author trailers need the same independent approval as any change.",
+      "rule": {"kind": "pr_check", "checks": ["independent-approval"], "only_ai": true, "window_days": 90},
+      "mappings": [
+        {"framework": "nist-ai-rmf-1.0", "requirement": "MAP_3.5", "relationship": "intersects-with"},
+        {"framework": "nist-ai-rmf-1.0", "requirement": "GOVERN_3.2", "relationship": "intersects-with"},
+        {"framework": "nist-ssdf-1.1", "requirement": "PW.7.2", "relationship": "intersects-with"},
+        {"framework": "nist-sp-800-218a", "requirement": "PW.7.2", "relationship": "intersects-with"},
+        {"framework": "nist-ai-600-1", "requirement": "MS-2.6-004", "relationship": "intersects-with"},
+        {"framework": "iso-42001-2023", "requirement": "A.9.2", "relationship": "intersects-with"},
+        {"framework": "sox-itgc", "requirement": "PC-3", "relationship": "intersects-with"}
+      ]
+    },
+    {
+      "id": "BPC-POL-01",
+      "title": "The secure development policy is approved and reviewed every year",
+      "owner": "compliance officer",
+      "frequency": "annual",
+      "procedure": "The compliance officer approves the current policy version in the portal with MFA.",
+      "rule": {"kind": "evidence", "types": ["policy_approval"], "assurance": ["human_mfa"], "attrs": {"policy": ["secure-development"]}, "freshness_days": 366},
+      "mappings": [
+        {"framework": "nist-ssdf-1.1", "requirement": "PO.1.1", "relationship": "intersects-with"},
+        {"framework": "nist-ssdf-1.1", "requirement": "PO.1.2", "relationship": "intersects-with"},
+        {"framework": "iso-27001-2022-a8", "requirement": "A.8.25", "relationship": "subset-of"},
+        {"framework": "nist-sp-800-218a", "requirement": "PO.1.1", "relationship": "intersects-with"},
+        {"framework": "nist-sp-800-218a", "requirement": "PO.1.2", "relationship": "intersects-with"},
+        {"framework": "nydfs-500-2023", "requirement": "sec-500.3", "relationship": "intersects-with"},
+        {"framework": "naic-668", "requirement": "sec-4.A", "relationship": "intersects-with"}
+      ]
+    },
+    {
+      "id": "BPC-POL-02",
+      "title": "The AI use policy is approved and reviewed every year",
+      "owner": "compliance officer",
+      "frequency": "annual",
+      "procedure": "The compliance officer approves the current AI use policy version in the portal with MFA.",
+      "rule": {"kind": "evidence", "types": ["policy_approval"], "assurance": ["human_mfa"], "attrs": {"policy": ["ai-use"]}, "freshness_days": 366},
+      "mappings": [
+        {"framework": "nist-ai-rmf-1.0", "requirement": "GOVERN_1.2", "relationship": "intersects-with"},
+        {"framework": "nist-ai-rmf-1.0", "requirement": "GOVERN_3.2", "relationship": "intersects-with"},
+        {"framework": "nist-ai-rmf-1.0", "requirement": "GOVERN_6.1", "relationship": "intersects-with"},
+        {"framework": "nist-ai-600-1", "requirement": "GV-1.4-002", "relationship": "intersects-with"},
+        {"framework": "nist-ai-600-1", "requirement": "GV-3.2-003", "relationship": "intersects-with"},
+        {"framework": "nist-ai-600-1", "requirement": "GV-6.1-010", "relationship": "intersects-with"},
+        {"framework": "nist-ai-600-1", "requirement": "MP-4.1-003", "relationship": "intersects-with"},
+        {"framework": "iso-42001-2023", "requirement": "A.2.2", "relationship": "intersects-with"},
+        {"framework": "iso-42001-2023", "requirement": "A.2.4", "relationship": "intersects-with"},
+        {"framework": "eu-ai-act-2024", "requirement": "Art.4", "relationship": "intersects-with"}
+      ]
+    },
+    {
+      "id": "BPC-POL-03",
+      "title": "The vulnerability disclosure and remediation policy is approved every year",
+      "owner": "security lead",
+      "frequency": "annual",
+      "procedure": "The security lead's policy is approved in the portal with MFA.",
+      "rule": {"kind": "evidence", "types": ["policy_approval"], "assurance": ["human_mfa"], "attrs": {"policy": ["vulnerability-disclosure"]}, "freshness_days": 366},
+      "mappings": [
+        {"framework": "nist-ssdf-1.1", "requirement": "RV.1.3", "relationship": "equivalent-to"},
+        {"framework": "aicpa-tsc-2017", "requirement": "CC7.4", "relationship": "intersects-with"},
+        {"framework": "nist-sp-800-218a", "requirement": "RV.1.3", "relationship": "equivalent-to"},
+        {"framework": "nydfs-500-2023", "requirement": "sec-500.5", "relationship": "intersects-with"}
+      ]
+    },
+    {
+      "id": "BPC-TRN-01",
+      "title": "Developers complete secure development training every year",
+      "owner": "engineering lead",
+      "frequency": "annual",
+      "procedure": "Training completion records are uploaded as evidence named security-training.",
+      "rule": {"kind": "evidence", "types": ["evidence"], "assurance": ["declared", "human_mfa"], "attrs": {"name": ["security-training"]}, "freshness_days": 366},
+      "mappings": [
+        {"framework": "nist-ssdf-1.1", "requirement": "PO.2.2", "relationship": "subset-of"},
+        {"framework": "nist-ai-rmf-1.0", "requirement": "GOVERN_2.2", "relationship": "intersects-with"},
+        {"framework": "nist-sp-800-218a", "requirement": "PO.2.2", "relationship": "subset-of"},
+        {"framework": "nydfs-500-2023", "requirement": "sec-500.14", "relationship": "intersects-with"},
+        {"framework": "naic-668", "requirement": "sec-4.D", "relationship": "intersects-with"}
+      ]
+    },
+    {
+      "id": "BPC-ACC-01",
+      "title": "Access to repositories and the compliance server is reviewed every quarter",
+      "owner": "compliance officer",
+      "frequency": "quarterly",
+      "procedure": "A reviewer signs off the access review in the portal with MFA.",
+      "rule": {"kind": "evidence", "types": ["attestation_signoff"], "assurance": ["human_mfa"], "attrs": {"subject": ["access-review"]}, "freshness_days": 92},
+      "mappings": [
+        {"framework": "aicpa-tsc-2017", "requirement": "CC6.2", "relationship": "subset-of"},
+        {"framework": "aicpa-tsc-2017", "requirement": "CC6.3", "relationship": "subset-of"},
+        {"framework": "nist-ssdf-1.1", "requirement": "PS.1.1", "relationship": "intersects-with"},
+        {"framework": "nist-sp-800-218a", "requirement": "PS.1.1", "relationship": "intersects-with"},
+        {"framework": "sox-itgc", "requirement": "APD-4", "relationship": "subset-of"},
+        {"framework": "nydfs-500-2023", "requirement": "sec-500.7", "relationship": "intersects-with"},
+        {"framework": "naic-668", "requirement": "sec-4.D", "relationship": "intersects-with"}
+      ]
+    }
+  ]
+}

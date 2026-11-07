@@ -1,0 +1,71 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bulletproof-compliance"
+version = "0.1.0.dev8"
+description = "Central compliance system for SDLC and agent-assisted software development: tamper-evident evidence ledger and standards-based compliance documents."
+requires-python = ">=3.12"
+license = { text = "Apache-2.0" }
+authors = [{ name = "bulletproofsoftware-ai" }]
+readme = "README.md"
+# The base install is the client and offline verifier. It must stay this small.
+dependencies = [
+    "cryptography>=50.0.2,<51",
+]
+
+[project.optional-dependencies]
+# bpcd, the central server. WeasyPrint needs Pango from the OS (brew install pango / apt install libpango-1.0-0).
+server = [
+    "fastapi>=0.140,<0.141",
+    "starlette>=1.3,<2",
+    "uvicorn>=0.34,<0.35",
+    "httpx>=0.28,<0.29",
+    "jinja2>=3.1.6,<4",
+    "python-multipart>=0.0.31,<0.1",
+    "weasyprint>=70,<71",
+    "pyhanko>=0.34,<0.35",
+]
+# `bpc verify` checks the bundle's RFC 3161 timestamp tokens (otherwise it reports them as not checked).
+tsa = [
+    "pyhanko>=0.34,<0.35",
+]
+# `bpc mcp`, the MCP server for agents.
+mcp = [
+    "mcp>=2.3,<3",
+]
+dev = [
+    "pytest>=8.3,<10",
+    "pytest-cov>=6.0,<7",
+    "hypothesis>=6.100,<7",
+    "jsonschema>=4.26,<5",
+    "regex>=2025.1",
+]
+# Browser walk of the portal (tests/e2e/test_portal_browser.py); then run `python -m playwright install chromium`.
+e2e = [
+    "playwright==1.63.0",
+]
+
+[project.scripts]
+bpc = "bpc.cli:main"
+bpc-hook = "bpc.client.hookmain:main"
+bpcd = "bpc.server.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["bpc*"]
+
+[tool.setuptools.package-data]
+"bpc.docs" = ["templates/*"]
+"bpc.portal" = ["templates/*.html", "static/*"]
+"bpc.controls" = ["controls.json", "catalogs/*/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = ["e2e: end-to-end scenario (design Verification item 7): real local bpcd, two git repos, subprocess clients"]
+
+[tool.coverage.run]
+source = ["bpc"]
+branch = true

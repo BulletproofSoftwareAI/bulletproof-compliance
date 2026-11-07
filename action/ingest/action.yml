@@ -1,0 +1,40 @@
+name: bulletproof-compliance evidence
+description: >
+  Send CI evidence (test results, scans, SBOMs, builds) to a bulletproof-compliance server.
+  Authenticates with this run's GitHub OIDC token, so records are stored as ci_verified with
+  the repository, workflow, ref and commit taken from the signed token. Needs
+  `permissions: id-token: write` on the job.
+inputs:
+  server:
+    description: bpcd URL, e.g. https://compliance.example.com
+    required: true
+  project:
+    description: bpcd project id this repository is connected to
+    required: true
+  type:
+    description: record type (test_run, scan, sbom or build)
+    required: true
+  name:
+    description: what produced the evidence, e.g. "pytest" or "trivy"
+    required: true
+  status:
+    description: outcome, e.g. passed / failed
+    required: false
+    default: recorded
+  file:
+    description: optional result file to attach (JUnit XML, SARIF, CycloneDX JSON, ...; max 5 MiB)
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Send evidence
+      shell: bash
+      env:
+        BPC_SERVER: ${{ inputs.server }}
+        BPC_PROJECT: ${{ inputs.project }}
+        BPC_TYPE: ${{ inputs.type }}
+        BPC_NAME: ${{ inputs.name }}
+        BPC_STATUS: ${{ inputs.status }}
+        BPC_FILE: ${{ inputs.file }}
+      run: python3 "${{ github.action_path }}/send.py"

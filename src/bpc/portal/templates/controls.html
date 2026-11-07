@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}Controls: {{ project.name }}{% endblock %}
+{% block main %}
+<p class="crumbs"><a href="/">Overview</a> / <a href="/projects/{{ project.id }}">{{ project.name }}</a> / Controls</p>
+<h1>Controls</h1>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<section class="card">
+  <table>
+    <thead><tr><th scope="col">Control</th><th scope="col">Status</th><th scope="col">Detail</th><th scope="col">Evidence</th></tr></thead>
+    <tbody>
+    {% for r in results %}
+      <tr>
+        <td><code>{{ r.control }}</code> {{ r.title }}</td>
+        <td><span class="badge {{ r.status }}">{{ r.status | replace("_", " ") }}</span></td>
+        <td>{{ r.detail }}
+          {% if r.failing %}<ul>{% for f in r.failing[:5] %}<li>{{ f.repo }}#{{ f.pr }}: {{ f.failed | join(", ") }}</li>{% endfor %}</ul>{% endif %}
+        </td>
+        <td>{% for seq in r.cite[:6] %}<a href="/projects/{{ project.id }}/records/{{ seq }}"><code>#{{ seq }}</code></a> {% endfor %}{% if r.cite | length > 6 %}…{% endif %}
+          {% for seq in r.cite_org %}<a href="/projects/bpc.org/records/{{ seq }}"><code title="organisation-wide record">org#{{ seq }}</code></a> {% endfor %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="card">
+  <h2>Risk acceptances waiting for a decision</h2>
+  {% for q in open_requests %}
+  <div class="stack">
+    <p><code>{{ q.control }}</code> until {{ q.expires }}, owner {{ q.owner }}, asked by {{ q.requested_by }}: {{ q.reason }}</p>
+    {% if can_decide and q.requested_by | lower != user.email %}
+    <form method="post" action="/projects/{{ project.id }}/risks/{{ q.id }}/decide" class="stack">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <fieldset class="choice">
+        <legend>Decision</legend>
+        <label><input type="radio" name="decision" value="approved" required> Accept the risk</label>
+        <label><input type="radio" name="decision" value="rejected"> Reject</label>
+      </fieldset>
+      <label>Authenticator code (confirms it is you) <input type="text" name="totp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label>
+      <button type="submit">Record decision</button>
+    </form>
+    {% elif q.requested_by | lower == user.email %}
+    <p class="muted">You asked for this, so an authorised official or compliance officer (or an admin) other than you decides it.</p>
+    {% endif %}
+  </div>
+  {% else %}
+  <p class="muted">None.</p>
+  {% endfor %}
+</section>
+
+{% if can_ask %}
+<section class="card">
+  <h2>Ask to accept a risk</h2>
+  <form method="post" action="/projects/{{ project.id }}/risks" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Control
+      <select name="control" required>
+        {% for r in results %}<option value="{{ r.control }}">{{ r.control }} ({{ r.status | replace("_", " ") }})</option>{% endfor %}
+      </select>
+    </label>
+    <label>Why the risk is acceptable <textarea name="reason" rows="3" maxlength="2000" required></textarea></label>
+    <label>Risk owner <input type="text" name="owner" maxlength="200" required></label>
+    <label>Accepted until <input type="date" name="expires" min="{{ today }}" max="{{ max_day }}" required></label>
+    <button type="submit">Ask for a decision</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

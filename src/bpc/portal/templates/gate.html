@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Gate: {{ gate.title }}{% endblock %}
+{% block main %}
+<p class="crumbs"><a href="/gates">Gates</a> / {{ gate.project }}</p>
+<h1>{{ gate.title }} <span class="badge {{ gate.status }}">{{ gate.status }}</span></h1>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<section class="card">
+  <h2>Request</h2>
+  {% if req_record %}
+  <dl class="meta">
+    <dt>Requested by</dt><dd>{{ requester or "unknown" }} <span class="assurance {{ req_record.assurance }}">{{ req_record.assurance }}</span></dd>
+    <dt>Received</dt><dd>{{ req_record.received_ts }}</dd>
+    <dt>Ledger record</dt><dd><code>{{ gate.project }}/{{ req_record.seq }}</code> · <code>{{ req_record.hash[:16] }}…</code></dd>
+    {% for k, v in req_record.attrs | dictsort %}{% if k != "title" %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endif %}{% endfor %}
+  </dl>
+  {% endif %}
+</section>
+{% if decision %}
+<section class="card">
+  <h2>Decision</h2>
+  <dl class="meta">
+    <dt>Outcome</dt><dd><span class="badge {{ decision.attrs.decision }}">{{ decision.attrs.decision }}</span></dd>
+    <dt>Decided by</dt><dd>{{ gate.decided_by }} <span class="assurance {{ decision.assurance }}">{{ decision.assurance }}</span></dd>
+    <dt>Reason</dt><dd>{{ decision.attrs.reason }}</dd>
+    <dt>Ledger record</dt><dd><code>{{ gate.project }}/{{ decision.seq }}</code> · <code>{{ decision.hash[:16] }}…</code></dd>
+  </dl>
+</section>
+{% elif gate.status == "open" and req_record and req_record.type == "document.issued" %}
+<p><a href="/projects/{{ gate.project }}/documents/{{ req_record.attrs.doc_id }}">Open the document to sign or decline it</a>. Only an authorised official (or an admin) who did not prepare it can.</p>
+{% elif gate.status == "open" and can_decide %}
+<section class="card">
+  <h2>Decide</h2>
+  <form method="post" action="/gates/{{ gate.id }}/decide" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <fieldset class="choice">
+      <legend>Decision</legend>
+      <label><input type="radio" name="decision" value="approved" required> Approve</label>
+      <label><input type="radio" name="decision" value="rejected"> Reject</label>
+    </fieldset>
+    <label>Reason <textarea name="reason" rows="3" maxlength="2000" required></textarea></label>
+    <label>Authenticator code (confirms it is you) <input type="text" name="totp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label>
+    <button type="submit">Record decision</button>
+  </form>
+</section>
+{% elif gate.status == "open" %}
+<p class="muted">Waiting for an authorised official or compliance officer (or an admin) other than the requester.</p>
+{% endif %}
+{% endblock %}

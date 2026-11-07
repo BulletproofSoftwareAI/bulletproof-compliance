@@ -1,0 +1,216 @@
+{
+ "catalog": {
+  "uuid": "b8a0ed77-7d85-5905-b3cc-097cee5b2626",
+  "metadata": {
+   "title": "IT general controls for SOX section 404 (bulletproof-compliance model)",
+   "last-modified": "2026-10-24T00:00:00.000000Z",
+   "version": "2026.10",
+   "oscal-version": "1.2.3",
+   "props": [
+    {
+     "name": "keywords",
+     "value": "sox-itgc"
+    }
+   ],
+   "remarks": "Source: bulletproof-compliance's model of the IT general control domains commonly tested for internal control over financial reporting (access, change, development, operations).\n\nThis is bulletproof-compliance's own model, not a published standard: SOX, the SEC rules and PCAOB AS 2201 do not number IT general controls. Auditors set the scope and the controls they test."
+  },
+  "groups": [
+   {
+    "id": "APD",
+    "class": "group",
+    "title": "Access to programs and data",
+    "controls": [
+     {
+      "id": "APD-1",
+      "class": "requirement",
+      "title": "APD-1",
+      "parts": [
+       {
+        "id": "APD-1_smt",
+        "name": "statement",
+        "prose": "Access is granted only on an approved request matching the person's role."
+       }
+      ]
+     },
+     {
+      "id": "APD-2",
+      "class": "requirement",
+      "title": "APD-2",
+      "parts": [
+       {
+        "id": "APD-2_smt",
+        "name": "statement",
+        "prose": "Access is removed promptly when people leave or change role."
+       }
+      ]
+     },
+     {
+      "id": "APD-3",
+      "class": "requirement",
+      "title": "APD-3",
+      "parts": [
+       {
+        "id": "APD-3_smt",
+        "name": "statement",
+        "prose": "Privileged access is limited to named people and its use is monitored."
+       }
+      ]
+     },
+     {
+      "id": "APD-4",
+      "class": "requirement",
+      "title": "APD-4",
+      "parts": [
+       {
+        "id": "APD-4_smt",
+        "name": "statement",
+        "prose": "User access is reviewed periodically by someone accountable for it."
+       }
+      ]
+     },
+     {
+      "id": "APD-5",
+      "class": "requirement",
+      "title": "APD-5",
+      "parts": [
+       {
+        "id": "APD-5_smt",
+        "name": "statement",
+        "prose": "Authentication settings (multi-factor, passwords) are enforced."
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "PC",
+    "class": "group",
+    "title": "Program changes",
+    "controls": [
+     {
+      "id": "PC-1",
+      "class": "requirement",
+      "title": "PC-1",
+      "parts": [
+       {
+        "id": "PC-1_smt",
+        "name": "statement",
+        "prose": "Changes are requested and authorised before work starts."
+       }
+      ]
+     },
+     {
+      "id": "PC-2",
+      "class": "requirement",
+      "title": "PC-2",
+      "parts": [
+       {
+        "id": "PC-2_smt",
+        "name": "statement",
+        "prose": "Changes are tested before they reach production."
+       }
+      ]
+     },
+     {
+      "id": "PC-3",
+      "class": "requirement",
+      "title": "PC-3",
+      "parts": [
+       {
+        "id": "PC-3_smt",
+        "name": "statement",
+        "prose": "Changes are approved by someone other than the author before they are deployed."
+       }
+      ]
+     },
+     {
+      "id": "PC-4",
+      "class": "requirement",
+      "title": "PC-4",
+      "parts": [
+       {
+        "id": "PC-4_smt",
+        "name": "statement",
+        "prose": "Developers cannot move their own changes into production unreviewed."
+       }
+      ]
+     },
+     {
+      "id": "PC-5",
+      "class": "requirement",
+      "title": "PC-5",
+      "parts": [
+       {
+        "id": "PC-5_smt",
+        "name": "statement",
+        "prose": "Emergency changes are recorded and reviewed after the fact."
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "PD",
+    "class": "group",
+    "title": "Program development",
+    "controls": [
+     {
+      "id": "PD-1",
+      "class": "requirement",
+      "title": "PD-1",
+      "parts": [
+       {
+        "id": "PD-1_smt",
+        "name": "statement",
+        "prose": "New systems and major projects are approved, tested and accepted before go-live, with data conversion checked."
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "CO",
+    "class": "group",
+    "title": "Computer operations",
+    "controls": [
+     {
+      "id": "CO-1",
+      "class": "requirement",
+      "title": "CO-1",
+      "parts": [
+       {
+        "id": "CO-1_smt",
+        "name": "statement",
+        "prose": "Scheduled jobs are monitored and failures are resolved."
+       }
+      ]
+     },
+     {
+      "id": "CO-2",
+      "class": "requirement",
+      "title": "CO-2",
+      "parts": [
+       {
+        "id": "CO-2_smt",
+        "name": "statement",
+        "prose": "Backups run as scheduled and restores are tested."
+       }
+      ]
+     },
+     {
+      "id": "CO-3",
+      "class": "requirement",
+      "title": "CO-3",
+      "parts": [
+       {
+        "id": "CO-3_smt",
+        "name": "statement",
+        "prose": "Incidents and problems are recorded, tracked and resolved."
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

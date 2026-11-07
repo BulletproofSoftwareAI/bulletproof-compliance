@@ -1,0 +1,209 @@
+{
+ "catalog": {
+  "uuid": "487f41d7-48c3-5c8c-bfbf-4540e5e2f916",
+  "metadata": {
+   "title": "SOC 2 Trust Services Criteria: selected common criteria (identifiers and summaries)",
+   "last-modified": "2026-10-24T00:00:00.000000Z",
+   "version": "2017 criteria, 2022 points of focus",
+   "oscal-version": "1.2.3",
+   "props": [
+    {
+     "name": "keywords",
+     "value": "aicpa-tsc-2017"
+    }
+   ],
+   "remarks": "Source: AICPA, 2017 Trust Services Criteria for Security, Availability, Processing Integrity, Confidentiality, and Privacy (with revised points of focus, 2022).\n\nCriterion identifiers refer to the AICPA Trust Services Criteria. The summaries are bulletproof-compliance's own wording, not AICPA text; read the criteria themselves for audit work."
+  },
+  "groups": [
+   {
+    "id": "CC6",
+    "class": "group",
+    "title": "Logical and physical access controls",
+    "controls": [
+     {
+      "id": "CC6.1",
+      "class": "requirement",
+      "title": "CC6.1",
+      "parts": [
+       {
+        "id": "CC6.1_smt",
+        "name": "statement",
+        "prose": "Access to information assets is limited by access-control software, infrastructure and architecture."
+       }
+      ]
+     },
+     {
+      "id": "CC6.2",
+      "class": "requirement",
+      "title": "CC6.2",
+      "parts": [
+       {
+        "id": "CC6.2_smt",
+        "name": "statement",
+        "prose": "People and systems are registered and authorised before they get credentials, and removed when access ends."
+       }
+      ]
+     },
+     {
+      "id": "CC6.3",
+      "class": "requirement",
+      "title": "CC6.3",
+      "parts": [
+       {
+        "id": "CC6.3_smt",
+        "name": "statement",
+        "prose": "Access is granted, changed and removed by role and need, following least privilege."
+       }
+      ]
+     },
+     {
+      "id": "CC6.4",
+      "class": "requirement",
+      "title": "CC6.4",
+      "parts": [
+       {
+        "id": "CC6.4_smt",
+        "name": "statement",
+        "prose": "Physical access to facilities and protected assets is restricted to authorised people."
+       }
+      ]
+     },
+     {
+      "id": "CC6.5",
+      "class": "requirement",
+      "title": "CC6.5",
+      "parts": [
+       {
+        "id": "CC6.5_smt",
+        "name": "statement",
+        "prose": "Data and software are protected when assets are retired or disposed of."
+       }
+      ]
+     },
+     {
+      "id": "CC6.6",
+      "class": "requirement",
+      "title": "CC6.6",
+      "parts": [
+       {
+        "id": "CC6.6_smt",
+        "name": "statement",
+        "prose": "Threats from outside the system boundary are guarded against."
+       }
+      ]
+     },
+     {
+      "id": "CC6.7",
+      "class": "requirement",
+      "title": "CC6.7",
+      "parts": [
+       {
+        "id": "CC6.7_smt",
+        "name": "statement",
+        "prose": "Moving or sending information is restricted to authorised parties and protected in transit."
+       }
+      ]
+     },
+     {
+      "id": "CC6.8",
+      "class": "requirement",
+      "title": "CC6.8",
+      "parts": [
+       {
+        "id": "CC6.8_smt",
+        "name": "statement",
+        "prose": "Unauthorised or malicious software is prevented or detected."
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "CC7",
+    "class": "group",
+    "title": "System operations",
+    "controls": [
+     {
+      "id": "CC7.1",
+      "class": "requirement",
+      "title": "CC7.1",
+      "parts": [
+       {
+        "id": "CC7.1_smt",
+        "name": "statement",
+        "prose": "Configuration changes and newly found vulnerabilities are detected and monitored."
+       }
+      ]
+     },
+     {
+      "id": "CC7.2",
+      "class": "requirement",
+      "title": "CC7.2",
+      "parts": [
+       {
+        "id": "CC7.2_smt",
+        "name": "statement",
+        "prose": "System components are monitored for anomalies that may indicate attacks or errors."
+       }
+      ]
+     },
+     {
+      "id": "CC7.3",
+      "class": "requirement",
+      "title": "CC7.3",
+      "parts": [
+       {
+        "id": "CC7.3_smt",
+        "name": "statement",
+        "prose": "Security events are evaluated to decide whether they are incidents."
+       }
+      ]
+     },
+     {
+      "id": "CC7.4",
+      "class": "requirement",
+      "title": "CC7.4",
+      "parts": [
+       {
+        "id": "CC7.4_smt",
+        "name": "statement",
+        "prose": "Identified incidents are handled through a defined response programme."
+       }
+      ]
+     },
+     {
+      "id": "CC7.5",
+      "class": "requirement",
+      "title": "CC7.5",
+      "parts": [
+       {
+        "id": "CC7.5_smt",
+        "name": "statement",
+        "prose": "Recovery from incidents is planned and carried out."
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "CC8",
+    "class": "group",
+    "title": "Change management",
+    "controls": [
+     {
+      "id": "CC8.1",
+      "class": "requirement",
+      "title": "CC8.1",
+      "parts": [
+       {
+        "id": "CC8.1_smt",
+        "name": "statement",
+        "prose": "Changes to infrastructure, data, software and procedures are authorised, tested, approved and documented before they are put into operation."
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

@@ -1,0 +1,350 @@
+{
+ "catalog": {
+  "uuid": "e18f1cd2-791d-56c1-b426-250d9aff892a",
+  "metadata": {
+   "title": "EU Artificial Intelligence Act, Regulation (EU) 2024/1689: selected obligations (summaries)",
+   "last-modified": "2026-10-24T00:00:00.000000Z",
+   "version": "OJ L, 2024/1689, 12.7.2024",
+   "oscal-version": "1.2.3",
+   "props": [
+    {
+     "name": "keywords",
+     "value": "eu-ai-act-2024"
+    }
+   ],
+   "remarks": "Source: Regulation (EU) 2024/1689 of the European Parliament and of the Council (Artificial Intelligence Act), https://eur-lex.europa.eu/eli/reg/2024/1689/oj.\n\nArticle numbers refer to Regulation (EU) 2024/1689. The summaries are bulletproof-compliance's own wording and are not legal advice; the text published in the Official Journal is authoritative. Most obligations apply only to providers or deployers of high-risk AI systems or providers of general-purpose AI models."
+  },
+  "groups": [
+   {
+    "id": "general",
+    "class": "group",
+    "title": "General provisions and prohibited practices",
+    "controls": [
+     {
+      "id": "Art.4",
+      "class": "requirement",
+      "title": "Art.4",
+      "parts": [
+       {
+        "id": "Art.4_smt",
+        "name": "statement",
+        "prose": "Providers and deployers take measures so that their staff dealing with AI systems have sufficient AI literacy."
+       }
+      ]
+     },
+     {
+      "id": "Art.5",
+      "class": "requirement",
+      "title": "Art.5",
+      "parts": [
+       {
+        "id": "Art.5_smt",
+        "name": "statement",
+        "prose": "AI practices the Act prohibits are not placed on the market, put into service or used."
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "high-risk-requirements",
+    "class": "group",
+    "title": "Requirements for high-risk AI systems",
+    "controls": [
+     {
+      "id": "Art.9",
+      "class": "requirement",
+      "title": "Art.9",
+      "parts": [
+       {
+        "id": "Art.9_smt",
+        "name": "statement",
+        "prose": "A risk management system runs throughout the life cycle of a high-risk AI system."
+       }
+      ]
+     },
+     {
+      "id": "Art.10",
+      "class": "requirement",
+      "title": "Art.10",
+      "parts": [
+       {
+        "id": "Art.10_smt",
+        "name": "statement",
+        "prose": "Training, validation and testing data meet data governance and quality criteria."
+       }
+      ]
+     },
+     {
+      "id": "Art.11",
+      "class": "requirement",
+      "title": "Art.11",
+      "parts": [
+       {
+        "id": "Art.11_smt",
+        "name": "statement",
+        "prose": "Technical documentation is drawn up before the system is placed on the market and kept current."
+       }
+      ]
+     },
+     {
+      "id": "Art.12",
+      "class": "requirement",
+      "title": "Art.12",
+      "parts": [
+       {
+        "id": "Art.12_smt",
+        "name": "statement",
+        "prose": "The system technically allows automatic recording of events (logs) over its lifetime."
+       }
+      ]
+     },
+     {
+      "id": "Art.13",
+      "class": "requirement",
+      "title": "Art.13",
+      "parts": [
+       {
+        "id": "Art.13_smt",
+        "name": "statement",
+        "prose": "The system is transparent enough for deployers to interpret and use its output, with instructions for use."
+       }
+      ]
+     },
+     {
+      "id": "Art.14",
+      "class": "requirement",
+      "title": "Art.14",
+      "parts": [
+       {
+        "id": "Art.14_smt",
+        "name": "statement",
+        "prose": "The system is designed so that people can oversee it effectively while it is in use."
+       }
+      ]
+     },
+     {
+      "id": "Art.15",
+      "class": "requirement",
+      "title": "Art.15",
+      "parts": [
+       {
+        "id": "Art.15_smt",
+        "name": "statement",
+        "prose": "The system achieves appropriate accuracy, robustness and cybersecurity."
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "provider-obligations",
+    "class": "group",
+    "title": "Obligations of providers of high-risk AI systems",
+    "controls": [
+     {
+      "id": "Art.16",
+      "class": "requirement",
+      "title": "Art.16",
+      "parts": [
+       {
+        "id": "Art.16_smt",
+        "name": "statement",
+        "prose": "Providers meet the requirements for high-risk systems and their other obligations."
+       }
+      ]
+     },
+     {
+      "id": "Art.17",
+      "class": "requirement",
+      "title": "Art.17",
+      "parts": [
+       {
+        "id": "Art.17_smt",
+        "name": "statement",
+        "prose": "Providers put a documented quality management system in place."
+       }
+      ]
+     },
+     {
+      "id": "Art.18",
+      "class": "requirement",
+      "title": "Art.18",
+      "parts": [
+       {
+        "id": "Art.18_smt",
+        "name": "statement",
+        "prose": "Providers keep the required documentation available to authorities for ten years."
+       }
+      ]
+     },
+     {
+      "id": "Art.19",
+      "class": "requirement",
+      "title": "Art.19",
+      "parts": [
+       {
+        "id": "Art.19_smt",
+        "name": "statement",
+        "prose": "Providers keep the logs their systems generate automatically, where under their control."
+       }
+      ]
+     },
+     {
+      "id": "Art.20",
+      "class": "requirement",
+      "title": "Art.20",
+      "parts": [
+       {
+        "id": "Art.20_smt",
+        "name": "statement",
+        "prose": "Providers take corrective action, and inform others, when a system does not conform."
+       }
+      ]
+     },
+     {
+      "id": "Art.43",
+      "class": "requirement",
+      "title": "Art.43",
+      "parts": [
+       {
+        "id": "Art.43_smt",
+        "name": "statement",
+        "prose": "High-risk systems go through the applicable conformity assessment procedure."
+       }
+      ]
+     },
+     {
+      "id": "Art.47",
+      "class": "requirement",
+      "title": "Art.47",
+      "parts": [
+       {
+        "id": "Art.47_smt",
+        "name": "statement",
+        "prose": "Providers draw up an EU declaration of conformity for each high-risk system."
+       }
+      ]
+     },
+     {
+      "id": "Art.49",
+      "class": "requirement",
+      "title": "Art.49",
+      "parts": [
+       {
+        "id": "Art.49_smt",
+        "name": "statement",
+        "prose": "Providers register high-risk systems in the EU database before placing them on the market."
+       }
+      ]
+     },
+     {
+      "id": "Art.72",
+      "class": "requirement",
+      "title": "Art.72",
+      "parts": [
+       {
+        "id": "Art.72_smt",
+        "name": "statement",
+        "prose": "Providers run a post-market monitoring system proportionate to the risks."
+       }
+      ]
+     },
+     {
+      "id": "Art.73",
+      "class": "requirement",
+      "title": "Art.73",
+      "parts": [
+       {
+        "id": "Art.73_smt",
+        "name": "statement",
+        "prose": "Providers report serious incidents to market surveillance authorities."
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "deployer-obligations",
+    "class": "group",
+    "title": "Obligations of deployers of high-risk AI systems",
+    "controls": [
+     {
+      "id": "Art.26",
+      "class": "requirement",
+      "title": "Art.26",
+      "parts": [
+       {
+        "id": "Art.26_smt",
+        "name": "statement",
+        "prose": "Deployers use high-risk systems according to their instructions, assign human oversight and keep the logs under their control."
+       }
+      ]
+     },
+     {
+      "id": "Art.27",
+      "class": "requirement",
+      "title": "Art.27",
+      "parts": [
+       {
+        "id": "Art.27_smt",
+        "name": "statement",
+        "prose": "Certain deployers assess the impact of high-risk systems on fundamental rights before use."
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "transparency",
+    "class": "group",
+    "title": "Transparency obligations for certain AI systems",
+    "controls": [
+     {
+      "id": "Art.50",
+      "class": "requirement",
+      "title": "Art.50",
+      "parts": [
+       {
+        "id": "Art.50_smt",
+        "name": "statement",
+        "prose": "People are told when they interact with an AI system, and synthetic content is marked as artificially generated."
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "gpai",
+    "class": "group",
+    "title": "General-purpose AI models",
+    "controls": [
+     {
+      "id": "Art.53",
+      "class": "requirement",
+      "title": "Art.53",
+      "parts": [
+       {
+        "id": "Art.53_smt",
+        "name": "statement",
+        "prose": "Providers of general-purpose AI models keep technical documentation, inform downstream providers, respect copyright and publish a training-content summary."
+       }
+      ]
+     },
+     {
+      "id": "Art.55",
+      "class": "requirement",
+      "title": "Art.55",
+      "parts": [
+       {
+        "id": "Art.55_smt",
+        "name": "statement",
+        "prose": "Providers of general-purpose AI models with systemic risk evaluate and mitigate that risk, report serious incidents and ensure cybersecurity."
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

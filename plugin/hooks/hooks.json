@@ -1,0 +1,38 @@
+{
+  "description": "bulletproof-compliance: record sessions and tool use as declared evidence (spooled locally, never blocking)",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/bpc-hook.sh\" session-start",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/bpc-hook.sh\" post-tool-use",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/bpc-hook.sh\" stop",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

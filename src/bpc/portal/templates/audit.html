@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}Auditor workspace: {{ project.name }}{% endblock %}
+{% block main %}
+<p class="crumbs"><a href="/">Overview</a> / <a href="/projects/{{ project.id }}">{{ project.name }}</a> / Auditor workspace</p>
+<h1>Auditor workspace</h1>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<p class="muted">Periods are in UTC. <strong>From</strong> is inclusive and <strong>to</strong> is exclusive: a date
+  means 00:00 UTC that day, so 2026-01-01 to 2026-04-01 covers January to March. Full timestamps
+  (YYYY-MM-DDTHH:MM:SS.ffffffZ) are accepted too. Items are placed in a period by the time the ledger received them.</p>
+
+<section class="card">
+  <h2>Population</h2>
+  <p class="muted">Every item the control applied to in the period, as JSON. The file is identical to what
+    <code>bpcd population {{ project.id }} CONTROL --from FROM --to TO</code> prints.</p>
+  <form method="get" action="/projects/{{ project.id }}/audit/population" class="inline">
+    <label>Control
+      <select name="control" required>
+        {% for c in controls %}<option value="{{ c.id }}" {% if form.control == c.id %}selected{% endif %}>{{ c.id }}: {{ c.title }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>From <input type="text" name="from" value="{{ form.get('from') or default_from }}" placeholder="YYYY-MM-DD" maxlength="27" required></label>
+    <label>To <input type="text" name="to" value="{{ form.get('to') or default_to }}" placeholder="YYYY-MM-DD" maxlength="27" required></label>
+    <button type="submit">Download population</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Draw a sample</h2>
+  <p class="muted">Items are ranked by sha256(seed ‖ key) and the first ones taken. The seed, the population's
+    sha256 and the selection are recorded in the ledger before you see them. The same seed over the same population
+    always selects the same items, so a recorded seed lets anyone repeat the draw; leave it empty for a new random one.</p>
+  <form method="post" action="/projects/{{ project.id }}/audit/samples" class="inline">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Control
+      <select name="control" required>
+        {% for c in controls %}<option value="{{ c.id }}" {% if form.control == c.id %}selected{% endif %}>{{ c.id }}: {{ c.title }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>From <input type="text" name="from" value="{{ form.get('from') or default_from }}" placeholder="YYYY-MM-DD" maxlength="27" required></label>
+    <label>To <input type="text" name="to" value="{{ form.get('to') or default_to }}" placeholder="YYYY-MM-DD" maxlength="27" required></label>
+    <label>Size <input type="text" name="size" value="{{ form.size }}" inputmode="numeric" pattern="[0-9]+" maxlength="7" required></label>
+    <label>Seed (hex, optional) <input type="text" name="seed" value="{{ form.seed }}" pattern="([0-9a-fA-F]{2})*" maxlength="64" autocomplete="off"></label>
+    <button type="submit">Draw and record</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Samples recorded for this project</h2>
+  {% if samples %}
+  <table>
+    <thead><tr><th scope="col">Record</th><th scope="col">Control and period</th><th scope="col" class="n">Size</th>
+      <th scope="col">Population</th><th scope="col">Seed</th><th scope="col">Drawn by</th><th scope="col">Selected</th></tr></thead>
+    <tbody>
+    {% for r in samples %}
+      <tr id="sample-{{ r.seq }}">
+        <td><code>#{{ r.seq }}</code><br><span class="muted">{{ r.received_ts }}</span></td>
+        <td><code>{{ r.attrs.control }}</code><br><span class="muted">{{ r.attrs.period_start }} to {{ r.attrs.period_end }}</span></td>
+        <td class="n">{{ r.attrs.size }}</td>
+        <td>{{ r.attrs.population_size }} items<br><code title="population sha256">{{ r.attrs.population_sha256 }}</code></td>
+        <td><code>{{ r.attrs.seed }}</code></td>
+        <td>{{ r.drawn_by or "unknown" }}</td>
+        <td>{% for key in r.attrs.selected %}<code>{{ key }}</code>{% if not loop.last %}<br>{% endif %}{% else %}<span class="muted">none</span>{% endfor %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">No samples drawn yet.</p>{% endif %}
+</section>
+
+<section class="card">
+  <h2>Offline bundle</h2>
+  <p class="muted">This project's records, checkpoints, the global log and key events as a .tar, the same as
+    <code>bpcd export DEST.tar --project {{ project.id }}</code>. Check it offline with
+    <code>bpc verify FILE.tar --anchor &lt;pinned anchor key&gt; --allow-partial</code>
+    (add <code>--allow-missing-payloads</code> if you left payloads out).</p>
+  <form method="post" action="/projects/{{ project.id }}/audit/bundle" class="inline">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <fieldset class="choice">
+      <legend>Options</legend>
+      <label><input type="checkbox" name="with_documents" value="on"> Include issued documents</label>
+      <label><input type="checkbox" name="no_payloads" value="on"> Leave evidence payloads out</label>
+    </fieldset>
+    <button type="submit">Download bundle</button>
+  </form>
+</section>
+{% endblock %}

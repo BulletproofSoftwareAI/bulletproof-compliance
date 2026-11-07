@@ -1,0 +1,35 @@
+# bpcd behind a reverse proxy the host already runs (nginx with certbot, for example), instead of Caddy.
+# From this directory:
+#   docker compose -f compose.host-proxy.yaml up -d
+# First run: initialise the server once (see docs/deploy.md), then start it.
+#
+# bpcd uses the host's network and listens on 127.0.0.1 only, so only the host's proxy can reach it.
+# It takes the client address from the proxy's X-Forwarded-For (--trusted-proxy 127.0.0.1); the proxy
+# must overwrite that header with the real peer address. deploy/nginx-site.conf shows how.
+
+services:
+  bpcd:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: bulletproof-compliance:0.1.0.dev8
+    restart: unless-stopped
+    network_mode: host
+    command: ["serve", "--host", "127.0.0.1", "--port", "${BPCD_PORT:-8740}", "--trusted-proxy", "127.0.0.1"]
+    environment:
+      # The image's HEALTHCHECK reads this, so it probes the port bpcd actually listens on.
+      BPCD_PORT: ${BPCD_PORT:-8740}
+      # Read-only GitHub token for the sync. Pass it from your secrets manager; never commit it.
+      BPC_GITHUB_TOKEN: ${BPC_GITHUB_TOKEN:-}
+    volumes:
+      - bpcd_data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  bpcd_data:

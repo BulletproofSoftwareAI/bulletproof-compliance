@@ -1,0 +1,102 @@
+{% macro cite(refs) %}{% for r in refs %}[^{{ r }}]{% endfor %}{% endmacro %}
+# {{ m.title | md }}
+
+| | |
+|---|---|
+| Organisation | {{ m.org | md }} |
+| Project | {{ m.project_name | md }} (`{{ m.project }}`) |
+| Period | {{ m.period.start }} to {{ m.period.end }} (start inclusive, end exclusive; by the time bpcd recorded each merge) |
+| Document | `{{ m.doc_id }}` version {{ m.version }}{% if m.supersedes %} (supersedes manifest `{{ m.supersedes | short }}`){% endif %} |
+| Evidence cut-off | ledger checkpoint {{ m.checkpoint.size }}, root `{{ m.checkpoint.root }}`, signed {{ m.checkpoint.time }} |
+| Controls | version {{ m.controls_version | md }} |
+
+> **{{ m.label }}** A SOC 2 report can only be issued by an independent CPA firm; this pack is evidence for one.
+
+## Population
+
+- **Changes merged in the period:** {{ m.population.size }} ({{ m.population.ai_assisted }} AI-assisted)
+- **Exceptions:** {{ m.population.exceptions }}
+- **Population sha256:** `{{ m.population.sha256 }}`. This is the hash `bpcd population` prints for a per-change control over the same period, so the population can be matched against an export or a recorded sample.
+- **Source:** every merge recorded by bpcd's own GitHub sync (platform verified). The population has not been reconciled against GitHub's list of merged pull requests.
+
+{% if m.check_failures %}
+| Check | Changes failing |
+|---|---|
+{% for check, n in m.check_failures %}
+| {{ m.check_titles[check] }} | {{ n }} |
+{% endfor %}
+{% endif %}
+
+## Controls tested
+
+{% for c in m.controls %}
+### {{ c.id | md }}: {{ c.title | md }}
+
+- **Result:** **{{ c.state }}**, population {{ c.population }}{% if c.exceptions %}, exceptions: {{ c.exceptions | map("md") | join(", ") }}{% endif %}{% if c.refs %} {{ cite(c.refs) }}{% endif %}
+
+- **Owner:** {{ c.owner | md }}; **frequency:** {{ c.frequency | md }}
+- **Procedure:** {{ c.procedure | md }}
+{% if c.checks %}
+- **Tested by:** {{ c.checks | map("md") | join(", ") }}
+{% endif %}
+
+{% endfor %}
+## Changes
+
+{% if m.changes %}
+| Change | Author | Merged | AI | {% for k in m.check_titles %}{{ m.check_titles[k] }} | {% endfor %}
+
+|---|---|---|---|{% for k in m.check_titles %}---|{% endfor %}
+
+{% for c in m.changes %}
+| {{ c.repo | md }} #{{ c.pr }}: {{ c.title | md }}{{ cite([c.merge_ref]) }} | {{ c.author | md }} | {{ c.merged_at }} by {{ c.merged_by | md }} | {{ "yes" if c.ai else "no" }} | {% for k in m.check_titles %}{{ "pass" if c.checks[k] == "satisfied" else "**fail**" }}{{ cite(c.refs[k]) }} | {% endfor %}
+
+{% endfor %}
+{% else %}
+No changes were merged in the period.
+{% endif %}
+
+## Exceptions
+
+{% set exceptions = m.changes | selectattr("exception") | list %}
+{% if exceptions %}
+{% for c in exceptions %}
+- {{ c.repo | md }} #{{ c.pr }}: failed {% for k, v in c.checks | dictsort if v != "satisfied" %}{{ m.check_titles[k] }}{% if not loop.last %}, {% endif %}{% endfor %}{% if c.detail %} ({{ c.detail | md }}){% endif %} {{ cite([c.merge_ref]) }}
+{% endfor %}
+{% else %}
+No exceptions.
+{% endif %}
+
+{% if m.acceptances %}
+### Risk acceptances in effect
+
+{% for a in m.acceptances %}
+- {{ a.control | md }}: accepted by {{ a.approved_by | md }} (requested by {{ a.requested_by | md }}) until {{ a.expires | md }}: {{ a.reason | md }} {{ cite([a.ref]) }}
+{% endfor %}
+{% endif %}
+
+## Release gates
+
+{% if m.gates %}
+{% for g in m.gates %}
+- {{ g.decided_at }}: {{ g.title | md }} → **{{ g.decision | md }}** (human_mfa) {{ cite([g.ref]) }}
+{% endfor %}
+{% else %}
+No release gate was decided in the period.
+{% endif %}
+{% if m.samples %}
+
+## Samples drawn for this period
+
+{% for s in m.samples %}
+- {{ s.control | md }}: {{ s.size }} of the population, seed `{{ s.seed }}`, population sha256 {{ "matches" if s.matches else "**does not match**" }} this pack: {{ s.selected | map("md") | join(", ") }} {{ cite([s.ref]) }}
+{% endfor %}
+{% endif %}
+
+## Evidence
+
+{{ assurance_note }}
+
+{% for e in m.evidence %}
+[^{{ ref(e.project, e.seq, m.project) }}]: Ledger record `{{ e.project }}/{{ e.seq }}`, `{{ e.type }}`, {{ e.assurance }}, received {{ e.received_ts }}, sha256 `{{ e.hash }}`.
+{% endfor %}

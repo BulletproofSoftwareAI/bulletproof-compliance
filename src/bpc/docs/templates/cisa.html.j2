@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{ m.title }}</title>
+<style>{{ css | safe }}</style>
+</head>
+<body>
+{% macro cite(refs) %}{% for r in refs %}<a class="cite" href="#{{ r }}">{{ r }}</a>{% endfor %}{% endmacro %}
+<header>
+  <p class="org">{{ m.org }}</p>
+  <h1>{{ m.title }}</h1>
+  <p class="label">{{ m.label }}</p>
+  <dl class="meta">
+    <dt>Status</dt><dd><strong>{{ m.state | upper }}</strong></dd>
+    <dt>Document</dt><dd><code>{{ m.doc_id }}</code> · version {{ m.version }}</dd>
+    <dt>Evidence cut-off</dt><dd>checkpoint {{ m.checkpoint.size }} · signed {{ m.checkpoint.time }}</dd>
+    <dt>Form</dt><dd>{{ m.form.title }} · {{ m.form.date }}</dd>
+  </dl>
+  <p class="note">{{ m.voluntary_note }}</p>
+</header>
+
+<section>
+  <h2>Section I</h2>
+  <dl class="meta">
+    <dt>Type</dt><dd>{{ m.attestation_type }} · individual product</dd>
+    <dt>Product</dt><dd>{{ m.software }} · version {{ m.software_version }}</dd>
+  </dl>
+  <p class="note">Not covered: software developed by Federal agencies; open source software freely and directly obtained by a Federal agency; third-party open source and proprietary components incorporated into the end product; software that is freely obtained and publicly available. The attestation covers code developed by the producer.</p>
+</section>
+
+<section>
+  <h2>Section II</h2>
+  <dl class="meta">
+    <dt>Company</dt><dd>{{ m.producer.company }}</dd>
+    <dt>Address</dt><dd>{{ m.producer.address }}</dd>
+    <dt>Website</dt><dd>{{ m.producer.website }}</dd>
+    <dt>Primary contact</dt><dd>{{ m.producer.contact_name }}, {{ m.producer.contact_title }}, {{ m.producer.contact_email }}</dd>
+  </dl>
+</section>
+
+<section>
+  <h2>Section III: attestation and signature</h2>
+  <p>{{ m.preamble }}</p>
+  <ol class="attest">
+  {% for it in m.attestation %}
+    <li><span class="box">{{ "[x]" if it.affirmed else "[ ]" }}</span> <strong>{{ it.id }})</strong> {{ it.text }}
+      {% if it.parts %}<ol>{% for p in it.parts %}<li><strong>{{ p.id }})</strong> {{ p.text }}</li>{% endfor %}</ol>{% endif %}
+    </li>
+  {% endfor %}
+  </ol>
+  <p>{{ m.closing }}</p>
+  {% if m.signature %}
+  <dl class="meta">
+    <dt>Signed by</dt><dd>{{ m.signature.name }}, {{ m.signature.title }} {{ cite([m.signature.ref]) }}</dd>
+    <dt>Capacity</dt><dd>CEO or designee with authority to bind the company</dd>
+    <dt>Date</dt><dd>{{ m.signature.date }}</dd>
+    <dt>Prepared by</dt><dd>{{ m.preparer }}</dd>
+  </dl>
+  {% else %}
+  <p class="label">Not signed. The boxes are ticked only in the compliance portal, with a fresh authenticator code, by an authorised official (or an admin) who did not prepare this draft and who confirms they are the CEO or a designee with authority to bind the company.</p>
+  {% endif %}
+</section>
+
+<section>
+  <h2>Evidence annex</h2>
+  <p class="note">SSDF tasks the form's appendix relates to each item, with their status from the internal controls at the evidence cut-off.</p>
+  {% for it in m.attestation %}
+  <h3>Item {{ it.id }} · E.O. 14028 {{ it.eo }}</h3>
+  {% if it.gaps %}<p><strong>Gaps to resolve before signing:</strong> {{ it.gaps | join(", ") }}</p>{% endif %}
+  <table>
+    <thead><tr><th>SSDF task</th><th>Status</th><th>Controls</th></tr></thead>
+    <tbody>
+    {% for t in it.tasks %}
+      <tr><td><code>{{ t.id }}</code></td><td class="state {{ 'satisfied' if t.status == 'met' else ('not-satisfied' if t.status in ('gap', 'attention') else '') }}">{{ t.status }}</td>
+          <td>{% for c in t.controls %}{{ c.control }} ({{ c.status }}){{ cite(c.refs) }}{% if not loop.last %}<br>{% endif %}{% else %}none{% endfor %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endfor %}
+</section>
+
+<section class="evidence">
+  <h2>Evidence</h2>
+  <ol>
+  {% for e in m.evidence %}
+    {% set r = ref(e.project, e.seq, m.project) %}
+    <li id="{{ r }}"><span class="seq">{{ r }}</span> {{ e.project }}/{{ e.seq }} · {{ e.type }} · {{ e.assurance }} · received {{ e.received_ts }}<br><code>{{ e.hash }}</code></li>
+  {% endfor %}
+  </ol>
+</section>
+</body>
+</html>
