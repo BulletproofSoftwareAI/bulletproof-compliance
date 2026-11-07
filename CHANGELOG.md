@@ -5,6 +5,10 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 
 ## Unreleased
 
+### Known issue in 0.1.0.dev8
+
+- The pinned base image `python:3.12-slim-bookworm@sha256:6a0e06f5…` (Python 3.12.15, `deploy/Dockerfile`) carries CVE-2026-115557 (Critical, `ssl` module: distrust compromised intermediate certificates), so the CI image job (`grype --only-fixed --fail-on high`) fails. Python 3.12.16, which fixes it, was published on 2026-11-05 and is not taken in this release.
+
 ### Development
 
 - Tests only, nothing shipped changes (the version stays 0.1.0.dev8): the test module whose file
