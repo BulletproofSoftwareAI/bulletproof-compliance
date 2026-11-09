@@ -19,7 +19,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..docs import poam
 from ..docs.issue import issued_documents
-from .auth import verify_totp
+from .stepup import totp_step_up
 from .trust import CREDENTIALS, authorise
 
 ASSIGN_ROLES = ("authorised_official", "compliance_officer")
@@ -68,14 +68,7 @@ def mount_poam(app: FastAPI, *, svc_of: Callable, session: Callable, checked_for
         if not ok:
             return forbidden(request, "Give a due date (YYYY-MM-DD) that is today or later.", 422)
 
-        def step_up() -> int | None:
-            row = svc.store.user_auth_row(user.email)
-            step = verify_totp(row["totp_secret"], form.get("totp", "").strip(), last_step=row["totp_last_step"])
-            if step is None or not svc.store.accept_totp_step(row["id"], step):
-                return None
-            return step
-
-        step = await run_in_threadpool(step_up)
+        step = await run_in_threadpool(totp_step_up, svc, user, form.get("totp", ""), request)
         if step is None:
             return forbidden(request, "That code is wrong or was already used. Enter the next code from your "
                                       "authenticator.", 401)

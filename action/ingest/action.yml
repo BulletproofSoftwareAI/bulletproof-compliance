@@ -2,8 +2,10 @@ name: bulletproof-compliance evidence
 description: >
   Send CI evidence (test results, scans, SBOMs, builds) to a bulletproof-compliance server.
   Authenticates with this run's GitHub OIDC token, so records are stored as ci_verified with
-  the repository, workflow, ref and commit taken from the signed token. Needs
-  `permissions: id-token: write` on the job.
+  the repository, workflow, ref and commit taken from the signed token. The server refuses a
+  token whose ref or workflow the project's CI policy does not trust (by default only a
+  workflow file of the repository itself on main or master), so send from pushes to that
+  branch, not from pull requests. Needs `permissions: id-token: write` on the job.
 inputs:
   server:
     description: bpcd URL, e.g. https://compliance.example.com

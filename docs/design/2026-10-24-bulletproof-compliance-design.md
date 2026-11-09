@@ -117,7 +117,7 @@ Sources: [Covington](https://www.insidegovernmentcontracts.com/2026/02/omb-resci
 | Credential | Record types it may write | `assurance` |
 |---|---|---|
 | Project ingest token (hooks, MCP, CLI) | `agent_session`, `agent_action`, `model_use`, `log`, `evidence` (declared), `gate_request`, `incident_report` | `declared` |
-| GitHub Actions OIDC token (claims checked: repo, workflow, ref, sha) | `test_run`, `scan`, `sbom`, `build` | `ci_verified` |
+| GitHub Actions OIDC token (signature, issuer, audience, lifetime; repository connected to the project; ref and workflow trusted by the project's CI policy, by default a workflow file of the repository on main or master; sha taken from the token) | `test_run`, `scan`, `sbom`, `build` | `ci_verified` |
 | bpcd's own GitHub sync (GitHub App, read-only) | `change`, `review`, `approval`, `merge`, and verifying `attest-build-provenance` output | `platform_verified` |
 | Portal session with MFA step-up | `gate_decision`, `risk_acceptance`, `policy_approval`, `attestation_signoff` | `human_mfa` |
 

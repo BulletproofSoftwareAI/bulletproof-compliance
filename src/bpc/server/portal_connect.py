@@ -20,17 +20,20 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 
+from .. import release
 from ..core.record import PROJECT_RE, matches
-from .auth import verify_totp
+from .stepup import totp_step_up
 from .store import StoreError
 from .trust import CREDENTIALS, HTTP_CREDENTIALS
 
 CONNECT_ROLES = ("admin",)
 MAX_NAME = 200
 CLIENT_KINDS = frozenset(CREDENTIALS[c].actor_kind for c in HTTP_CREDENTIALS)
-ACTION = "BulletproofSoftwareAI/bulletproof-compliance/action/ingest@main"  # as in action/witness/witness-workflow.yml
+# Both are pinned to the published release's commit, never a branch or a tag: the job that runs the Action
+# holds an OIDC token, and the package installs hooks on developer machines (see bpc.release).
+ACTION = release.action("ingest")
 # Not on PyPI: installed from the same repository the Action comes from.
-PACKAGE = "bulletproof-compliance @ git+https://github.com/BulletproofSoftwareAI/bulletproof-compliance"
+PACKAGE = release.package()
 
 
 def _new_project(form: dict[str, str]) -> tuple[str, str, list[str]] | str:
@@ -58,6 +61,12 @@ def setup_snippets(cfg, project: dict[str, Any]) -> dict[str, Any]:  # type: ign
     if project["repos"]:
         workflow = "\n".join([
             f"# In {' or '.join(project['repos'])}: the repository must be connected to project {pid}.",
+            "# The server accepts CI evidence only from refs and workflows the project's CI policy trusts:",
+            "# by default a workflow file of this repository running on main or master, so send on push,",
+            "# not from pull requests (`bpcd project ci-policy` changes that).",
+            "on:",
+            "  push:",
+            "    branches: [main]",
             "jobs:",
             "  test:",
             "    runs-on: ubuntu-latest",
@@ -65,7 +74,7 @@ def setup_snippets(cfg, project: dict[str, Any]) -> dict[str, Any]:  # type: ign
             "      contents: read",
             "      id-token: write",
             "    steps:",
-            "      - uses: actions/checkout@v4",
+            f"      - uses: {release.CHECKOUT}",
             "      # ... run your tests here, writing a JUnit report to junit.xml ...",
             f"      - uses: {ACTION}",
             "        with:",
@@ -86,7 +95,7 @@ def setup_snippets(cfg, project: dict[str, Any]) -> dict[str, Any]:  # type: ign
         "env": "\n".join([f"BPC_SERVER={server}", f"BPC_PROJECT={pid}",
                           "BPC_TOKEN=<the ingest token, from your secrets manager>"]),
         "repo_file": json.dumps({"server": server, "project": pid}, indent=2),  # as bpc.client.config writes it
-        "mcp": f"pip install '{PACKAGE.replace(' @ ', '[mcp] @ ', 1)}'",
+        "mcp": f"pip install '{release.package('mcp')}'",
         "workflow": workflow,
         "audience_mismatch": cfg.oidc_audience != cfg.public_url,
     }
@@ -145,14 +154,7 @@ def mount_connect(app: FastAPI, *, svc_of: Callable, session: Callable, page: Ca
         else:
             return connect_page(request, s, form, "Choose a new project or an existing one.", 422)
 
-        def step_up() -> int | None:
-            row = svc.store.user_auth_row(user.email)
-            step = verify_totp(row["totp_secret"], form.get("totp", "").strip(), last_step=row["totp_last_step"])
-            if step is None or not svc.store.accept_totp_step(row["id"], step):
-                return None
-            return step
-
-        if await run_in_threadpool(step_up) is None:
+        if await run_in_threadpool(totp_step_up, svc, user, form.get("totp", ""), request) is None:
             return connect_page(request, s, form, "That code is wrong or was already used. Enter the next code from "
                                                   "your authenticator.", 401)
         refresh_mfa(request)

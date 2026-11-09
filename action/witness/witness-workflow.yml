@@ -13,8 +13,9 @@ jobs:
   witness:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: BulletproofSoftwareAI/bulletproof-compliance/action/witness@main
+      # Both pinned by commit: this job can write to the witness repository.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: BulletproofSoftwareAI/bulletproof-compliance/action/witness@e9e8700b08df70c6e8992fe6334d3cebb886633a  # v0.1.0.dev8
         with:
           server: https://compliance.example.com
           origin: compliance.example.com/acme

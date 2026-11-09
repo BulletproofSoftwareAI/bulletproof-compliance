@@ -21,6 +21,7 @@ reserved ledger project ORG_PROJECT and count for every project.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -32,6 +33,8 @@ from ..core.ledger import Ledger
 from ..core.timefmt import TS_FORMAT, check_ts, utc_now
 from ..docs.provenance import CheckpointRef, ProvenanceError, build_model
 from .frameworks import FRAMEWORKS, FrameworkError, requirements
+
+log = logging.getLogger("bpc.controls")
 
 DEFAULT_CONTROLS = Path(__file__).resolve().parent / "controls.json"
 PR_CHECKS = frozenset({"independent-approval", "approval-covers-final-head", "ci-on-final-head",
@@ -189,6 +192,9 @@ class _Context:
                                                 checkpoint=ref, org_name="")
             except ProvenanceError as exc:
                 self._models[key] = str(exc)
+            except Exception as exc:  # one record must never take the evaluation down: fail this PR only
+                log.exception("provenance model for %s#%s in project %s failed", repo, pr, self.project)
+                self._models[key] = f"the provenance model could not be built ({type(exc).__name__})"
         return self._models[key]
 
 
@@ -291,8 +297,20 @@ def evaluate(ledger: Ledger, project: str, controls: ControlSet | None = None, *
     controls = controls or default_controls()
     as_of = check_ts(as_of, "as_of") if as_of is not None else utc_now()
     ctx = _Context(ledger, project, as_of, ledger.size(project) if upto_seq is None else upto_seq, org_upto_seq)
-    return [_accepted(ctx, (_pr_check if c.rule["kind"] == "pr_check" else _evidence)(ctx, c))
-            for c in controls.controls]
+    return [_accepted(ctx, _judge(ctx, c)) for c in controls.controls]
+
+
+def _judge(ctx: _Context, c: Control) -> ControlResult:
+    """One control's result. The ledger is append-only and agents choose their records' attrs, so a
+    record that breaks a rule cannot be removed: the control it breaks is reported as failing (closed),
+    and every other control and project is still evaluated."""
+    try:
+        return (_pr_check if c.rule["kind"] == "pr_check" else _evidence)(ctx, c)
+    except Exception as exc:
+        log.exception("control %s could not be evaluated for project %s", c.id, ctx.project)
+        return ControlResult(c.id, c.title, "failing",
+                             f"The control could not be evaluated ({type(exc).__name__}); it counts as failing "
+                             "until the server log entry for this error is resolved.")
 
 
 # ── requirements ─────────────────────────────────────────────────────────────

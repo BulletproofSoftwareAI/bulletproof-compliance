@@ -5,6 +5,12 @@ the repository, workflow, ref and commit it is running for. GitHub signs it
 with RS256; we check the signature against GitHub's published JWKS and then
 check issuer, audience and lifetime. Nothing else is accepted: no `none`, no
 HMAC, no keys taken from the token header.
+
+A valid signature only proves *some* workflow in the repository ran. Anyone who
+can push a branch can add a workflow there and get a token for it, so the
+token's ref and workflow are then checked against the project's CI policy
+(`policy_problem`): by default only a workflow file of the repository itself,
+running on its main or master branch, is trusted.
 """
 
 from __future__ import annotations
@@ -13,6 +19,7 @@ import json
 import threading
 import time
 from collections.abc import Callable
+from fnmatch import fnmatchcase
 from typing import Any
 
 from cryptography.exceptions import InvalidSignature
@@ -27,6 +34,9 @@ MIN_RSA_BITS = 2048
 # Claims copied into a record's attrs under "ci". The caller cannot set them.
 CI_CLAIMS = ("repository", "repository_id", "ref", "sha", "workflow_ref", "job_workflow_ref",
              "run_id", "run_attempt", "event_name", "actor", "environment")
+# Refs trusted when a project's CI policy names none. Pull-request and feature-branch refs are not:
+# their workflow files are written by whoever pushed the branch.
+DEFAULT_CI_REFS = ("refs/heads/main", "refs/heads/master")
 
 
 class OidcError(PermissionError):
@@ -155,6 +165,46 @@ class GitHubOidc:
         for name in ("sha", "ref", "workflow_ref"):
             if not isinstance(claims.get(name), str):
                 raise OidcError(f"token has no {name}")
+
+
+def _own_workflow(value: str, repository: str, ref: str) -> bool:
+    """Whether `value` names a workflow file of `repository` itself at exactly `ref`."""
+    prefix, suffix = f"{repository}/.github/workflows/", f"@{ref}"
+    if not (value.startswith(prefix) and value.endswith(suffix) and len(value) > len(prefix) + len(suffix)):
+        return False
+    return "/" not in value[len(prefix):-len(suffix)]
+
+
+def policy_problem(claims: dict[str, Any], policy: dict[str, Any]) -> str | None:
+    """Why a verified token's repository id, ref or workflow is not trusted by the project's CI policy.
+
+    `policy` is Store.ci_policy(): `refs` and `workflows` are lists of patterns (`*` matches any run of
+    characters). With no `refs`, DEFAULT_CI_REFS apply. With no `workflows`, the workflow must be a file
+    of the repository itself at the token's own ref. Both `workflow_ref` (the workflow that started the
+    run) and `job_workflow_ref` (the file the job is defined in, which differs for a reusable workflow)
+    must pass, so an untrusted caller cannot borrow a trusted reusable workflow. Returns None when trusted.
+    """
+    repo, ref = claims["repository"], claims["ref"]
+    bound = (policy.get("repository_ids") or {}).get(repo)
+    if bound is not None and claims.get("repository_id") != bound:
+        return (f"repository {repo} no longer has the id this project recorded for it (renamed, transferred "
+                "or recreated); an admin must run `bpcd project ci-policy` with --forget-repository-ids")
+    refs = policy.get("refs") or list(DEFAULT_CI_REFS)
+    if not any(fnmatchcase(ref, pattern) for pattern in refs):
+        return (f"ref {ref} is not trusted by this project's CI policy (trusted: {', '.join(refs)}); CI "
+                "evidence is accepted only from those refs")
+    workflows = policy.get("workflows") or []
+    for name in ("workflow_ref", "job_workflow_ref"):
+        value = claims.get(name)
+        if value is None and name == "job_workflow_ref":
+            continue
+        if not isinstance(value, str):
+            return f"token has no usable {name}"
+        trusted = any(fnmatchcase(value, pattern) for pattern in workflows) if workflows \
+            else _own_workflow(value, repo, ref)
+        if not trusted:
+            return f"{name} {value[:200]} is not trusted by this project's CI policy"
+    return None
 
 
 def ci_attrs(claims: dict[str, Any]) -> dict[str, Any]:

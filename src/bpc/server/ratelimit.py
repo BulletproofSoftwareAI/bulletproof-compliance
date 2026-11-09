@@ -16,6 +16,7 @@ from __future__ import annotations
 import math
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 
 
@@ -63,3 +64,54 @@ class TokenBucket:
 def retry_after_header(seconds: float) -> str:
     """Retry-After takes whole seconds; round up so a client that obeys it finds a token."""
     return str(max(1, math.ceil(seconds)))
+
+
+class Throttle:
+    """At most `limit` failures per key in `window` seconds (single process, so in memory).
+
+    Unauthenticated clients choose the email keys, so the table is bounded: looking a key up never adds
+    it, a key whose failures have all expired is dropped, and past `max_keys` the keys whose last failure
+    is oldest go first (the newest lockouts stay).
+    """
+
+    def __init__(self, limit: int = 5, window: float = 900, *, clock: Callable[[], float] = time.monotonic,
+                 max_keys: int = 10_000) -> None:
+        self.limit, self.window, self.max_keys = limit, window, max_keys
+        self._clock = clock
+        self._hits: dict[str, deque[float]] = {}
+        self._lock = threading.Lock()
+
+    def __len__(self) -> int:
+        return len(self._hits)
+
+    def _count(self, key: str, now: float) -> int:
+        q = self._hits.get(key)
+        if q is None:
+            return 0
+        while q and q[0] <= now - self.window:
+            q.popleft()
+        if not q:
+            del self._hits[key]
+        return len(q)
+
+    def blocked(self, *keys: str) -> bool:
+        now = self._clock()
+        with self._lock:
+            return any(self._count(k, now) >= self.limit for k in keys)
+
+    def hit(self, *keys: str) -> None:
+        now = self._clock()
+        with self._lock:
+            for k in keys:
+                self._count(k, now)
+                self._hits.setdefault(k, deque()).append(now)
+            if len(self._hits) > self.max_keys:
+                self._evict(now)
+
+    def _evict(self, now: float) -> None:
+        for k in list(self._hits):
+            self._count(k, now)
+        excess = len(self._hits) - self.max_keys
+        if excess > 0:
+            for k in sorted(self._hits, key=lambda k: self._hits[k][-1])[:excess]:
+                del self._hits[k]

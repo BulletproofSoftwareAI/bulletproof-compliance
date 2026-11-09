@@ -10,10 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import hmac
 import secrets
-import threading
-import time
-from collections import Counter, deque
-from collections.abc import Callable
+from collections import Counter
 from importlib import resources
 from typing import Any
 from urllib.parse import urlsplit
@@ -46,10 +43,11 @@ from .portal_connect import mount_connect
 from .portal_controls import mount_controls
 from .portal_poam import ASSIGN_ROLES, assignable_items, mount_poam
 from .portal_records import mount_records
+from .ratelimit import Throttle
+from .stepup import SESSION_COOKIE, totp_step_up
 from .store import User
 from .trust import CREDENTIALS, authorise
 
-SESSION_COOKIE = "bpc_session"
 LOGIN_COOKIE = "bpc_login"
 DECIDE_ROLES = ("authorised_official", "compliance_officer")
 ISSUE_ROLES = ("compliance_officer",)
@@ -58,57 +56,6 @@ GAP_STATUSES = ("failing", "stale")
 DOC_FILES = {"md": "text/markdown; charset=utf-8", "oscal.json": "application/json",
              "pdf": "application/pdf", "manifest": "application/json"}
 _DUMMY_HASH = hash_password(secrets.token_urlsafe(16))  # equalises timing for unknown emails
-
-
-class Throttle:
-    """At most `limit` failures per key in `window` seconds (single process, so in memory).
-
-    Unauthenticated clients choose the email keys, so the table is bounded: looking a key up never adds
-    it, a key whose failures have all expired is dropped, and past `max_keys` the keys whose last failure
-    is oldest go first (the newest lockouts stay).
-    """
-
-    def __init__(self, limit: int = 5, window: float = 900, *, clock: Callable[[], float] = time.monotonic,
-                 max_keys: int = 10_000) -> None:
-        self.limit, self.window, self.max_keys = limit, window, max_keys
-        self._clock = clock
-        self._hits: dict[str, deque[float]] = {}
-        self._lock = threading.Lock()
-
-    def __len__(self) -> int:
-        return len(self._hits)
-
-    def _count(self, key: str, now: float) -> int:
-        q = self._hits.get(key)
-        if q is None:
-            return 0
-        while q and q[0] <= now - self.window:
-            q.popleft()
-        if not q:
-            del self._hits[key]
-        return len(q)
-
-    def blocked(self, *keys: str) -> bool:
-        now = self._clock()
-        with self._lock:
-            return any(self._count(k, now) >= self.limit for k in keys)
-
-    def hit(self, *keys: str) -> None:
-        now = self._clock()
-        with self._lock:
-            for k in keys:
-                self._count(k, now)
-                self._hits.setdefault(k, deque()).append(now)
-            if len(self._hits) > self.max_keys:
-                self._evict(now)
-
-    def _evict(self, now: float) -> None:
-        for k in list(self._hits):
-            self._count(k, now)
-        excess = len(self._hits) - self.max_keys
-        if excess > 0:
-            for k in sorted(self._hits, key=lambda k: self._hits[k][-1])[:excess]:
-                del self._hits[k]
 
 
 def _templates() -> Jinja2Templates:
@@ -331,15 +278,7 @@ def mount_portal(app: FastAPI) -> None:
         if not 0 < len(reason) <= 2000:
             return again("Give a reason (up to 2000 characters).", 422)
 
-        def step_up() -> int | None:
-            row = svc.store.user_auth_row(user.email)
-            code = form.get("totp", "").strip()
-            step = verify_totp(row["totp_secret"], code, last_step=row["totp_last_step"])
-            if step is None or not svc.store.accept_totp_step(row["id"], step):
-                return None
-            return step
-
-        step = await run_in_threadpool(step_up)
+        step = await run_in_threadpool(totp_step_up, svc, user, form.get("totp", ""), request)
         if step is None:
             return again("That code is wrong or was already used. Enter the next code from your authenticator.", 401)
         svc.store.refresh_mfa(request.cookies[SESSION_COOKIE])

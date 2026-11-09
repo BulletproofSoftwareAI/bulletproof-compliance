@@ -34,9 +34,10 @@ from .config import ServerConfig, SingleProcessError
 from .github import GitHubSync, SyncReport
 from .headers import SecurityHeadersMiddleware
 from .auth import hash_token
-from .oidc import GitHubOidc, OidcError, ci_attrs
-from .ratelimit import TokenBucket, retry_after_header
+from .oidc import GitHubOidc, OidcError, ci_attrs, policy_problem
+from .ratelimit import Throttle, TokenBucket, retry_after_header
 from .retention import RetentionReport, run_retention
+from .stepup import STEP_UP_LIMIT, STEP_UP_WINDOW_S
 from .store import Store
 from .trust import CREDENTIALS, TrustError, authorise
 from .tsa import TsaError, http_stamper, timestamp
@@ -74,6 +75,8 @@ class Services:
     controls: ControlSet | None = None
     ingest_limiter: TokenBucket | None = None
     issue_lock: threading.Lock = field(default_factory=threading.Lock)
+    # failed TOTP step-up codes per user (stepup.py)
+    step_up_throttle: Throttle = field(default_factory=lambda: Throttle(STEP_UP_LIMIT, STEP_UP_WINDOW_S))
     last_sync: dict[str, Any] = field(default_factory=dict)
 
 
@@ -229,6 +232,12 @@ def _credential(svc: Services, request: Request, project: str) -> tuple[str, dic
         owner = svc.store.project_for_repo(claims["repository"])
         if owner != project:
             raise ApiError(403, f"repository {claims['repository']} is not connected to project {project}")
+        # The signature proves a workflow in the repository ran, not that it is one the project trusts.
+        problem = policy_problem(claims, svc.store.ci_policy(project))
+        if problem:
+            raise ApiError(403, f"GitHub OIDC token refused: {problem}")
+        if isinstance(claims.get("repository_id"), str) and claims["repository_id"]:
+            svc.store.bind_repository_id(project, claims["repository"], claims["repository_id"])
         return "github_oidc", claims
     raise ApiError(401, "unrecognised credential")
 

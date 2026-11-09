@@ -21,6 +21,7 @@ from ..core.timefmt import utc_now
 from .auth import hash_token, mint_token
 
 ROLES = frozenset({"admin", "compliance_officer", "authorised_official", "auditor", "developer"})
+MAX_CI_PATTERN = 300
 
 _SCHEMA = [
     """CREATE TABLE IF NOT EXISTS projects (
@@ -80,6 +81,9 @@ class Store:
         self._lock = threading.RLock()
         for stmt in _SCHEMA:
             self._con.execute(stmt)
+        # Added after the first release: the per-project CI trust policy (see oidc.policy_problem).
+        if "ci_policy" not in {r["name"] for r in self._con.execute("PRAGMA table_info(projects)")}:
+            self._con.execute("ALTER TABLE projects ADD COLUMN ci_policy TEXT NOT NULL DEFAULT '{}'")
 
     def _q(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
         with self._lock:
@@ -114,6 +118,47 @@ class Store:
             if repo in p["repos"]:
                 return p["id"]
         return None
+
+    def ci_policy(self, project_id: str) -> dict[str, Any]:
+        """{"refs": [...], "workflows": [...], "repository_ids": {repo: id}}; empty lists mean the defaults."""
+        rows = self._q("SELECT ci_policy FROM projects WHERE id = ?", (project_id,))
+        stored = json.loads(rows[0]["ci_policy"]) if rows else {}
+        return {"refs": list(stored.get("refs", [])), "workflows": list(stored.get("workflows", [])),
+                "repository_ids": dict(stored.get("repository_ids", {}))}
+
+    def _write_ci_policy(self, project_id: str, policy: dict[str, Any]) -> None:
+        self._con.execute("UPDATE projects SET ci_policy = ? WHERE id = ?",
+                          (json.dumps(policy, sort_keys=True), project_id))
+
+    def set_ci_policy(self, project_id: str, *, refs: list[str] | None = None, workflows: list[str] | None = None,
+                      forget_repository_ids: bool = False) -> dict[str, Any]:
+        """Replace the trusted ref and/or workflow patterns (None leaves that list as it is)."""
+        for patterns in (refs, workflows):
+            for pattern in patterns or []:
+                if not isinstance(pattern, str) or not 0 < len(pattern) <= MAX_CI_PATTERN or pattern.strip() != pattern:
+                    raise StoreError(f"CI policy patterns are 1-{MAX_CI_PATTERN} characters with no surrounding "
+                                     f"space, got {pattern!r}")
+        with self._lock:
+            if self.project(project_id) is None:
+                raise StoreError(f"no project {project_id!r}")
+            policy = self.ci_policy(project_id)
+            if refs is not None:
+                policy["refs"] = sorted(set(refs))
+            if workflows is not None:
+                policy["workflows"] = sorted(set(workflows))
+            if forget_repository_ids:
+                policy["repository_ids"] = {}
+            self._write_ci_policy(project_id, policy)
+            return policy
+
+    def bind_repository_id(self, project_id: str, repo: str, repository_id: str) -> None:
+        """Remember the GitHub id first seen for a connected repository, so a later repository that only
+        reuses the name is refused (oidc.policy_problem). An id already recorded is never overwritten."""
+        with self._lock:
+            policy = self.ci_policy(project_id)
+            if repo not in policy["repository_ids"]:
+                policy["repository_ids"][repo] = repository_id
+                self._write_ci_policy(project_id, policy)
 
     def mint_ingest_token(self, project_id: str, label: str) -> str:
         if self.project(project_id) is None:

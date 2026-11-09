@@ -5,6 +5,45 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 
 ## Unreleased
 
+### Security
+
+- **One agent record could break control evaluation for good.** An `agent_action` (or other agent
+  record) sent with any ingest token and carrying `attrs.commit` as a list or object raised
+  `TypeError` in the AI provenance model once its repository had a merged pull request. Every control
+  evaluation for the project then failed, and the portal overview (which evaluates every project)
+  answered 500 for everyone; the ledger is append-only, so the record could not be removed. The
+  provenance model now compares `pr`, `branch` and `commit` only when they have the expected type, so
+  records already stored are tolerated. As a second layer, a pull request whose model cannot be built
+  fails only that pull request, and a control that cannot be evaluated is reported as failing with
+  the error class (and logged) while every other control and project is still evaluated.
+- **`ci_verified` is now bound to a trusted ref and workflow.** The server checked a GitHub OIDC
+  token's signature, issuer, audience, lifetime and repository name, but not which workflow or ref it
+  came from, so anyone able to push a branch to a connected repository could add a workflow there and
+  post `ci_verified` evidence for any commit of that branch. Each project now has a CI policy
+  (`bpcd project ci-policy`): trusted ref patterns and trusted workflow patterns. **Default, including
+  for existing projects: only a workflow file of the connected repository itself, running on
+  `refs/heads/main` or `refs/heads/master`.** A token that fails the policy is refused with 403 and
+  nothing is stored. The policy applies to every use of an OIDC token, including the read endpoints.
+  The server also records each repository's GitHub `repository_id` from the first trusted token and
+  refuses a later token whose repository has the same name but another id.
+  *What changes for a running deployment:* evidence sent from pull-request runs, feature branches or
+  tags is refused until an admin trusts those refs; a workflow that sends from pull requests fails at
+  the Action step. Records stored before this change keep their `ci_verified` level and were checked
+  for the repository only. The portal's description of `ci_verified` now says what is checked.
+- **The TOTP step-up for human decisions has an attempt limit.** Wrong codes were never counted, so
+  someone holding only a session cookie could keep guessing. All step-ups (gate decisions, risk
+  acceptances, policy approvals and access-review sign-offs, CISA sign-offs, POA&M owners, minting an
+  ingest token) now go through one helper: 5 wrong codes per user in 15 minutes end the session, and
+  further step-ups for that user are refused (and end the session that tried) until the failures age
+  out.
+- **Setup instructions pin commits, not branches or tags.** The connect page told teams to run
+  `action/ingest@main` and `actions/checkout@v4` in a job holding an OIDC token, and to
+  `pip install` the client from the default branch; the witness template ran `action/witness@main`
+  with `contents: write`. They now name the commit of the newest published release (`bpc.release`,
+  set by the release process; currently v0.1.0.dev8) and `actions/checkout` by commit. This
+  repository's own workflow pins its actions by commit, grants `id-token: write` per job instead of
+  workflow-wide, and sends evidence only from pushes to main.
+
 ### Known issue in 0.1.0.dev8
 
 - The pinned base image `python:3.12-slim-bookworm@sha256:6a0e06f5…` (Python 3.12.15, `deploy/Dockerfile`) carries CVE-2026-115557 (Critical, `ssl` module: distrust compromised intermediate certificates), so the CI image job (`grype --only-fixed --fail-on high`) fails. Python 3.12.16, which fixes it, was published on 2026-11-05 and is not taken in this release.

@@ -173,3 +173,107 @@ def test_background_jobs_checkpoint_and_sync(server):
         assert svc.ledger.size("api") >= 3, "sync job did not run"
         assert any(cp["project"] == "api" for cp in svc.ledger.checkpoints()), "checkpoint job did not run"
         assert svc.last_sync["acme/api"]["errors"] == []
+
+
+# ── CI policy: which refs and workflows may send ci_verified evidence ────────
+
+
+def _ci(server, key, **claims):
+    tok = server.issuer.token(aud=PUBLIC_URL, repository=REPO, **claims)
+    return server.post_record({"type": "test_run", "idempotency_key": key,
+                               "attrs": {"name": "pytest", "status": "passed"}}, token=tok)
+
+
+@pytest.mark.parametrize("claims", [
+    # a pushed feature branch: the pusher wrote the workflow
+    {"ref": "refs/heads/feature/x", "workflow_ref": f"{REPO}/.github/workflows/evil.yml@refs/heads/feature/x"},
+    # a pull request
+    {"ref": "refs/pull/7/merge", "workflow_ref": f"{REPO}/.github/workflows/ci.yml@refs/pull/7/merge",
+     "event_name": "pull_request"},
+    # a tag anyone with push access can create
+    {"ref": "refs/tags/v9", "workflow_ref": f"{REPO}/.github/workflows/ci.yml@refs/tags/v9"},
+    # main, but the workflow that started the run is from another ref or another repository
+    {"workflow_ref": f"{REPO}/.github/workflows/ci.yml@refs/heads/feature/x"},
+    {"workflow_ref": "evil/fork/.github/workflows/ci.yml@refs/heads/main"},
+    {"workflow_ref": f"{REPO}/.github/workflows/sub/dir.yml@refs/heads/main"},
+    # a trusted caller is not enough when the job is defined in an untrusted reusable workflow, or the reverse
+    {"job_workflow_ref": "evil/shared/.github/workflows/ci.yml@refs/heads/main"},
+    {"job_workflow_ref": f"{REPO}/.github/workflows/ci.yml@refs/heads/feature/x"},
+])
+def test_oidc_tokens_from_untrusted_refs_or_workflows_are_not_ci_verified(server, claims):
+    before = server.svc.ledger.size("api")
+    r = _ci(server, "untrusted", **claims)
+    assert r.status_code == 403 and "CI policy" in r.json()["error"], r.text
+    assert server.svc.ledger.size("api") == before  # nothing stored, at any assurance
+    # the read endpoints refuse the same token
+    tok = server.issuer.token(aud=PUBLIC_URL, repository=REPO, **claims)
+    assert server.client.get("/v1/projects/api/status",
+                             headers={"Authorization": f"Bearer {tok}"}).status_code == 403
+
+
+def test_default_ci_policy_trusts_the_repositorys_own_workflow_on_main_or_master(server):
+    assert _ci(server, "main").status_code == 201
+    r = _ci(server, "master", ref="refs/heads/master",
+            workflow_ref=f"{REPO}/.github/workflows/ci.yml@refs/heads/master",
+            job_workflow_ref=f"{REPO}/.github/workflows/ci.yml@refs/heads/master")
+    assert r.status_code == 201 and r.json()["record"]["assurance"] == "ci_verified"
+
+
+def test_an_admin_can_trust_more_refs_and_named_workflows(server):
+    store = server.svc.store
+    tag = {"ref": "refs/tags/v9", "workflow_ref": f"{REPO}/.github/workflows/release.yml@refs/tags/v9"}
+    assert _ci(server, "tag-1", **tag).status_code == 403
+    store.set_ci_policy("api", refs=["refs/heads/main", "refs/tags/v*"])
+    assert _ci(server, "tag-2", **tag).status_code == 201
+    assert _ci(server, "branch", ref="refs/heads/dev",
+               workflow_ref=f"{REPO}/.github/workflows/ci.yml@refs/heads/dev").status_code == 403
+    # naming workflows replaces the own-repository rule: a shared reusable workflow can be trusted by name
+    shared = "acme/shared/.github/workflows/ci.yml@refs/heads/main"
+    assert _ci(server, "shared-1", job_workflow_ref=shared).status_code == 403
+    store.set_ci_policy("api", workflows=[f"{REPO}/.github/workflows/ci.yml@refs/heads/main", shared])
+    assert _ci(server, "shared-2", job_workflow_ref=shared).status_code == 201
+    assert _ci(server, "other-file", workflow_ref=f"{REPO}/.github/workflows/other.yml@refs/heads/main"
+               ).status_code == 403
+    # the other project's policy is untouched
+    assert store.ci_policy("web") == {"refs": [], "workflows": [], "repository_ids": {}}
+
+
+def test_a_repository_that_only_reuses_the_name_is_refused(server):
+    assert _ci(server, "first").status_code == 201  # records repository_id "1"
+    assert server.svc.store.ci_policy("api")["repository_ids"] == {REPO: "1"}
+    r = _ci(server, "recreated", repository_id="999")
+    assert r.status_code == 403 and "id this project recorded" in r.json()["error"]
+    assert _ci(server, "same").status_code == 201
+    server.svc.store.set_ci_policy("api", forget_repository_ids=True)
+    assert _ci(server, "after-transfer", repository_id="999").status_code == 201
+    assert _ci(server, "old-id-again").status_code == 403
+
+
+def test_one_hostile_agent_record_cannot_break_evaluation_or_the_portal(server):
+    """An ingest token is the lowest-trust credential and the ledger is append-only (review finding H5)."""
+    from bpc.controls.engine import evaluate
+    from bpc.docs.provenance import CheckpointRef, build_model
+    from bpc.server.app import run_sync_once
+
+    run_sync_once(server.svc)  # PR 7 of acme/api is merged, so its provenance model is built on every evaluation
+    hostile = [{"commit": []}, {"commit": {"a": 1}}, {"commit": ["c2" * 20]}, {"pr": [7]}, {"pr": {"n": 7}},
+               {"branch": ["feat/rl"]}, {"branch": {"x": 1}}, {"pr": True}, {"model": ["m"], "tool": {"t": 1}},
+               {"commit": 7, "pr": "7", "branch": 3}]
+    for i, attrs in enumerate(hostile):
+        for rtype in ("agent_action", "agent_session", "model_use"):
+            r = server.post_record({"type": rtype, "idempotency_key": f"hostile-{rtype}-{i}",
+                                    "attrs": {"repo": REPO, **attrs}})
+            assert r.status_code == 201, r.text
+    results = evaluate(server.svc.ledger, "api", server.svc.controls)
+    assert len(results) == len(server.svc.controls.controls)
+    assert not [r.detail for r in results if "could not be" in r.detail]  # tolerated at the root, not just caught
+    h = {"Authorization": f"Bearer {server.token}"}
+    assert server.client.get("/v1/projects/api/controls", headers=h).status_code == 200
+    server.login("co@acme.test")
+    assert server.client.get("/").status_code == 200
+    assert server.client.get("/projects/api/controls").status_code == 200
+    # none of the hostile records is counted as related to the pull request
+    size = server.svc.ledger.size("api")
+    model = build_model(server.svc.ledger, project="api", repo=REPO, pr=7,
+                        checkpoint=CheckpointRef(size=size, root="", time=""), org_name="")
+    assert model["ai"]["cite"] == []
