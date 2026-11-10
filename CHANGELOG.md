@@ -5,6 +5,8 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 
 ## 0.1.0.dev9 — 2026-11-10 security review fixes: CI evidence bound to ref and workflow, step-up limit
 
+After the release (2026-11-10): the setup instructions now pin v0.1.0.dev9. `src/bpc/release.py`, the README install line and Action reference, and `action/witness/witness-workflow.yml` name commit `743df64e49afa793d264523d359b0ed58422e10a` (the commit tag v0.1.0.dev9 peels to). The text below that says the pins still name v0.1.0.dev8 describes the tagged tree itself.
+
 Fixes from the 2026-11-10 org security review. Three of them change what a running deployment
 does; read the next section before upgrading.
 
