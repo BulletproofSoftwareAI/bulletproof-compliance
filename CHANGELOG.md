@@ -3,7 +3,31 @@
 All notable changes to bulletproof-compliance. Versions follow [PEP 440](https://peps.python.org/pep-0440/)
 (`pyproject.toml` is the version source).
 
-## Unreleased
+## 0.1.0.dev9 — 2026-11-10 security review fixes: CI evidence bound to ref and workflow, step-up limit
+
+Fixes from the 2026-11-10 org security review. Three of them change what a running deployment
+does; read the next section before upgrading.
+
+### Changes that break existing setups
+
+- **CI evidence is accepted only from the connected repository's own workflows on
+  `refs/heads/main` or `refs/heads/master`**, for every project including existing ones, until an
+  admin sets a policy with `bpcd project ci-policy ID --ref PATTERN --workflow PATTERN`. A workflow
+  that sends evidence from pull requests, feature branches or tags now gets 403 at the Action step
+  and nothing is stored. The read endpoints that take an OIDC token follow the same policy.
+- **Five wrong step-up codes in 15 minutes end the session.** Further step-ups for that user are
+  refused, and end the session that tried, until the failures age out. Signing in again needs the
+  password and a code.
+- **The image must be rebuilt** to get Python 3.12.16. The image tag in `deploy/compose.yaml` and
+  `deploy/compose.host-proxy.yaml` is now `bulletproof-compliance:0.1.0.dev9`, so build with that tag
+  (`docker build -f deploy/Dockerfile -t bulletproof-compliance:0.1.0.dev9 .`).
+
+### Known limitation of this release
+
+- The setup instructions (connect page, README, witness template) still pin the Actions and the
+  client install to the commit of v0.1.0.dev8, whose `action/ingest/action.yml` description does
+  not mention the CI policy. `src/bpc/release.py` can only name a release that is already
+  published, so the pin moves to v0.1.0.dev9 in a commit made after this release is tagged.
 
 ### Security
 
@@ -40,7 +64,7 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
   `action/ingest@main` and `actions/checkout@v4` in a job holding an OIDC token, and to
   `pip install` the client from the default branch; the witness template ran `action/witness@main`
   with `contents: write`. They now name the commit of the newest published release (`bpc.release`,
-  set by the release process; currently v0.1.0.dev8) and `actions/checkout` by commit. This
+  set by the release process; v0.1.0.dev8 in this release, see above) and `actions/checkout` by commit. This
   repository's own workflow pins its actions by commit, grants `id-token: write` per job instead of
   workflow-wide, and sends evidence only from pushes to main.
 - **The image's Python is 3.12.16, which fixes CVE-2026-115557.** The base image pinned in
@@ -53,9 +77,13 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 
 ### Development
 
-- Tests only, nothing shipped changes (the version stays 0.1.0.dev8): the test module whose file
+- Tests only, nothing shipped changes: the test module whose file
   name carried an internal round number is now `tests/core/test_verify_attacks_keys_archives.py`,
   named for what it covers (keys, unsigned bundle fields, erasure, nesting, archives).
+- Repository links (README, SECURITY.md, the witness template, the design doc and the connect page)
+  point at the `BulletproofSoftwareAI` organization.
+- Version 0.1.0.dev8 → 0.1.0.dev9 (`pyproject.toml`, `plugin.json` `0.1.0-dev.9`, the README status
+  line and the image tags in `deploy/`).
 
 ## 0.1.0.dev8 — 2026-11-05 the design doc names no private build tooling
 

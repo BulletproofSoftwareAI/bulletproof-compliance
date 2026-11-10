@@ -1,5 +1,5 @@
 # bpcd, the central compliance server, as one image. Build from the repository root:
-#   docker build -f deploy/Dockerfile -t bulletproof-compliance:0.1.0.dev8 .
+#   docker build -f deploy/Dockerfile -t bulletproof-compliance:0.1.0.dev9 .
 # deploy/constraints.txt pins every dependency. Regenerate it after changing pyproject.toml with the
 # command in docs/deploy.md, then rebuild.
 
