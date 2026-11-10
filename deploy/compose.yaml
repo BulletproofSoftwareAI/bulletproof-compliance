@@ -24,7 +24,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: bulletproof-compliance:0.1.0.dev8
+    image: bulletproof-compliance:0.1.0.dev9
     restart: unless-stopped
     network_mode: service:caddy
     depends_on:
