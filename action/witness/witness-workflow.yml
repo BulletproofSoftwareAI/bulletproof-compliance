@@ -15,7 +15,7 @@ jobs:
     steps:
       # Both pinned by commit: this job can write to the witness repository.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
-      - uses: BulletproofSoftwareAI/bulletproof-compliance/action/witness@e9e8700b08df70c6e8992fe6334d3cebb886633a  # v0.1.0.dev8
+      - uses: BulletproofSoftwareAI/bulletproof-compliance/action/witness@743df64e49afa793d264523d359b0ed58422e10a  # v0.1.0.dev9
         with:
           server: https://compliance.example.com
           origin: compliance.example.com/acme

@@ -17,8 +17,8 @@ the files under action/ and the README agree with them.
 from __future__ import annotations
 
 REPOSITORY = "BulletproofSoftwareAI/bulletproof-compliance"
-RELEASE_TAG = "v0.1.0.dev8"
-RELEASE_COMMIT = "e9e8700b08df70c6e8992fe6334d3cebb886633a"
+RELEASE_TAG = "v0.1.0.dev9"
+RELEASE_COMMIT = "743df64e49afa793d264523d359b0ed58422e10a"
 
 # actions/checkout, by commit (the pin used across the organisation's workflows).
 CHECKOUT = "actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4"
