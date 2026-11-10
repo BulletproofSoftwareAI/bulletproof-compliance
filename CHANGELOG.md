@@ -43,10 +43,13 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
   set by the release process; currently v0.1.0.dev8) and `actions/checkout` by commit. This
   repository's own workflow pins its actions by commit, grants `id-token: write` per job instead of
   workflow-wide, and sends evidence only from pushes to main.
-
-### Known issue in 0.1.0.dev8
-
-- The pinned base image `python:3.12-slim-bookworm@sha256:6a0e06f5…` (Python 3.12.15, `deploy/Dockerfile`) carries CVE-2026-115557 (Critical, `ssl` module: distrust compromised intermediate certificates), so the CI image job (`grype --only-fixed --fail-on high`) fails. Python 3.12.16, which fixes it, was published on 2026-11-05 and is not taken in this release.
+- **The image's Python is 3.12.16, which fixes CVE-2026-115557.** The base image pinned in
+  `deploy/Dockerfile` was `python:3.12-slim-bookworm@sha256:6a0e06f5…` (Python 3.12.15), which carries
+  CVE-2026-115557 (Critical, `ssl` module: distrust compromised intermediate certificates), so the CI
+  image job (`grype --only-fixed --fail-on high`) failed. It is now
+  `python:3.12-slim-bookworm@sha256:935c3c5b…` (Python 3.12.16, published 2026-11-05), which also fixes
+  CVE-2026-114583 (Medium). The pin was taken 5 days after publication, as an exception to the 14-day
+  cooldown for a fixable Critical. Rebuild the image to pick it up.
 
 ### Development
 
