@@ -306,3 +306,49 @@ def test_unknown_report_kinds_and_frameworks_are_refused(server):
     r = server.client.post("/projects/api/documents", data={"csrf": server.csrf(), "kind": "conformance",
                                                             "framework": "nist-ssdf-1.1"})
     assert r.status_code == 403
+
+
+def test_wrong_step_up_codes_are_counted_and_end_the_session(server):
+    """A session cookie alone must not allow unlimited guesses at the six-digit code (5 per 15 minutes)."""
+    gid = open_gate(server)
+    server.login("ao@acme.test")
+    token = server.csrf(f"/gates/{gid}")
+    form = {"decision": "approved", "reason": "ok", "csrf": token}
+    for attempt in range(5):
+        r = server.client.post(f"/gates/{gid}/decide", data={**form, "totp": "000000"}, follow_redirects=False)
+        assert r.status_code == 401, attempt
+    # the fifth failure ended the session: even the right code is refused now, and the gate stays open
+    server.next_step()
+    r = server.client.post(f"/gates/{gid}/decide", data={**form, "totp": server.code("ao@acme.test")},
+                           follow_redirects=False)
+    assert r.status_code == 401 and "Sign in first" in r.text
+    assert server.svc.store.gate(gid)["status"] == "open"
+    # signing in again does not reset the count: step-ups stay refused until the failures age out
+    server.login("ao@acme.test")
+    assert decide(server, gid).status_code == 401
+    assert server.svc.store.gate(gid)["status"] == "open"
+    assert server.client.get("/", follow_redirects=False).status_code == 303  # that attempt ended this session too
+
+
+def test_step_up_lockout_expires_and_does_not_touch_other_users(server):
+    gid = open_gate(server)
+    throttle = server.svc.step_up_throttle
+    now = [1000.0]
+    throttle._clock = lambda: now[0]
+    server.login("ao@acme.test")
+    for _ in range(4):
+        assert decide(server, gid, code="000000").status_code == 401
+    assert decide(server, gid).status_code == 303  # four failures are under the limit
+    gid2 = open_gate(server)
+    assert decide(server, gid2, code="000000").status_code == 401  # the fifth within the window
+    co = TestClient(server.client.app, base_url=PUBLIC_URL)
+    server.login("co@acme.test", co)  # another user is not affected
+    server.next_step()
+    token = re.search(r'name="csrf" value="([^"]+)"', co.get(f"/gates/{gid2}").text).group(1)
+    r = co.post(f"/gates/{gid2}/decide", data={"decision": "approved", "reason": "ok", "csrf": token,
+                                               "totp": server.code("co@acme.test")}, follow_redirects=False)
+    assert r.status_code == 303
+    now[0] += 901  # the window has passed
+    gid3 = open_gate(server)
+    server.login("ao@acme.test")
+    assert decide(server, gid3).status_code == 303

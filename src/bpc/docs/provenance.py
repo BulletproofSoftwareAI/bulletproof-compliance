@@ -48,7 +48,8 @@ def _cite(rec: dict[str, Any]) -> dict[str, Any]:
 def build_model(ledger: Ledger, *, project: str, repo: str, pr: int, checkpoint: CheckpointRef,
                 org_name: str, version: int = 1, supersedes: str | None = None) -> dict[str, Any]:
     recs = [r for r in ledger.records(project) if r["seq"] <= checkpoint.size]
-    mine = [r for r in recs if r["attrs"].get("repo") == repo and r["attrs"].get("pr") == pr]
+    mine = [r for r in recs if r["attrs"].get("repo") == repo and type(r["attrs"].get("pr")) is int
+            and r["attrs"]["pr"] == pr]
     changes = [r for r in mine if r["type"] == "change"]
     if not changes:
         raise ProvenanceError(f"no change records for {repo}#{pr} in checkpoint {checkpoint.size}")
@@ -67,14 +68,20 @@ def build_model(ledger: Ledger, *, project: str, repo: str, pr: int, checkpoint:
     branch = head["attrs"].get("head_ref")
 
     def agent_related(r: dict[str, Any]) -> bool:
+        # Agent records come from an ingest token, so their attrs can hold any JSON. Compare only values
+        # of the expected type: a list or object must never reach a set lookup (unhashable, TypeError).
         a = r["attrs"]
-        return r["type"] in AGENT_TYPES and a.get("repo") == repo and (
-            a.get("pr") == pr or (branch and a.get("branch") == branch) or a.get("commit") in shas)
+        if r["type"] not in AGENT_TYPES or a.get("repo") != repo:
+            return False
+        commit = a.get("commit")
+        return (type(a.get("pr")) is int and a["pr"] == pr) \
+            or bool(branch and isinstance(a.get("branch"), str) and a["branch"] == branch) \
+            or (isinstance(commit, str) and commit in shas)
 
     def ci_related(r: dict[str, Any]) -> bool:
-        ci = r["attrs"].get("ci") or {}
-        return (r["type"] in CI_TYPES and r["assurance"] == "ci_verified"
-                and ci.get("repository") == repo and ci.get("sha") in shas)
+        ci = r["attrs"].get("ci")
+        return (r["type"] in CI_TYPES and r["assurance"] == "ci_verified" and isinstance(ci, dict)
+                and ci.get("repository") == repo and isinstance(ci.get("sha"), str) and ci["sha"] in shas)
 
     agents = [r for r in recs if agent_related(r)]
     ci = [r for r in recs if ci_related(r)]
@@ -83,7 +90,7 @@ def build_model(ledger: Ledger, *, project: str, repo: str, pr: int, checkpoint:
     approvals = [r for r in reviews if r["type"] == "approval" and r["assurance"] == "platform_verified"]
     independent = [r for r in approvals if r["attrs"].get("independent") is True]
     on_head = [r for r in independent if r["attrs"].get("commit_id") == final_sha]
-    ci_head = [r for r in ci if (r["attrs"].get("ci") or {}).get("sha") in {final_sha,
+    ci_head = [r for r in ci if r["attrs"]["ci"]["sha"] in {final_sha,
                (merge or {}).get("attrs", {}).get("merge_commit_sha")}]
     before_merge = [r for r in on_head if merge and (r["client_ts"] or "") <= (merge["client_ts"] or "")]
 

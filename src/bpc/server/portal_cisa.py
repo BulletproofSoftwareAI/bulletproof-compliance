@@ -24,7 +24,7 @@ from ..docs import cisa
 from ..docs.base import DocumentError
 from ..docs.issue import issue_cisa_attestation, issued_documents
 from ..docs.pdf import PdfError, renderer_problem
-from .auth import verify_totp
+from .stepup import totp_step_up
 from .trust import CREDENTIALS, authorise
 
 PREPARE_ROLES = ("compliance_officer",)
@@ -35,14 +35,6 @@ MAX_NAME = 200
 def _clean(value: str | None, limit: int) -> str | None:
     text = " ".join((value or "").split())
     return text if 0 < len(text) <= limit else None
-
-
-def _totp_step(svc, user, code: str) -> int | None:  # type: ignore[no-untyped-def]
-    row = svc.store.user_auth_row(user.email)
-    step = verify_totp(row["totp_secret"], code.strip(), last_step=row["totp_last_step"])
-    if step is None or not svc.store.accept_totp_step(row["id"], step):
-        return None
-    return step
 
 
 def signature_context(svc, project: str, rec: dict[str, Any], user) -> dict[str, Any]:  # type: ignore[no-untyped-def]
@@ -148,7 +140,7 @@ def mount_cisa(app: FastAPI, *, svc_of: Callable, session: Callable, checked_for
             attrs = {"reason": reason}
         else:
             return forbidden(request, "Choose sign or decline.", 422)
-        step = await run_in_threadpool(_totp_step, svc, user, form.get("totp", ""))
+        step = await run_in_threadpool(totp_step_up, svc, user, form.get("totp", ""), request)
         if step is None:
             return forbidden(request, "That code is wrong or was already used. Enter the next code from your "
                                       "authenticator.", 401)

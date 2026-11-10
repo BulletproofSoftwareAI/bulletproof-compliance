@@ -3,13 +3,13 @@
 # deploy/constraints.txt pins every dependency. Regenerate it after changing pyproject.toml with the
 # command in docs/deploy.md, then rebuild.
 
-FROM python:3.12-slim-bookworm@sha256:6a0e06f5ba0b373d051aabd3fffb9b873f27f9a2a3a14bcbe37dee6f0e3bbc70 AS build
+FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df AS build
 WORKDIR /src
 COPY pyproject.toml README.md LICENSE NOTICE ./
 COPY src ./src
 RUN pip wheel --no-cache-dir --no-deps --wheel-dir /wheels .
 
-FROM python:3.12-slim-bookworm@sha256:6a0e06f5ba0b373d051aabd3fffb9b873f27f9a2a3a14bcbe37dee6f0e3bbc70
+FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
 # pip is removed after the install: bpcd never needs it at run time.
 # WeasyPrint renders the PDFs through Pango; DejaVu is the fallback face for the document fonts.
 # The base image is pinned by digest, so upgrade the OS packages at build to pick up Debian security fixes.

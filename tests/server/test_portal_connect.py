@@ -6,6 +6,7 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
+from bpc import release
 from bpc.server.portal_connect import ACTION, setup_snippets
 
 from .conftest import PUBLIC_URL, REPO
@@ -61,9 +62,14 @@ def test_admin_creates_a_project_and_the_token_works_until_the_first_event(serve
     for text in (f"bpc connect {PUBLIC_URL} --project billing --repo .", "BPC_SERVER=" + PUBLIC_URL,
                  "BPC_PROJECT=billing", "BPC_TOKEN=", f"uses: {ACTION}", "id-token: write", "project: billing",
                  "&#34;project&#34;: &#34;billing&#34;",
-                 "pip install &#39;bulletproof-compliance @ git+https://github.com/BulletproofSoftwareAI/bulletproof-compliance&#39;",
-                 "pip install &#39;bulletproof-compliance[mcp] @ git+https://github.com/BulletproofSoftwareAI/bulletproof-compliance&#39;"):
+                 "pip install &#39;bulletproof-compliance @ git+https://github.com/BulletproofSoftwareAI/"
+                 f"bulletproof-compliance@{release.RELEASE_COMMIT}&#39;",
+                 "pip install &#39;bulletproof-compliance[mcp] @ git+https://github.com/BulletproofSoftwareAI/"
+                 f"bulletproof-compliance@{release.RELEASE_COMMIT}&#39;"):
         assert text in r.text, text
+    # nothing a team copies names a branch or a tag: the job holds an OIDC token, the package installs hooks
+    assert "@main" not in r.text and "checkout@v" not in r.text
+    assert f"uses: {release.CHECKOUT}" in r.text
     assert "is not its public URL" not in r.text
 
     status = admin.get("/connect/billing")
@@ -251,3 +257,23 @@ def test_unknown_projects_and_modes(server, admin):
 def test_user_input_is_escaped(server, admin):
     r = new_project(server, admin, name="<script>alert(1)</script>")
     assert r.status_code == 200 and "<script>alert" not in r.text and "&lt;script&gt;" in r.text
+
+
+def test_every_setup_snippet_is_pinned_to_a_full_commit(server):
+    snippets = setup_snippets(server.cfg, {"id": "api", "name": "API", "repos": [REPO]})
+    pinned = re.compile("@" + "[0-9a-f]" * 40 + r"\b")
+    uses = [ln for ln in snippets["workflow"].splitlines() if "uses:" in ln]
+    assert len(uses) == 2 and all(pinned.search(ln) for ln in uses), uses
+    for key in ("connect", "mcp"):
+        assert pinned.search(snippets[key].splitlines()[0]), snippets[key]
+    assert len(release.RELEASE_COMMIT) == 40 and set(release.RELEASE_COMMIT) <= set("0123456789abcdef")
+    assert release.RELEASE_COMMIT in ACTION
+
+
+def test_step_up_failures_are_limited_when_minting_a_token(server, admin):
+    for _ in range(5):
+        r = new_project(server, admin, code="000000")
+        assert r.status_code == 401
+    # the fifth wrong code ended the session; a correct code can no longer be tried with it
+    assert admin.get("/connect", follow_redirects=False).status_code == 303
+    assert server.svc.store.project("billing") is None

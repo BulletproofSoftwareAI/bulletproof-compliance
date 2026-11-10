@@ -361,3 +361,32 @@ def test_the_org_chain_can_be_capped_at_a_checkpoint(ledger):
     assert capped["BPC-POL-01"].status == "satisfied" and capped["BPC-POL-02"].status == "failing"
     assert by_id(evaluate(ledger, P))["BPC-POL-02"].status == "satisfied"
     assert by_id(evaluate(ledger, P, org_upto_seq=0))["BPC-POL-01"].status == "failing"
+
+
+def test_a_control_or_model_that_raises_fails_closed_without_stopping_the_evaluation(ledger, monkeypatch):
+    """Defence in depth for review finding H5: whatever a stored record does to one rule, the rest still run."""
+    sync(ledger, make_pr())
+    baseline = by_id(evaluate(ledger, P))
+
+    def boom(*a, **kw):
+        raise TypeError("unhashable type: 'list'")
+
+    monkeypatch.setattr(engine, "build_model", boom)
+    broken = by_id(evaluate(ledger, P))
+    assert set(broken) == set(baseline)
+    for cid, res in broken.items():
+        if default_controls().get(cid).rule["kind"] == "pr_check" and baseline[cid].population:
+            assert res.status == "failing" and res.failing[0]["failed"] == ["change-record"]
+            assert "TypeError" in res.failing[0]["detail"]
+        else:
+            assert res.status == baseline[cid].status
+
+    monkeypatch.undo()
+    monkeypatch.setattr(engine, "_evidence", boom)
+    half = by_id(evaluate(ledger, P))
+    assert set(half) == set(baseline)
+    for cid, res in half.items():
+        if default_controls().get(cid).rule["kind"] == "evidence":
+            assert res.status == "failing" and "could not be evaluated (TypeError)" in res.detail
+        else:
+            assert res.status == baseline[cid].status

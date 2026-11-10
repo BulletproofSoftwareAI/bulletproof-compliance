@@ -24,7 +24,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..controls.engine import ORG_PROJECT, evaluate
 from ..core.ledger import IdempotencyConflict
-from .auth import verify_totp
+from .stepup import totp_step_up
 from .trust import CREDENTIALS, authorise
 
 DECIDE_ROLES = ("authorised_official", "compliance_officer")
@@ -59,13 +59,6 @@ def policy_ids(controls) -> list[str]:  # type: ignore[no-untyped-def]
 
 def mount_controls(app: FastAPI, *, svc_of: Callable, session: Callable, page: Callable, checked_form: Callable,
                    forbidden: Callable, refresh_mfa: Callable) -> None:
-
-    def mfa_step(svc, user, form: dict[str, str]) -> int | None:  # type: ignore[no-untyped-def]
-        row = svc.store.user_auth_row(user.email)
-        step = verify_totp(row["totp_secret"], form.get("totp", "").strip(), last_step=row["totp_last_step"])
-        if step is None or not svc.store.accept_totp_step(row["id"], step):
-            return None
-        return step
 
     def human_record(svc, project: str, rtype: str, user, key: str, attrs: dict[str, Any],  # type: ignore[no-untyped-def]
                      payload: bytes | None = None):
@@ -148,7 +141,7 @@ def mount_controls(app: FastAPI, *, svc_of: Callable, session: Callable, page: C
             return controls_page(request, project, s, "Choose accept or reject.", 422)
         if decision == "approved" and req["expires"] <= datetime.now(UTC).date().isoformat():
             return controls_page(request, project, s, "This request's expiry has passed; ask again.", 422)
-        step = await run_in_threadpool(mfa_step, svc, user, form)
+        step = await run_in_threadpool(totp_step_up, svc, user, form.get("totp", ""), request)
         if step is None:
             return controls_page(request, project, s, "That code is wrong or was already used. Enter the next "
                                                     "code from your authenticator.", 401)
@@ -201,7 +194,7 @@ def mount_controls(app: FastAPI, *, svc_of: Callable, session: Callable, page: C
         if isinstance(built, str):
             return org_page(request, s, built, 422)
         rtype, attrs, payload = built
-        step = await run_in_threadpool(mfa_step, svc, user, form)
+        step = await run_in_threadpool(totp_step_up, svc, user, form.get("totp", ""), request)
         if step is None:
             return org_page(request, s, "That code is wrong or was already used. Enter the next code from your "
                                         "authenticator.", 401)

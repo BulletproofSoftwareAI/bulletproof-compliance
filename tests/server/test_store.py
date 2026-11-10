@@ -185,3 +185,53 @@ def test_cli_issue_writes_a_document(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "Issued" in out and "independent-approval: satisfied" in out
     assert any(c.docs_dir.rglob("*.pdf"))
+
+
+def test_ci_policy_defaults_validation_and_migration_of_an_older_database(tmp_path):
+    import sqlite3
+
+    from bpc.server.store import Store, StoreError
+
+    old = tmp_path / "old.db"
+    con = sqlite3.connect(old)
+    con.execute("CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL, repos TEXT NOT NULL DEFAULT '[]', "
+                "created_ts TEXT NOT NULL)")
+    con.execute("INSERT INTO projects VALUES ('api', 'API', '[\"acme/api\"]', '2026-01-01T00:00:00.000000Z')")
+    con.commit()
+    con.close()
+    store = Store(old)  # a database from before the CI policy gains the column, with the safe default
+    assert store.project("api") == {"id": "api", "name": "API", "repos": ["acme/api"]}
+    assert store.ci_policy("api") == {"refs": [], "workflows": [], "repository_ids": {}}
+    assert store.set_ci_policy("api", refs=["refs/tags/v*", "refs/heads/main"])["refs"] == ["refs/heads/main",
+                                                                                           "refs/tags/v*"]
+    store.bind_repository_id("api", "acme/api", "42")
+    store.bind_repository_id("api", "acme/api", "43")  # never overwritten
+    assert store.set_ci_policy("api", workflows=[])["repository_ids"] == {"acme/api": "42"}
+    assert Store(old).ci_policy("api")["refs"] == ["refs/heads/main", "refs/tags/v*"]  # reopening keeps it
+    for bad in ("", " refs/heads/main", "x" * 301):
+        with pytest.raises(StoreError):
+            store.set_ci_policy("api", refs=[bad])
+    with pytest.raises(StoreError):
+        store.set_ci_policy("nope", refs=["refs/heads/main"])
+
+
+def test_cli_ci_policy_shows_sets_and_resets(tmp_path, capsys):
+    c = cfg(tmp_path)
+    init_server(c, admin_email="a@acme.test", password="long enough pw", totp_secret=new_totp_secret())
+    d = str(c.data_dir)
+    assert main(["--data-dir", d, "project", "add", "api", "--name", "API", "--repo", "acme/api"]) == 0
+    capsys.readouterr()
+    assert main(["--data-dir", d, "project", "ci-policy", "api"]) == 0
+    out = capsys.readouterr().out
+    assert "refs/heads/main, refs/heads/master (default)" in out and "of the repository itself" in out
+    assert main(["--data-dir", d, "project", "ci-policy", "api", "--ref", "refs/heads/main", "--ref", "refs/tags/v*",
+                 "--workflow", "acme/api/.github/workflows/ci.yml@refs/heads/main"]) == 0
+    out = capsys.readouterr().out
+    assert "refs/heads/main, refs/tags/v*" in out and "(default)" not in out
+    assert Store(c.store_db).ci_policy("api")["workflows"] == ["acme/api/.github/workflows/ci.yml@refs/heads/main"]
+    assert main(["--data-dir", d, "project", "ci-policy", "api", "--default-refs"]) == 0  # workflows are kept
+    policy = Store(c.store_db).ci_policy("api")
+    assert policy["refs"] == [] and len(policy["workflows"]) == 1
+    assert main(["--data-dir", d, "project", "ci-policy", "api", "--ref", "x", "--default-refs"]) == 1
+    assert main(["--data-dir", d, "project", "ci-policy", "nope"]) == 1
+    assert "no project" in capsys.readouterr().err

@@ -2,6 +2,8 @@
 
     bpcd init --data-dir DIR --origin ORIGIN --org NAME --public-url URL --admin-email EMAIL
     bpcd project add ID --name NAME [--repo owner/name ...]
+    bpcd project ci-policy ID [--ref PATTERN ...] [--workflow PATTERN ...] [--forget-repository-ids]
+                                   show or set which refs and workflows may send ci_verified evidence
     bpcd token mint PROJECT --label LABEL
     bpcd user add EMAIL --role ROLE [--role ROLE ...]
     bpcd sync                      run the GitHub sync once
@@ -107,6 +109,18 @@ def main(argv: list[str] | None = None) -> int:
     pa.add_argument("id")
     pa.add_argument("--name", required=True)
     pa.add_argument("--repo", action="append", default=[], help="GitHub owner/name (repeatable)")
+    pc = proj.add_parser("ci-policy", help="show or set which refs and workflows may send ci_verified evidence")
+    pc.add_argument("id")
+    pc.add_argument("--ref", action="append", help="trusted ref pattern, e.g. refs/heads/main or refs/tags/v* "
+                    "(repeatable; replaces the list; default refs/heads/main and refs/heads/master)")
+    pc.add_argument("--workflow", action="append", help="trusted workflow pattern matched against the token's "
+                    "workflow_ref and job_workflow_ref, e.g. acme/api/.github/workflows/ci.yml@refs/heads/main "
+                    "(repeatable; replaces the list; default: any workflow file of the repository at the trusted ref)")
+    pc.add_argument("--default-refs", action="store_true", help="go back to the default trusted refs")
+    pc.add_argument("--default-workflows", action="store_true", help="go back to the default workflow rule")
+    pc.add_argument("--forget-repository-ids", action="store_true",
+                    help="forget the GitHub repository ids recorded for this project (after a deliberate rename, "
+                         "transfer or re-creation); the next trusted token records the new id")
 
     tok = sub.add_parser("token", help="manage ingest tokens").add_subparsers(dest="sub", required=True)
     tm = tok.add_parser("mint")
@@ -245,7 +259,9 @@ def _run(cfg: ServerConfig, args: argparse.Namespace) -> int:
         _export_controls(cfg, Path(args.directory))
         return 0
     store = Store(cfg.store_db)
-    if args.cmd == "project":
+    if args.cmd == "project" and args.sub == "ci-policy":
+        _ci_policy(store, args)
+    elif args.cmd == "project":
         store.add_project(args.id, args.name, args.repo)
         print(f"Added project {args.id}")
     elif args.cmd == "token":
@@ -311,6 +327,29 @@ def _export_controls(cfg: ServerConfig, directory: Path) -> None:
         if any(m["framework"] == fw for c in cs.controls for m in c.mappings):
             (directory / f"bpc-mapping-{fw}.json").write_bytes(export_bytes(mapping_collection(cs, fw)))
     print(f"Wrote {CATALOG_FILE} and the framework mappings to {directory}")
+
+
+def _ci_policy(store: Store, args: argparse.Namespace) -> None:
+    from .oidc import DEFAULT_CI_REFS
+
+    if store.project(args.id) is None:
+        raise CliError(f"no project {args.id!r}")
+    if (args.ref and args.default_refs) or (args.workflow and args.default_workflows):
+        raise CliError("give patterns or ask for the default, not both")
+    refs = [] if args.default_refs else args.ref
+    workflows = [] if args.default_workflows else args.workflow
+    if refs is not None or workflows is not None or args.forget_repository_ids:
+        store.set_ci_policy(args.id, refs=refs, workflows=workflows,
+                            forget_repository_ids=args.forget_repository_ids)
+    policy = store.ci_policy(args.id)
+    print(f"CI policy for {args.id}: a GitHub OIDC token is ci_verified only when all of these hold")
+    print("  trusted refs:      " + (", ".join(policy["refs"]) if policy["refs"]
+                                     else ", ".join(DEFAULT_CI_REFS) + " (default)"))
+    print("  trusted workflows: " + (", ".join(policy["workflows"]) if policy["workflows"]
+                                     else "any workflow file of the repository itself at the trusted ref (default)"))
+    ids = policy["repository_ids"]
+    print("  repository ids:    " + (", ".join(f"{k}={v}" for k, v in sorted(ids.items())) if ids
+                                     else "none recorded yet (recorded from the first trusted token)"))
 
 
 def _controls_status(svc, project: str) -> None:  # type: ignore[no-untyped-def]

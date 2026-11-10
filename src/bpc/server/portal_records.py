@@ -32,7 +32,10 @@ from .tsa import verify as verify_timestamp
 # What each assurance level means, from the credential trust matrix (trust.py).
 ASSURANCE_MEANING = {
     "declared": "Declared by an agent or tool with its project ingest token. Nothing checked it independently.",
-    "ci_verified": "Sent by CI with a GitHub-signed OIDC token whose repository, workflow and commit were checked.",
+    "ci_verified": "Sent by CI with a GitHub-signed OIDC token for a repository connected to the project, from a "
+                   "ref and workflow the project's CI policy trusts (by default a workflow file of that repository "
+                   "on its main or master branch). The commit is the one named in the signed token. Records "
+                   "stored before the CI policy existed were checked for the repository only.",
     "platform_verified": "Read by bpcd from GitHub itself, not reported by the project.",
     "human_mfa": "Decided by a person in the portal with a fresh authenticator code.",
     "system": "Written by bpcd itself (documents, legal holds, erasures, samples).",

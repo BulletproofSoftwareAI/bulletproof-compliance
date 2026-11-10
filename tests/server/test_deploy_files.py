@@ -75,3 +75,28 @@ def test_the_readme_population_and_sample_examples_use_the_accepted_timestamp_fo
     for ln in lines:
         stamps = re.findall(r"--(?:from|to) (\S+)", ln)
         assert len(stamps) == 2 and all(is_ts(s) for s in stamps), ln
+
+
+def test_actions_and_install_lines_are_pinned_to_the_release_commit():
+    """Nothing a team is told to run may name a branch or a tag (bpc.release holds the one pin)."""
+    from bpc import release
+
+    pinned = re.compile("@" + "[0-9a-f]" * 40 + r"(\s|$)")
+    assert pinned.search("@" + release.RELEASE_COMMIT) and release.RELEASE_TAG.startswith("v")
+    witness = (ROOT / "action" / "witness" / "witness-workflow.yml").read_text()
+    assert f"uses: {release.action('witness')}" in witness and f"uses: {release.CHECKOUT}" in witness
+    readme = (ROOT / "README.md").read_text()
+    assert f"pip install '{release.package()}'" in readme
+    assert f"uses: {release.action('ingest')}" in readme
+    for path in [ROOT / "action" / "witness" / "witness-workflow.yml", *(ROOT / ".github" / "workflows").glob("*.yml")]:
+        for line in path.read_text().splitlines():
+            if "uses:" in line and "uses: ./" not in line:
+                assert pinned.search(line), f"{path.name}: {line.strip()} is not pinned to a commit"
+
+
+def test_this_repositorys_workflow_grants_the_oidc_token_per_job_and_sends_only_from_main():
+    text = (ROOT / ".github" / "workflows" / "compliance.yml").read_text()
+    top = text.split("\njobs:\n")[0]
+    assert "id-token" not in top and "contents: read" in top
+    sends = [ln for ln in text.splitlines() if ln.strip().startswith("if:") and "vars.BPC_SERVER" in ln]
+    assert len(sends) == 3 and all("github.event_name == 'push'" in ln for ln in sends)

@@ -11,8 +11,8 @@ your decision; the files assume only Docker and a DNS name pointing at the host.
 | `deploy/compose.yaml` | Caddy plus bpcd; bpcd shares Caddy's network namespace and listens on 127.0.0.1 only |
 | `deploy/Caddyfile` | one site, `{$BPCD_DOMAIN}`, reverse-proxied to bpcd |
 
-Both base images are pinned by digest: `python:3.12-slim-bookworm` (Python 3.12.15) and
-`caddy:2-alpine` (Caddy 2.11.7), both as published on 2026-10-21.
+Both base images are pinned by digest: `python:3.12-slim-bookworm` (Python 3.12.16, published 2026-11-05) and
+`caddy:2-alpine` (Caddy 2.11.7, as published on 2026-10-21).
 
 ## First run
 
@@ -97,7 +97,7 @@ the pins explicitly: copy `deploy/constraints.txt` into an empty directory as `r
 After editing `pyproject.toml`, regenerate the pins inside the same base image and rebuild:
 
 ```bash
-PY=python:3.12-slim-bookworm@sha256:6a0e06f5ba0b373d051aabd3fffb9b873f27f9a2a3a14bcbe37dee6f0e3bbc70
+PY=python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
 docker run --rm -v "$PWD":/src:ro $PY sh -c 'mkdir /tmp/b && cp -r /src/pyproject.toml /src/README.md /src/LICENSE /src/NOTICE /src/src /tmp/b/ && cd /tmp/b && pip install -q --root-user-action=ignore ".[server]" >/dev/null && pip freeze --exclude bulletproof-compliance' > deploy/constraints.txt
 ```
 
