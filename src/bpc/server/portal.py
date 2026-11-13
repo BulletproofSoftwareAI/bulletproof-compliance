@@ -49,6 +49,9 @@ from .store import User
 from .trust import CREDENTIALS, authorise
 
 LOGIN_COOKIE = "bpc_login"
+# Failed sign-ins per email in the throttle window, whatever address they come from. Higher than the
+# per-address limit (5), so one address cannot lock an account for everyone else.
+EMAIL_FAILURE_LIMIT = 20
 DECIDE_ROLES = ("authorised_official", "compliance_officer")
 ISSUE_ROLES = ("compliance_officer",)
 POSTURE = ("satisfied", "risk_accepted", "stale", "failing", "no_population")  # bar order, best first
@@ -66,6 +69,7 @@ def _templates() -> Jinja2Templates:
 def mount_portal(app: FastAPI) -> None:
     templates = _templates()
     throttle = Throttle()
+    email_throttle = Throttle(limit=EMAIL_FAILURE_LIMIT)
     app.mount("/static", StaticFiles(packages=[("bpc.portal", "static")]), name="static")
 
     def svc_of(request: Request):  # type: ignore[no-untyped-def]
@@ -124,12 +128,12 @@ def mount_portal(app: FastAPI) -> None:
             return forbidden(request, "Your sign-in form expired. Reload the page and try again.")
         email = form.get("email", "").strip().lower()[:320]
         ip = request.client.host if request.client else "unknown"
-        keys = (f"email:{email}", f"ip:{ip}")
+        email_key, ip_key = f"email:{email}", f"ip:{ip}"
 
         def fail(msg: str = "Email, password or code is incorrect.", status: int = 401) -> Response:
             return render(request, "login.html", {"csrf": cookie, "error": msg, "user": None, "email": email}, status)
 
-        if throttle.blocked(*keys):
+        if throttle.blocked(ip_key) or email_throttle.blocked(email_key):
             return fail("Too many failed attempts. Wait 15 minutes and try again.", 429)
 
         def check() -> str | None:
@@ -144,7 +148,8 @@ def mount_portal(app: FastAPI) -> None:
 
         user_id = await run_in_threadpool(check)
         if user_id is None:
-            throttle.hit(*keys)
+            throttle.hit(ip_key)
+            email_throttle.hit(email_key)
             return fail()
         sid, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         expires = (dt.datetime.now(dt.UTC) + dt.timedelta(hours=svc.cfg.session_hours)).strftime(TS_FORMAT)

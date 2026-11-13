@@ -130,7 +130,7 @@ def test_gate_request_opens_one_gate_and_reports_status(server):
 
 def test_public_endpoints_and_security_headers(server):
     h = server.client.get("/healthz")
-    assert h.json()["ok"] and h.json()["projects"] == 2
+    assert h.json()["ok"] and "projects" not in h.json()
     assert "default-src 'self'" in h.headers["content-security-policy"]
     assert h.headers["x-frame-options"] == "DENY"
     jwk = server.client.get("/.well-known/jwks.json").json()["keys"][0]
@@ -138,7 +138,7 @@ def test_public_endpoints_and_security_headers(server):
     server.post_record(body())
     server.svc.ledger.checkpoint()
     cps = server.client.get("/v1/checkpoints/latest").json()
-    assert cps["project/api"]["size"] == 1 and "global" in cps
+    assert cps["global"]["size"] == 1 and list(cps) == ["global"]
     assert server.client.get("/docs").status_code == 404 and server.client.get("/openapi.json").status_code == 404
 
 

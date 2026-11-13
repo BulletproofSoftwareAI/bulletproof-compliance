@@ -45,8 +45,9 @@ mints an ingest token and shows the commands and workflow YAML for that project.
   address: without the flag every request would come from Caddy's address, and five failed sign-ins
   by anyone would lock everyone out for 15 minutes. Without `--trusted-proxy`, bpcd ignores forwarded
   headers entirely, so don't add the flag unless a proxy you control is the only way in.
-  Failures also count per email address, so anyone who knows a user's address can lock that user out of
-  sign-in for 15 minutes, from any address.
+  Failures also count per email address, with a higher limit: 20 failed sign-ins for one email within
+  15 minutes, from any addresses, lock that user out of sign-in until they age out. One client address
+  is stopped after its own five failures, so locking a user out takes at least four addresses.
 - **Hardening.** The bpcd container has a read-only root filesystem, a tmpfs `/tmp`, no Linux
   capabilities and `no-new-privileges`. The only writable path is the `bpcd_data` volume at `/data`.
 - **Health.** The image's `HEALTHCHECK` requests `/healthz` every 30 seconds.

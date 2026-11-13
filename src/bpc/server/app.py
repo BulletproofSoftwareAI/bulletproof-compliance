@@ -352,7 +352,7 @@ def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_clie
     @app.get("/healthz")
     def healthz(request: Request) -> dict[str, Any]:
         svc = svc_of(request)
-        return {"ok": True, "origin": svc.cfg.origin, "projects": len(svc.store.projects())}
+        return {"ok": True, "origin": svc.cfg.origin}
 
     @app.get("/.well-known/jwks.json")
     def jwks(request: Request) -> dict[str, Any]:
@@ -361,13 +361,12 @@ def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_clie
 
     @app.get("/v1/checkpoints/latest")
     def latest_checkpoints(request: Request) -> dict[str, Any]:
-        cps = svc_of(request).ledger.checkpoints()
+        # No credential is asked for here, so only the global checkpoint is returned. A project's own
+        # checkpoint is in /v1/projects/{project}/status, which takes that project's credential.
+        cp = latest_global(svc_of(request).ledger)
         latest: dict[str, Any] = {}
-        for cp in cps:
-            key = "global" if cp["kind"] == "global" else f"project/{cp['project']}"
-            if key not in latest or cp["size"] > latest[key]["size"]:
-                latest[key] = {"size": cp["size"], "root": cp["root"], "time": cp["ts"], "note": cp["note"]}
-        if "global" in latest:
+        if cp is not None:
+            latest["global"] = {"size": cp["size"], "root": cp["root"], "time": cp["ts"], "note": cp["note"]}
             ts = svc_of(request).store.timestamp_for(latest["global"]["size"])
             latest["global"]["timestamp"] = {"gen_time": ts["gen_time"], "tsa": ts["tsa"]} if ts else None
         return latest

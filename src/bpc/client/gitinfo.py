@@ -52,9 +52,13 @@ def repo_info(cwd: Path | str) -> dict[str, str]:
         head = (git / "HEAD").read_text().strip()
         if head.startswith("ref: refs/heads/"):
             info["branch"] = head[len("ref: refs/heads/"):]
-            ref = common / head[5:]
-            if ref.is_file():
-                info["commit"] = ref.read_text().strip()
+            ref = (common / head[5:]).resolve()
+            # A .git that did not come from git can name any file here (".." or a symlinked ref):
+            # read the ref only inside the git directory, and report it only if it is a hash.
+            if ref.is_relative_to(common.resolve()) and ref.is_file():
+                commit = ref.read_text().strip()
+                if re.fullmatch(r"[0-9a-f]{40,64}", commit):
+                    info["commit"] = commit
         elif re.fullmatch(r"[0-9a-f]{40,64}", head):
             info["commit"] = head
         config = common / "config"
