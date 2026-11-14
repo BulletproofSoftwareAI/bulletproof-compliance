@@ -5,6 +5,8 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 
 ## 0.1.0.dev10 — 2026-11-14 Low-findings fixes: sign-in lockout limits, public endpoints list no projects, git ref reading confined
 
+After the release (2026-11-14): the setup instructions now pin v0.1.0.dev10. `src/bpc/release.py`, the README install line and Action reference, and `action/witness/witness-workflow.yml` name commit `6226b681bbda439ebfb5640f2f0af29d278adadb` (the commit tag v0.1.0.dev10 peels to). The text below that says the pins still name v0.1.0.dev9 describes the tagged tree itself.
+
 Fixes for rows 2, 3 and 4 of the 2026-11-13 Low-findings triage, and CI changes. All three fixes
 change what a running deployment or client does; read the next section before upgrading.
 
