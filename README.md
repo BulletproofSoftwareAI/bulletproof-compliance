@@ -5,7 +5,7 @@ with AI coding agents. Projects send evidence to one server. The server keeps it
 in a tamper-evident ledger and generates standards-based compliance documents:
 NIST SSDF, SOC 2 change management, AI provenance, SBOM/VEX, and OSCAL.
 
-Status: pre-release (0.1.0.dev9), not yet published. The design is in
+Status: pre-release (0.1.0.dev10), not yet published. The design is in
 [`docs/design/2026-10-24-bulletproof-compliance-design.md`](docs/design/2026-10-24-bulletproof-compliance-design.md).
 
 ## What works today: the evidence ledger (`bpc.core`)

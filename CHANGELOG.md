@@ -3,6 +3,70 @@
 All notable changes to bulletproof-compliance. Versions follow [PEP 440](https://peps.python.org/pep-0440/)
 (`pyproject.toml` is the version source).
 
+## 0.1.0.dev10 — 2026-11-14 Low-findings fixes: sign-in lockout limits, public endpoints list no projects, git ref reading confined
+
+Fixes for rows 2, 3 and 4 of the 2026-11-13 Low-findings triage, and CI changes. All three fixes
+change what a running deployment or client does; read the next section before upgrading.
+
+### Changes that break existing setups
+
+- **`GET /healthz` no longer returns `"projects"`.** It returns `ok` and `origin` only; a monitor
+  that reads the project count must stop.
+- **`GET /v1/checkpoints/latest` returns the global checkpoint only.** The `project/<id>` keys are
+  gone, also for callers that hold a credential. A project's size, root and checkpoint time are in
+  `GET /v1/projects/{project}/status` (ingest token or OIDC), but that response has no signed
+  checkpoint note, so a project's signed note is no longer served by any HTTP endpoint outside an
+  exported bundle. Nothing in this repository read those keys (the witness client reads only
+  `global`).
+- **Failed sign-ins for one email are refused after 20 in 15 minutes, not 5, when they come from
+  different addresses.** Guessing spread over many addresses gets four times as many attempts per
+  account as before (each still needs the password and a TOTP code). One address is stopped after
+  its own 5 failures, as before. Locking a user out now takes at least four addresses instead of
+  one.
+- **A checkout whose refs are symlinked out of its git directory no longer reports `attrs.commit`
+  for a branch** (the old contrib `git-new-workdir` layout). Git worktrees and normal clones are
+  unaffected. A branch whose ref exists only in `packed-refs` reported no commit before and still
+  reports none.
+
+### Known limitation of this release
+
+- The setup instructions (connect page, README, witness template) still pin the Actions and the
+  client install to the commit of v0.1.0.dev9, which does not have the fixes below.
+  `src/bpc/release.py` can only name a release that is already published, so the pin moves to
+  v0.1.0.dev10 in a commit made after this release is tagged.
+
+### Security
+
+- **Triage row 2: anyone who knew a user's email could keep that portal account locked.**
+  Failed sign-ins were counted per email only: 5 in 15 minutes, from any address. The per-address
+  limit stays at 5; the email on its own now has a ceiling of 20 (`EMAIL_FAILURE_LIMIT`), and a
+  stopped address adds no further failures. `docs/deploy.md` is updated.
+- **Triage row 3: two endpoints without a credential disclosed every project.**
+  `GET /healthz` gave the project count, and `GET /v1/checkpoints/latest` gave every project's id,
+  record count, root and last checkpoint time. `/healthz` now returns `ok` and `origin` only, and
+  `/v1/checkpoints/latest` the global checkpoint only.
+- **Triage row 4: the hook client followed a crafted `.git/HEAD` ref and uploaded that file's
+  content as `attrs.commit`.** The ref is now read only if it resolves inside the git
+  directory, and reported only if it is 40 to 64 hex characters. `attrs.branch` is still taken from
+  HEAD as written.
+
+### Development
+
+- The setup instructions pin v0.1.0.dev9: `src/bpc/release.py`, the README install line and
+  Action reference, and `action/witness/witness-workflow.yml` name commit
+  `743df64e49afa793d264523d359b0ed58422e10a`.
+- CI: the `tests` job runs on the self-hosted runner named by the repository variable
+  `BP_RUNNER_LINUX_SUDO`, with `ubuntu-latest` as the fallback when the variable is not set.
+  The `image` job stays GitHub-hosted.
+- CI: on pushes to `main` the `tests` job runs GitHub-hosted, because the self-hosted runner's
+  proxy refuses the compliance server the job sends its evidence to; pull requests keep the
+  self-hosted runner. Each push to `main` uses GitHub-hosted minutes for that job.
+- Tests only, nothing shipped changes: `.github/workflows/oidc-policy-selftest.yml`, started by
+  hand, checks the CI policy of a `bpcd` running inside the job against the run's own GitHub OIDC
+  token.
+- Version 0.1.0.dev9 → 0.1.0.dev10 (`pyproject.toml`, `plugin.json` `0.1.0-dev.10`, the README
+  status line and the image tags in `deploy/`).
+
 ## 0.1.0.dev9 — 2026-11-10 security review fixes: CI evidence bound to ref and workflow, step-up limit
 
 After the release (2026-11-10): the setup instructions now pin v0.1.0.dev9. `src/bpc/release.py`, the README install line and Action reference, and `action/witness/witness-workflow.yml` name commit `743df64e49afa793d264523d359b0ed58422e10a` (the commit tag v0.1.0.dev9 peels to). The text below that says the pins still name v0.1.0.dev8 describes the tagged tree itself.
