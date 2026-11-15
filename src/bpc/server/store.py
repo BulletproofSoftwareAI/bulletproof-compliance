@@ -18,7 +18,7 @@ from typing import Any
 
 from ..core.record import PROJECT_RE, matches
 from ..core.timefmt import utc_now
-from .auth import hash_token, mint_token
+from .auth import INGEST_TOKEN_PREFIX, hash_token, is_token, mint_token
 
 ROLES = frozenset({"admin", "compliance_officer", "authorised_official", "auditor", "developer"})
 MAX_CI_PATTERN = 300
@@ -167,6 +167,29 @@ class Store:
         self._q("INSERT INTO ingest_tokens (token_hash, project, label, created_ts) VALUES (?, ?, ?, ?)",
                 (hash_token(token), project_id, label, utc_now()))
         return token
+
+    def register_ingest_token(self, project_id: str, label: str, token: str) -> bool:
+        """Register a token minted elsewhere (`bpcd token generate`); only its hash is kept.
+
+        True if it was added, False if it is already registered for this project. A token registered for
+        another project, or revoked, is refused: registering never moves or revives a token.
+        """
+        if not is_token(token, INGEST_TOKEN_PREFIX):
+            raise StoreError(f"not an ingest token: expected {INGEST_TOKEN_PREFIX}_ and 43 base64url characters")
+        with self._lock:
+            if self.project(project_id) is None:
+                raise StoreError(f"no project {project_id!r}")
+            rows = self._con.execute("SELECT project, revoked_ts FROM ingest_tokens WHERE token_hash = ?",
+                                     (hash_token(token),)).fetchall()
+            if rows and rows[0]["project"] != project_id:
+                raise StoreError("this ingest token is already registered for another project")
+            if rows and rows[0]["revoked_ts"] is not None:
+                raise StoreError("this ingest token was revoked; generate a new one")
+            if rows:
+                return False
+            self._con.execute("INSERT INTO ingest_tokens (token_hash, project, label, created_ts) VALUES (?, ?, ?, ?)",
+                              (hash_token(token), project_id, label, utc_now()))
+            return True
 
     def project_for_ingest_token(self, token: str) -> str | None:
         rows = self._q("SELECT project FROM ingest_tokens WHERE token_hash = ? AND revoked_ts IS NULL",

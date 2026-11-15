@@ -10,6 +10,8 @@ File formats:
   16 to 64 bytes once decoded. Encoding `base32` (the default): RFC 4648 base32 as in the `secret=`
   value of an `otpauth://` URI, case-insensitive, `=` padding optional. Encoding `base64url`:
   unpadded RFC 4648 base64url, for example the 43 characters a 32-byte secret generator writes.
+- **Token file:** one token as bpcd mints it, the prefix (`bpci` for an ingest token), `_` and 43
+  base64url characters; one trailing newline allowed. `bpcd token generate` writes one with no newline.
 """
 
 from __future__ import annotations
@@ -20,7 +22,8 @@ import os
 import stat
 from pathlib import Path
 
-from ..core.signing import b64url_decode
+from ..core.signing import b64url_decode, write_new_file
+from .auth import is_token, mint_token
 
 MAX_SECRET_FILE = 4096
 MIN_TOTP_BYTES = 16  # RFC 4226 section 4: at least 128 bits
@@ -79,3 +82,29 @@ def read_totp_secret_file(path: Path | str, *, encoding: str = "base32") -> byte
     if not MIN_TOTP_BYTES <= len(secret) <= MAX_TOTP_BYTES:
         raise SecretFileError(f"the TOTP secret in {path} must decode to {MIN_TOTP_BYTES}-{MAX_TOTP_BYTES} bytes")
     return secret
+
+
+def read_token_file(path: Path | str, *, prefix: str) -> str:
+    token = read_secret_line(path, what="token")
+    if not is_token(token, prefix):
+        raise SecretFileError(f"the token file {path} does not hold a {prefix}_ token "
+                              f"({prefix}_ and 43 base64url characters)")
+    return token
+
+
+def write_token_file(path: Path | str, *, prefix: str, if_missing: bool = False) -> bool:
+    """Mint a token into a new 0600 file (the token and no newline). True if written, False if `if_missing`
+    kept a valid token that was there. Never overwrites a file."""
+    path = Path(path)
+    if path.exists() or path.is_symlink():
+        if not if_missing:
+            raise SecretFileError(f"{path} exists; refusing to overwrite it (--if-missing keeps a valid token)")
+        read_token_file(path, prefix=prefix)
+        return False
+    try:
+        write_new_file(path, mint_token(prefix).encode("ascii"), mode=0o600)
+    except FileExistsError:
+        raise SecretFileError(f"{path} appeared while the token was written; refusing to overwrite it") from None
+    except OSError as exc:
+        raise SecretFileError(f"cannot write {path}: {exc.strerror or type(exc).__name__}") from None
+    return True

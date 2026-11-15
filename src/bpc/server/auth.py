@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import re
 import secrets
 import struct
 import time
@@ -17,8 +18,8 @@ from urllib.parse import quote
 from .trust import TrustError
 
 __all__ = [
-    "TrustError", "check_password", "hash_password", "hash_token", "mint_token", "new_totp_secret",
-    "totp_at", "totp_uri", "verify_totp",
+    "INGEST_TOKEN_PREFIX", "TrustError", "check_password", "hash_password", "hash_token", "is_token", "mint_token",
+    "new_totp_secret", "totp_at", "totp_uri", "verify_totp",
 ]
 
 TOTP_PERIOD = 30
@@ -93,9 +94,19 @@ def check_password(password: str, stored: str) -> bool:
 # ── opaque tokens ────────────────────────────────────────────────────────────
 
 
+INGEST_TOKEN_PREFIX = "bpci"
+_TOKEN_BODY = re.compile(r"[A-Za-z0-9_-]{43}")  # secrets.token_urlsafe(32): 256 bits
+
+
 def mint_token(prefix: str) -> str:
     """A bearer token like bpci_<43 chars>. The prefix makes leaked tokens greppable by secret scanners."""
     return f"{prefix}_{secrets.token_urlsafe(32)}"
+
+
+def is_token(token: str, prefix: str) -> bool:
+    """Whether `token` has exactly the form mint_token(prefix) produces."""
+    head = f"{prefix}_"
+    return isinstance(token, str) and token.startswith(head) and bool(_TOKEN_BODY.fullmatch(token[len(head):]))
 
 
 def hash_token(token: str) -> str:

@@ -3,10 +3,12 @@
     bpcd init --data-dir DIR --origin ORIGIN --org NAME --public-url URL --admin-email EMAIL
               [--admin-password-file FILE --totp-secret-file FILE [--totp-secret-encoding base32|base64url]]
     bpcd init --data-dir DIR --check   exit 0 only if the setup is finished
-    bpcd project add ID --name NAME [--repo owner/name ...]
+    bpcd project add ID --name NAME [--repo owner/name ...] [--exist-ok]
     bpcd project ci-policy ID [--ref PATTERN ...] [--workflow PATTERN ...] [--forget-repository-ids]
                                    show or set which refs and workflows may send ci_verified evidence
     bpcd token mint PROJECT --label LABEL
+    bpcd token register PROJECT --label LABEL --token-file FILE   register a bpci_ token from a file
+    bpcd token generate --out FILE [--if-missing]  write a new token to a new 0600 file (no --data-dir)
     bpcd user add EMAIL --role ROLE [--role ROLE ...]
     bpcd sync                      run the GitHub sync once
     bpcd issue PROJECT REPO PR     issue an AI provenance record
@@ -45,10 +47,11 @@ from ..docs.overview import issue_overview
 from ..docs.poam import issue_poam
 from ..docs.sbom import issue_sbom_bundle
 from ..docs.pdf import macos_library_env, renderer_problem
-from .auth import hash_password, new_totp_secret, totp_uri, verify_totp
+from .auth import INGEST_TOKEN_PREFIX, hash_password, new_totp_secret, totp_uri, verify_totp
 from .config import CONFIG_NAME, ConfigError, ServerConfig, SingleProcessError
 from .retention import run_retention
-from .secretfile import TOTP_ENCODINGS, read_password_file, read_totp_secret_file
+from .secretfile import (TOTP_ENCODINGS, read_password_file, read_token_file, read_totp_secret_file,
+                         write_token_file)
 from .setup import (MIN_PASSWORD, InitRequest, SetupError, finished_setup_differences, interrupted_admin_exists,
                     remove_leftovers, run_init, setup_problems)
 from .store import ROLES, Store, StoreError
@@ -113,6 +116,8 @@ def main(argv: list[str] | None = None) -> int:
     pa.add_argument("id")
     pa.add_argument("--name", required=True)
     pa.add_argument("--repo", action="append", default=[], help="GitHub owner/name (repeatable)")
+    pa.add_argument("--exist-ok", action="store_true",
+                    help="exit 0 if the project exists with this name and these repositories (for setups that rerun)")
     pc = proj.add_parser("ci-policy", help="show or set which refs and workflows may send ci_verified evidence")
     pc.add_argument("id")
     pc.add_argument("--ref", action="append", help="trusted ref pattern, e.g. refs/heads/main or refs/tags/v* "
@@ -130,6 +135,14 @@ def main(argv: list[str] | None = None) -> int:
     tm = tok.add_parser("mint")
     tm.add_argument("project")
     tm.add_argument("--label", required=True)
+    tr = tok.add_parser("register", help="register an ingest token from a file for a project (only its hash is kept)")
+    tr.add_argument("project")
+    tr.add_argument("--label", required=True)
+    tr.add_argument("--token-file", required=True, metavar="FILE", help="file holding one bpci_ token")
+    tg = tok.add_parser("generate", help="write a new ingest token to a new 0600 file, without registering it "
+                                         "(needs no --data-dir)")
+    tg.add_argument("--out", required=True, metavar="FILE")
+    tg.add_argument("--if-missing", action="store_true", help="exit 0 and keep FILE if it already holds a valid token")
 
     usr = sub.add_parser("user", help="manage portal users").add_subparsers(dest="sub", required=True)
     ua = usr.add_parser("add")
@@ -210,6 +223,12 @@ def main(argv: list[str] | None = None) -> int:
                          "(repeatable; without it forwarded headers are ignored)")
 
     args = ap.parse_args(argv)
+    if args.cmd == "token" and args.sub == "generate":
+        try:
+            return _token_generate(args)
+        except ValueError as exc:
+            print(f"bpcd: {exc}", file=sys.stderr)
+            return 1
     if not args.data_dir:
         ap.error("--data-dir is required (or set BPCD_DATA_DIR)")
     data_dir = Path(args.data_dir)
@@ -223,6 +242,12 @@ def main(argv: list[str] | None = None) -> int:
     except (CliError, ConfigError, StoreError, SingleProcessError, LedgerError, ValueError) as exc:
         print(f"bpcd: {exc}", file=sys.stderr)
         return 1
+
+
+def _token_generate(args: argparse.Namespace) -> int:
+    written = write_token_file(args.out, prefix=INGEST_TOKEN_PREFIX, if_missing=args.if_missing)
+    print(f"Wrote a new ingest token to {args.out}" if written else f"{args.out} already holds an ingest token; kept")
+    return 0
 
 
 def _init(ap: argparse.ArgumentParser, args: argparse.Namespace, data_dir: Path) -> int:
@@ -313,8 +338,20 @@ def _run(cfg: ServerConfig, args: argparse.Namespace) -> int:
     if args.cmd == "project" and args.sub == "ci-policy":
         _ci_policy(store, args)
     elif args.cmd == "project":
-        store.add_project(args.id, args.name, args.repo)
-        print(f"Added project {args.id}")
+        existing = store.project(args.id) if args.exist_ok else None
+        if existing is not None:
+            differ = [k for k, v in (("name", args.name), ("repos", sorted(args.repo))) if existing[k] != v]
+            if differ:
+                raise CliError(f"project {args.id!r} exists with another {' and '.join(differ)}")
+            print(f"Project {args.id} exists already; unchanged")
+        else:
+            store.add_project(args.id, args.name, args.repo)
+            print(f"Added project {args.id}")
+    elif args.cmd == "token" and args.sub == "register":
+        token = read_token_file(args.token_file, prefix=INGEST_TOKEN_PREFIX)
+        added = store.register_ingest_token(args.project, args.label, token)
+        print(f"{'Registered' if added else 'Already registered:'} the ingest token in {args.token_file} "
+              f"for project {args.project}")
     elif args.cmd == "token":
         token = store.mint_ingest_token(args.project, args.label)
         print("Ingest token (shown once; store it in your secrets manager):")
