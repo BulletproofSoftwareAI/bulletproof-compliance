@@ -54,8 +54,9 @@ from .config import CONFIG_NAME, ConfigError, ServerConfig, SingleProcessError
 from .retention import run_retention
 from .secretfile import (TOTP_ENCODINGS, read_password_file, read_token_file, read_totp_secret_file,
                          write_token_file)
-from .setup import (MIN_PASSWORD, InitRequest, SetupError, finished_setup_differences, interrupted_admin_exists,
-                    remove_leftovers, run_init, setup_problems)
+from .setup import (INIT_RECORD_NAME, MIN_PASSWORD, InitRequest, SetupError, credential_differences,
+                    finished_setup_differences, interrupted_admin_exists, read_init_record, remove_leftovers,
+                    run_init, setup_problems)
 from .store import ROLES, Store, StoreError
 PDF_COMMANDS = frozenset({"serve", "issue", "report"})
 TOKEN_KINDS = {"ingest": INGEST_TOKEN_PREFIX, "summary": SUMMARY_TOKEN_PREFIX}
@@ -66,11 +67,12 @@ class CliError(Exception):
     pass
 
 
-def init_server(cfg: ServerConfig, *, admin_email: str, password: str, totp_secret: bytes | None) -> None:
+def init_server(cfg: ServerConfig, *, admin_email: str, password: str, totp_secret: bytes | None,
+                renew_credentials: bool = False) -> None:
     """Create the data directory, keys, seal and first admin, or finish a setup that was interrupted
     (see bpc.server.setup). Refuses to touch a finished setup."""
     try:
-        run_init(InitRequest(cfg, admin_email, password, totp_secret))
+        run_init(InitRequest(cfg, admin_email, password, totp_secret, renew_credentials))
     except SetupError as exc:
         raise CliError(str(exc)) from None
 
@@ -287,7 +289,8 @@ def _init(ap: argparse.ArgumentParser, args: argparse.Namespace, data_dir: Path)
         password = read_password_file(args.admin_password_file, min_length=MIN_PASSWORD)
         secret: bytes | None = read_totp_secret_file(args.totp_secret_file, encoding=args.totp_secret_encoding)
         if (data_dir / CONFIG_NAME).exists():
-            return _init_finished_already(cfg, args)
+            return _init_finished_already(cfg, args, password, secret)
+        renew = False
     else:
         if (data_dir / CONFIG_NAME).exists():
             raise CliError(f"{data_dir} is already initialised")
@@ -295,21 +298,35 @@ def _init(ap: argparse.ArgumentParser, args: argparse.Namespace, data_dir: Path)
             print(f"Finishing an interrupted setup: the admin {args.admin_email} and their authenticator "
                   "exist already.")
             password = getpass.getpass(f"Password of {args.admin_email} (typing is hidden): ")
-            secret = None
+            secret, renew = None, False
         else:
+            # A person chose a password and enrolled an authenticator just now: before an admin exists,
+            # these replace the ones an interrupted interactive run recorded (files are never replaced).
             password = _password()
-            secret = _enrol_totp(args.admin_email, args.org)
-    init_server(cfg, admin_email=args.admin_email, password=password, totp_secret=secret)
+            secret, renew = _enrol_totp(args.admin_email, args.org), True
+    init_server(cfg, admin_email=args.admin_email, password=password, totp_secret=secret, renew_credentials=renew)
     print(f"Initialised {data_dir}. Back up {cfg.keys_dir}: it holds the ledger and seal keys.")
     return 0
 
 
-def _init_finished_already(cfg: ServerConfig, args: argparse.Namespace) -> int:
+def _init_finished_already(cfg: ServerConfig, args: argparse.Namespace, password: str, secret: bytes) -> int:
     """An unattended init on a finished setup: a no-op if it asks for what is there, an error naming what differs."""
     # Only what the command sets is compared: a setting edited in bpcd.json since is not a difference.
     names = ["origin", "org_name", "public_url"] + (["tsa_url"] if args.no_timestamping else []) \
         + (["summary_token_file"] if args.summary_token_file else [])
     differ = finished_setup_differences(cfg, names, args.admin_email)
+    # The credential files are compared with what init recorded, not with the live admin record, so a
+    # password changed later does not make the unchanged first-start command fail.
+    try:
+        record = read_init_record(cfg.data_dir)
+    except SetupError as exc:
+        raise CliError(str(exc)) from None
+    if record is None:
+        raise CliError(f"{cfg.data_dir} has no {INIT_RECORD_NAME}, so the credential files cannot be checked "
+                       "against the setup; init does not change a finished setup")
+    if str(record.get("admin_email", "")).lower() != args.admin_email.lower() and "admin_email" not in differ:
+        differ.append("admin_email")
+    differ += credential_differences(record, password, secret)
     if differ:
         raise CliError(f"{cfg.data_dir} is already initialised with other settings ({', '.join(differ)}); "
                        "init does not change a finished setup")

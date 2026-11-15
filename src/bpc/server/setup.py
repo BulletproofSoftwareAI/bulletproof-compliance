@@ -5,33 +5,41 @@ and then linked or renamed into place, so a setup killed at any moment leaves wh
 Running the same `bpcd init` again finishes it. bpcd.json is written last: it marks a finished
 setup, and every other bpcd command refuses to run without it.
 
-From its first step a setup keeps its settings in bpcd.init.json, so a rerun with other settings is
-refused instead of finishing one setup with the keys of another. No secret is written there.
+From its first step a setup keeps an init record, bpcd.init.json (0600), and keeps it once the setup
+is finished: the settings, the admin email, the admin password's scrypt hash (the same one the admin
+record gets) and a salted HMAC-SHA256 verifier of the TOTP secret. Every rerun, of an interrupted or
+a finished setup, is compared with it, so a setup is never finished, or confirmed, with other
+settings or other credential files. A password the admin changes later does not matter: reruns
+compare with what init recorded, never with the live admin record. No secret is written there.
 """
 
 from __future__ import annotations
 
+import base64
 import contextlib
+import hashlib
 import hmac
 import json
 import os
+import secrets
 import sqlite3
 import stat
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from ..core.signing import FileSigner, KeyringError, temporary_glob, write_new_file
+from ..core.signing import FileSigner, KeyringError, replace_file, temporary_glob, write_new_file
 from ..docs.seal import SealError, check_key_permissions, ensure_seal, load_certificate, seal_matches
 from .auth import check_password, hash_password
 from .config import CONFIG_NAME, ConfigError, ServerConfig
 from .store import Store
 
 MIN_PASSWORD = 12
-PENDING_NAME = "bpcd.init.json"
+INIT_RECORD_NAME = "bpcd.init.json"
 
 
 class SetupError(ValueError):
@@ -45,10 +53,61 @@ class InitRequest:
     password: str
     # None only when resuming a setup whose admin an interrupted run already created: keep that secret.
     totp_secret: bytes | None
+    # True only for an interactive run that enrolled a new authenticator before any admin exists: a person
+    # at the terminal chose a password and enrolled again, so the recorded verifiers are replaced.
+    renew_credentials: bool = False
 
 
-def _pending(req: InitRequest) -> dict[str, object]:
-    return {"config": req.cfg.settings(), "admin_email": req.admin_email.lower()}
+def totp_verifier(secret: bytes, *, salt: bytes | None = None) -> dict[str, str]:
+    """A salted, keyed check value of a TOTP secret (the secret is random, 16+ bytes, so no KDF is needed)."""
+    salt = salt if salt is not None else secrets.token_bytes(16)
+    return {"salt": base64.b64encode(salt).decode("ascii"),
+            "hmac_sha256": hmac.new(salt, secret, hashlib.sha256).hexdigest()}
+
+
+def totp_matches(secret: bytes, verifier: Any) -> bool:
+    try:
+        salt = base64.b64decode(verifier["salt"], validate=True)
+        want = bytes.fromhex(verifier["hmac_sha256"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    return hmac.compare_digest(hmac.new(salt, secret, hashlib.sha256).digest(), want)
+
+
+def read_init_record(data_dir: Path) -> dict[str, Any] | None:
+    path = data_dir / INIT_RECORD_NAME
+    try:
+        body = json.loads(path.read_text())
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        raise SetupError(f"cannot read the init record {path}: {exc}") from None
+    if not isinstance(body, dict):
+        raise SetupError(f"{path} is not an init record")
+    return body
+
+
+def credential_differences(record: dict[str, Any], password: str, totp_secret: bytes | None) -> list[str]:
+    """Which credentials differ from what init recorded, by name (never by value)."""
+    differ = []
+    stored = record.get("admin_password_scrypt")
+    if not isinstance(stored, str) or not check_password(password, stored):
+        differ.append("admin password")
+    if totp_secret is not None and not totp_matches(totp_secret, record.get("totp_verifier")):
+        differ.append("TOTP secret")
+    return differ
+
+
+def _record(req: InitRequest, password_hash: str) -> dict[str, Any]:
+    body: dict[str, Any] = {"config": req.cfg.settings(), "admin_email": req.admin_email.lower(),
+                            "admin_password_scrypt": password_hash}
+    if req.totp_secret is not None:
+        body["totp_verifier"] = totp_verifier(req.totp_secret)
+    return body
+
+
+def _encode(body: dict[str, Any]) -> bytes:
+    return (json.dumps(body, indent=2, sort_keys=True) + "\n").encode()
 
 
 def _flat(body: dict) -> dict[str, object]:  # type: ignore[type-arg]
@@ -57,22 +116,26 @@ def _flat(body: dict) -> dict[str, object]:  # type: ignore[type-arg]
 
 
 def _step_settings(req: InitRequest) -> None:
-    path = req.cfg.data_dir / PENDING_NAME
-    want = _pending(req)
-    if not path.exists():
-        write_new_file(path, (json.dumps(want, indent=2, sort_keys=True) + "\n").encode(), mode=0o600)
+    path = req.cfg.data_dir / INIT_RECORD_NAME
+    have = read_init_record(req.cfg.data_dir)
+    if have is None:
+        if req.totp_secret is None:
+            raise SetupError(f"{path} is missing, so the interrupted setup cannot be resumed; give an "
+                             "authenticator secret")
+        write_new_file(path, _encode(_record(req, hash_password(req.password))), mode=0o600)
         return
-    try:
-        have = json.loads(path.read_text())
-    except (OSError, ValueError) as exc:
-        raise SetupError(f"cannot read {path}, the settings of an interrupted setup: {exc}") from None
-    if not isinstance(have, dict):
-        raise SetupError(f"{path} does not hold the settings of an interrupted setup")
-    old, new = _flat(have), _flat(want)
+    old, new = _flat(have), _flat(_record(req, ""))
     differ = sorted(k for k in old.keys() | new.keys() if old.get(k) != new.get(k))
     if differ:
         raise SetupError(f"an interrupted setup in {req.cfg.data_dir} was started with other settings "
                          f"({', '.join(differ)}); rerun it with the settings it started with")
+    if req.renew_credentials:
+        replace_file(path, _encode(_record(req, hash_password(req.password))), mode=0o600)
+        return
+    differ = credential_differences(have, req.password, req.totp_secret)
+    if differ:
+        raise SetupError(f"an interrupted setup in {req.cfg.data_dir} was started with another "
+                         f"{' and '.join(differ)} for {req.admin_email}; rerun it with the files it started with")
 
 
 def _step_ledger_key(req: InitRequest) -> None:
@@ -84,12 +147,16 @@ def _step_seal(req: InitRequest) -> None:
 
 
 def _step_admin(req: InitRequest) -> None:
+    record = read_init_record(req.cfg.data_dir) or {}
     store = Store(req.cfg.store_db)
     row = store.user_auth_row(req.admin_email)
     if row is None:
         if req.totp_secret is None:
             raise SetupError(f"there is no admin {req.admin_email} to resume with; give an authenticator secret")
-        store.add_user(req.admin_email, hash_password(req.password), req.totp_secret, {"admin"})
+        password_hash = record.get("admin_password_scrypt")
+        if not isinstance(password_hash, str) or not check_password(req.password, password_hash):
+            raise SetupError(f"the init record does not match the admin password for {req.admin_email}")
+        store.add_user(req.admin_email, password_hash, req.totp_secret, {"admin"})  # the hash init recorded
         store.checkpoint_wal()  # into the database file, where `init --check` reads it without writing
         return
     same_secret = req.totp_secret is None or hmac.compare_digest(bytes(row["totp_secret"]), req.totp_secret)
@@ -211,10 +278,9 @@ def finished_setup_differences(requested: ServerConfig, names: list[str], admin_
 
 
 def remove_leftovers(cfg: ServerConfig) -> None:
-    """Remove what a setup killed after writing bpcd.json can leave: its settings file and temporary files."""
-    with contextlib.suppress(FileNotFoundError):
-        (cfg.data_dir / PENDING_NAME).unlink()
-    targets = (cfg.data_dir / CONFIG_NAME, cfg.data_dir / PENDING_NAME, cfg.ledger_key, cfg.seal_key, cfg.seal_cert)
+    """Remove the temporary files a killed write can leave. The init record stays (later reruns use it)."""
+    targets = (cfg.data_dir / CONFIG_NAME, cfg.data_dir / INIT_RECORD_NAME, cfg.ledger_key, cfg.seal_key,
+               cfg.seal_cert)
     for target in targets:
         if not target.parent.is_dir():
             continue

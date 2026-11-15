@@ -480,6 +480,37 @@ def test_an_interrupted_interactive_setup_resumes_with_the_password_only(tmp_pat
     assert main(args) == 1
 
 
+def test_an_interactive_setup_killed_before_its_admin_exists_takes_the_new_enrolment(tmp_path, monkeypatch):
+    """A person at the terminal chooses a password and enrols again; that replaces what was recorded.
+    Only before an admin exists, and never for credential files."""
+    import time
+
+    from bpc.server import cli
+
+    seen = []
+    real_uri = cli.totp_uri
+    monkeypatch.setattr(cli, "totp_uri", lambda secret, **kw: (seen.append(secret), real_uri(secret, **kw))[1])
+    monkeypatch.setattr("builtins.input", lambda prompt="": totp_at(seen[-1], int(time.time())))
+    d = tmp_path / "d"
+    args = ["--data-dir", str(d), "init", "--origin", "x.test/acme", "--org", "Acme", "--public-url",
+            "https://x.test", "--admin-email", "admin@acme.test"]
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt="": "the first long password")
+
+    def killed(_req):
+        raise KeyboardInterrupt
+
+    steps = setup.INIT_STEPS
+    monkeypatch.setattr(setup, "INIT_STEPS", tuple((n, killed if n == "ledger-key" else f) for n, f in steps))
+    with pytest.raises(KeyboardInterrupt):
+        main(args)
+    monkeypatch.setattr(setup, "INIT_STEPS", steps)
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt="": "the second long password")
+    assert main(args) == 0
+    row = admin_row(d)
+    assert check_password("the second long password", row["password_hash"])
+    assert bytes(row["totp_secret"]) == seen[-1] != seen[0]
+
+
 def test_interactive_resume_refuses_the_wrong_password(tmp_path, files, monkeypatch, capsys):
     pw, totp = files
     d = tmp_path / "d"
