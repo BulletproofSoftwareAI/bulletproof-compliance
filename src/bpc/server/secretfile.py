@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import errno
 import os
 import stat
 from pathlib import Path
@@ -36,18 +37,41 @@ class SecretFileError(ValueError):
     pass
 
 
-def read_secret_line(path: Path | str, *, what: str) -> str:
-    """The one line of text in a small regular file, without its trailing newline."""
-    path = Path(path)
+def _read_secret_bytes(path: Path, what: str) -> bytes:
+    """Open the path once, without following a symlink and without blocking (a FIFO), then check and read
+    that same descriptor: what is checked is what is read."""
     try:
-        st = os.stat(path)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise SecretFileError(f"the {what} file {path} is a symbolic link; give the file itself") from None
+        raise SecretFileError(f"cannot read the {what} file {path}: {exc.strerror or type(exc).__name__}") from None
+    try:
+        st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
             raise SecretFileError(f"the {what} file {path} is not a regular file")
         if st.st_size > MAX_SECRET_FILE:
             raise SecretFileError(f"the {what} file {path} is over {MAX_SECRET_FILE} bytes")
-        raw = path.read_bytes()[: MAX_SECRET_FILE + 1]
+        chunks, size = [], 0
+        while size <= MAX_SECRET_FILE:
+            chunk = os.read(fd, MAX_SECRET_FILE + 1 - size)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
     except OSError as exc:
         raise SecretFileError(f"cannot read the {what} file {path}: {exc.strerror or type(exc).__name__}") from None
+    finally:
+        os.close(fd)
+    if size > MAX_SECRET_FILE:  # it grew after fstat
+        raise SecretFileError(f"the {what} file {path} is over {MAX_SECRET_FILE} bytes")
+    return b"".join(chunks)
+
+
+def read_secret_line(path: Path | str, *, what: str) -> str:
+    """The one line of text in a small regular file, without its trailing newline."""
+    path = Path(path)
+    raw = _read_secret_bytes(path, what)
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
