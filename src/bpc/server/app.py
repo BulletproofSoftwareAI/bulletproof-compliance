@@ -348,6 +348,8 @@ def _monotonic() -> float:
 
 
 SUMMARY_RETRY_AFTER_S = 5
+SUMMARY_COMPUTE_TIMEOUT_S = 120  # after this a computation is abandoned and its caller gets a 503
+SUMMARY_MIN_STALE_S = 60
 
 
 class SummaryCache:
@@ -355,46 +357,73 @@ class SummaryCache:
     ever waits for it in a worker thread.
 
     Runs on the event loop, so deciding who computes needs no lock. The computation runs in one worker
-    thread. The caller that starts it awaits the result without holding a worker. Callers that arrive
-    meanwhile get the previous result if there is one (stale while it is refreshed), otherwise 503 with
-    Retry-After. Other routes keep their workers, so /readyz and ingest stay responsive.
+    thread. The caller that starts it awaits the result without holding a worker, for at most
+    SUMMARY_COMPUTE_TIMEOUT_S; a computation still running after that is abandoned (its late result is
+    discarded) and the next caller starts a new one. Callers that arrive meanwhile get the previous result
+    marked `"stale": true` if it is younger than `max_stale_s` (10 x ttl, at least 60 s), otherwise 503
+    with Retry-After. Other routes keep their workers, so /readyz and ingest stay responsive.
+
+    With ttl 0 nothing is cached and nothing old is served: every call starts a computation unless one
+    is already running, and a call that arrives while one runs gets 503 with Retry-After.
     """
 
     def __init__(self, ttl_s: int) -> None:
         self.ttl_s = max(0, ttl_s)
+        self.max_stale_s = max(10 * self.ttl_s, SUMMARY_MIN_STALE_S) if self.ttl_s else 0
         self._value: dict[str, Any] | None = None
         self._at = 0.0
         self._task: asyncio.Future | None = None  # type: ignore[type-arg]
+        self._task_started = 0.0
+        self._generation = 0
 
-    def _fresh(self) -> bool:
-        return self._value is not None and self.ttl_s > 0 and _monotonic() - self._at < self.ttl_s
+    def _age(self) -> float:
+        return _monotonic() - self._at
 
-    async def _refresh(self, compute) -> dict[str, Any] | None:  # type: ignore[no-untyped-def]
+    def _out(self, *, stale: bool) -> dict[str, Any]:
+        return {**self._value, "stale": stale}  # type: ignore[dict-item]
+
+    async def _refresh(self, compute, generation: int) -> dict[str, Any] | None:  # type: ignore[no-untyped-def]
         try:
             value = await run_in_threadpool(compute)
         except Exception as exc:  # the caller gets a 503; a background refresh keeps the previous value
             log.warning("summary: computing it failed (%s)", type(exc).__name__)
-            return None
-        finally:
-            self._task = None
-        self._value, self._at = value, _monotonic()
+            value = None
+        if generation != self._generation:
+            return None  # abandoned after its deadline: a newer computation owns the cache
+        self._task = None
+        if value is not None:
+            self._value, self._at = value, _monotonic()
         return value
 
+    def _start(self, compute) -> asyncio.Future | None:  # type: ignore[no-untyped-def,type-arg]
+        """Start a computation unless one runs; return it if this call started it."""
+        if self._task is not None and _monotonic() - self._task_started >= SUMMARY_COMPUTE_TIMEOUT_S:
+            log.warning("summary: a computation ran past %s s and was abandoned", SUMMARY_COMPUTE_TIMEOUT_S)
+            self._task = None
+        if self._task is not None:
+            return None
+        self._generation += 1
+        self._task_started = _monotonic()
+        self._task = asyncio.ensure_future(self._refresh(compute, self._generation))
+        return self._task
+
     async def get(self, compute) -> dict[str, Any]:  # type: ignore[no-untyped-def]
-        if self._fresh():
-            return self._value  # type: ignore[return-value]
+        if self._value is not None and self.ttl_s and self._age() < self.ttl_s:
+            return self._out(stale=False)
         busy = ApiError(503, "the summary is being computed; retry shortly",
                         headers={"Retry-After": str(SUMMARY_RETRY_AFTER_S)})
-        if self._task is None:
-            self._task = asyncio.ensure_future(self._refresh(compute))
-            if self._value is None or self.ttl_s == 0:
-                value = await asyncio.shield(self._task)
-                if value is None:
-                    raise busy
-                return value
-        if self._value is not None and self.ttl_s > 0:
-            return self._value
-        raise busy
+        started = self._start(compute)
+        if self._value is not None and self.max_stale_s and self._age() < self.max_stale_s:
+            return self._out(stale=True)
+        if started is None:
+            raise busy
+        try:
+            value = await asyncio.wait_for(asyncio.shield(started), SUMMARY_COMPUTE_TIMEOUT_S)
+        except TimeoutError:
+            value = None
+        if value is None:
+            raise busy
+        return {**value, "stale": False}
 
 
 def cross_project_summary(svc: Services) -> dict[str, Any]:
