@@ -1,0 +1,380 @@
+"""`bpcd init` without a terminal, and finishing a setup that was killed part-way.
+
+A container platform sets bpcd up from secret files, may kill the setup at any moment, and runs the
+same command again on the next start. So every value comes from flags or files, a rerun finishes
+what a killed run started, and a rerun on a finished setup does nothing and exits 0.
+"""
+
+import base64
+import os
+import signal
+import sqlite3
+import stat
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
+import pytest
+
+from bpc.core.signing import FileSigner
+from bpc.server import setup
+from bpc.server.auth import check_password, totp_at, verify_totp
+from bpc.server.cli import main
+from bpc.server.config import ServerConfig
+from bpc.server.store import Store
+
+PASSWORD = "a long admin password"
+SECRET = bytes(range(1, 21))  # 20 bytes, what bpcd itself generates
+
+
+def no_terminal(monkeypatch):
+    def refuse(*_a, **_k):
+        raise AssertionError("init asked the terminal for input")
+
+    monkeypatch.setattr("getpass.getpass", refuse)
+    monkeypatch.setattr("builtins.input", refuse)
+
+
+@pytest.fixture
+def files(tmp_path):
+    secrets_dir = tmp_path / "secrets"
+    secrets_dir.mkdir()
+    pw = secrets_dir / "admin-password"
+    pw.write_text(PASSWORD + "\n")
+    totp = secrets_dir / "admin-totp"
+    totp.write_text(base64.b32encode(SECRET).decode().rstrip("=") + "\n")
+    return pw, totp
+
+
+def init_args(data_dir, pw, totp, *extra, origin="x.test/acme"):
+    return ["--data-dir", str(data_dir), "init", "--origin", origin, "--org", "Acme",
+            "--public-url", "https://x.test", "--admin-email", "admin@acme.test",
+            "--admin-password-file", str(pw), "--totp-secret-file", str(totp), *extra]
+
+
+def admin_row(data_dir):
+    return Store(ServerConfig.load(data_dir).store_db).user_auth_row("admin@acme.test")
+
+
+def snapshot(data_dir: Path) -> dict[str, bytes]:
+    return {str(p.relative_to(data_dir)): p.read_bytes() for p in sorted(data_dir.rglob("*"))
+            if p.is_file() and "sqlite" not in p.name and p.name != "bpcd.lock"}
+
+
+def test_init_from_files_asks_the_terminal_nothing_and_prints_no_secret(tmp_path, files, monkeypatch, capsys):
+    no_terminal(monkeypatch)
+    pw, totp = files
+    d = tmp_path / "d"
+    assert main(init_args(d, pw, totp)) == 0
+    out = capsys.readouterr()
+    for secret_text in (PASSWORD, totp.read_text().strip(), base64.b32encode(SECRET).decode()):
+        assert secret_text not in out.out + out.err
+    assert "otpauth://" not in out.out
+    row = admin_row(d)
+    assert check_password(PASSWORD, row["password_hash"])  # the trailing newline is not part of the password
+    assert bytes(row["totp_secret"]) == SECRET
+    assert verify_totp(bytes(row["totp_secret"]), totp_at(SECRET, 1_900_000_000), now=1_900_000_000,
+                       last_step=None) is not None
+    assert "admin" in row["roles"]
+    assert stat.S_IMODE(os.stat(d).st_mode) == 0o700
+    cfg = ServerConfig.load(d)
+    assert (cfg.origin, cfg.org_name, cfg.public_url) == ("x.test/acme", "Acme", "https://x.test")
+    assert main(["--data-dir", str(d), "init", "--check"]) == 0
+
+
+def test_the_totp_file_may_be_unpadded_base64url_as_secret_generators_write_it(tmp_path, files, monkeypatch):
+    no_terminal(monkeypatch)
+    pw, totp = files
+    raw = os.urandom(32)
+    totp.write_text(base64.urlsafe_b64encode(raw).decode().rstrip("="))  # 43 characters, no newline
+    assert main(init_args(tmp_path / "d", pw, totp, "--totp-secret-encoding", "base64url")) == 0
+    assert bytes(admin_row(tmp_path / "d")["totp_secret"]) == raw
+
+
+def test_base32_is_case_insensitive_and_may_be_padded(tmp_path, files, monkeypatch):
+    no_terminal(monkeypatch)
+    pw, totp = files
+    totp.write_text(base64.b32encode(SECRET).decode().lower() + "\r\n")
+    assert main(init_args(tmp_path / "d", pw, totp)) == 0
+    assert bytes(admin_row(tmp_path / "d")["totp_secret"]) == SECRET
+
+
+@pytest.mark.parametrize("content, encoding", [
+    ("not base32 at all!", "base32"),
+    (base64.b32encode(b"short").decode(), "base32"),        # 5 bytes: under the 16-byte minimum
+    (base64.b32encode(b"x" * 65).decode(), "base32"),       # over 64 bytes
+    ("abc+/=", "base64url"),
+    ("", "base32"),
+    ("AAAA\nBBBB", "base32"),                                # one line only
+])
+def test_a_bad_totp_file_is_refused_naming_the_file_never_the_value(tmp_path, files, capsys, content, encoding):
+    pw, totp = files
+    totp.write_text(content)
+    d = tmp_path / "d"
+    assert main(init_args(d, pw, totp, "--totp-secret-encoding", encoding)) == 1
+    err = capsys.readouterr().err
+    assert str(totp) in err
+    if content.strip():
+        assert content.strip() not in err
+    assert not (d / "bpcd.json").exists()
+
+
+def test_a_short_or_missing_password_file_is_refused_naming_the_file(tmp_path, files, capsys):
+    pw, totp = files
+    pw.write_text("short\n")
+    assert main(init_args(tmp_path / "d", pw, totp)) == 1
+    err = capsys.readouterr().err
+    assert str(pw) in err and "at least 12" in err and "short" not in err.replace("at least", "")
+    missing = tmp_path / "nope"
+    assert main(init_args(tmp_path / "d", missing, totp)) == 1
+    assert str(missing) in capsys.readouterr().err
+
+
+def test_the_two_files_go_together(tmp_path, files):
+    pw, totp = files
+    args = init_args(tmp_path / "d", pw, totp)
+    without_totp = args[: args.index("--totp-secret-file")]
+    with pytest.raises(SystemExit) as exc:
+        main(without_totp)
+    assert exc.value.code == 2
+
+
+def test_init_without_check_still_needs_its_settings(tmp_path, files):
+    pw, totp = files
+    with pytest.raises(SystemExit) as exc:
+        main(["--data-dir", str(tmp_path / "d"), "init", "--admin-password-file", str(pw),
+              "--totp-secret-file", str(totp)])
+    assert exc.value.code == 2
+
+
+def test_a_rerun_on_a_finished_setup_changes_nothing_and_exits_0(tmp_path, files, monkeypatch, capsys):
+    no_terminal(monkeypatch)
+    pw, totp = files
+    d = tmp_path / "d"
+    assert main(init_args(d, pw, totp)) == 0
+    before = snapshot(d)
+    capsys.readouterr()
+    assert main(init_args(d, pw, totp)) == 0
+    assert "already initialised" in capsys.readouterr().out
+    assert snapshot(d) == before
+    assert admin_row(d) is not None
+
+
+def test_a_rerun_with_different_settings_is_refused_naming_them(tmp_path, files, capsys):
+    pw, totp = files
+    d = tmp_path / "d"
+    assert main(init_args(d, pw, totp)) == 0
+    capsys.readouterr()
+    assert main(init_args(d, pw, totp, origin="other.test/acme")) == 1
+    err = capsys.readouterr().err
+    assert "origin" in err
+    assert ServerConfig.load(d).origin == "x.test/acme"
+
+
+def test_check_exits_0_only_for_a_finished_setup_and_creates_nothing(tmp_path, files, capsys):
+    pw, totp = files
+    d = tmp_path / "d"
+    assert main(["--data-dir", str(d), "init", "--check"]) == 1
+    assert not d.exists()
+    d.mkdir()
+    assert main(["--data-dir", str(d), "init", "--check"]) == 1
+    assert list(d.iterdir()) == []
+    assert main(init_args(d, pw, totp)) == 0
+    assert main(["--data-dir", str(d), "init", "--check"]) == 0
+    os.unlink(ServerConfig.load(d).seal_cert)  # a damaged setup is not complete
+    capsys.readouterr()
+    assert main(["--data-dir", str(d), "init", "--check"]) == 1
+    assert "seal" in capsys.readouterr().out
+
+
+# ── killed part-way ──────────────────────────────────────────────────────────
+
+KILLER = textwrap.dedent("""
+    import os, signal, sys
+
+    from bpc.server import setup
+
+    where, name = sys.argv[1].split(":")
+    steps = []
+    for step, fn in setup.INIT_STEPS:
+        if step == name:
+            def fn(req, _fn=fn, _where=where):
+                if _where == "before":
+                    os.kill(os.getpid(), signal.SIGKILL)
+                _fn(req)
+                os.kill(os.getpid(), signal.SIGKILL)
+        steps.append((step, fn))
+    assert any(step == name for step, _ in steps), name
+    setup.INIT_STEPS = tuple(steps)
+
+    from bpc.server.cli import main
+
+    sys.exit(main(sys.argv[2:]))
+""")
+
+MID_WRITE_KILLER = textwrap.dedent("""
+    import os, signal, sys
+
+    fn_name, nth = sys.argv[1].split(":")
+    calls = {"n": 0}
+    real = getattr(os, fn_name)
+
+    def killing(*a, **k):
+        calls["n"] += 1
+        if calls["n"] == int(nth):
+            os.kill(os.getpid(), signal.SIGKILL)  # the temporary file is written; the real name is not
+        return real(*a, **k)
+
+    setattr(os, fn_name, killing)
+
+    from bpc.server.cli import main
+
+    sys.exit(main(sys.argv[2:]))
+""")
+
+
+def run_killed(tmp_path, script, point, args):
+    path = tmp_path / "killer.py"
+    path.write_text(script)
+    env = {k: v for k, v in os.environ.items() if k != "WEB_CONCURRENCY"}
+    proc = subprocess.run([sys.executable, str(path), point, *args], capture_output=True, text=True, env=env,
+                          timeout=120)
+    assert proc.returncode == -signal.SIGKILL, (point, proc.returncode, proc.stdout, proc.stderr)
+
+
+def assert_finished(d: Path) -> None:
+    assert main(["--data-dir", str(d), "init", "--check"]) == 0
+    cfg = ServerConfig.load(d)
+    FileSigner.load_or_create(cfg.ledger_key)
+    from bpc.docs.seal import check_key_permissions, load_certificate
+    from cryptography.hazmat.primitives import serialization
+
+    check_key_permissions(cfg.seal_key)
+    key = serialization.load_pem_private_key(cfg.seal_key.read_bytes(), password=None)
+    assert load_certificate(cfg.seal_cert).public_key().public_numbers() == key.public_key().public_numbers()
+    con = sqlite3.connect(f"file:{cfg.store_db}?mode=ro", uri=True)
+    assert con.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 1
+    assert not (d / setup.PENDING_NAME).exists()
+    assert not [p.name for p in d.rglob("*") if p.name.endswith(".partial")]
+    row = admin_row(d)
+    assert check_password(PASSWORD, row["password_hash"]) and bytes(row["totp_secret"]) == SECRET
+
+
+def kill_points():
+    names = [name for name, _ in setup.INIT_STEPS]
+    return [f"before:{names[0]}"] + [f"after:{n}" for n in names]
+
+
+@pytest.mark.parametrize("point", kill_points())
+def test_a_setup_killed_between_any_two_steps_is_finished_by_the_same_command(tmp_path, files, monkeypatch, point):
+    pw, totp = files
+    d = tmp_path / "d"
+    args = init_args(d, pw, totp)
+    run_killed(tmp_path, KILLER, point, args)
+    killed_files = snapshot(d) if d.exists() else {}
+    if point != "after:finish":
+        assert main(["--data-dir", str(d), "init", "--check"]) == 1
+    no_terminal(monkeypatch)
+    assert main(args) == 0
+    assert_finished(d)
+    after = snapshot(d)
+    for name in ("keys/ledger-ed25519.pem", "keys/seal-p256.pem", "keys/seal.crt"):
+        if name in killed_files:  # a key made before the kill is the key the finished setup uses
+            assert after[name] == killed_files[name], name
+    assert main(args) == 0  # and once finished, a rerun is a no-op
+
+
+@pytest.mark.parametrize("point", ["link:1", "link:2", "link:3", "link:4", "replace:1"])
+def test_a_setup_killed_in_the_middle_of_writing_a_file_leaves_no_half_file(tmp_path, files, point):
+    pw, totp = files
+    d = tmp_path / "d"
+    args = init_args(d, pw, totp)
+    run_killed(tmp_path, MID_WRITE_KILLER, point, args)
+    for p in d.rglob("*"):
+        if p.is_file() and p.suffix in (".pem", ".crt"):
+            assert p.read_bytes().rstrip().endswith(b"-----"), p  # a whole PEM file or none
+    assert main(args) == 0
+    assert_finished(d)
+
+
+def test_a_rerun_with_other_settings_does_not_finish_a_killed_setup(tmp_path, files, capsys):
+    pw, totp = files
+    d = tmp_path / "d"
+    run_killed(tmp_path, KILLER, "after:seal", init_args(d, pw, totp))
+    capsys.readouterr()
+    assert main(init_args(d, pw, totp, origin="other.test/acme")) == 1
+    assert "origin" in capsys.readouterr().err
+    assert not (d / "bpcd.json").exists()
+
+
+def test_a_rerun_with_another_password_does_not_take_over_the_admin_of_a_killed_setup(tmp_path, files, capsys):
+    pw, totp = files
+    d = tmp_path / "d"
+    run_killed(tmp_path, KILLER, "after:admin", init_args(d, pw, totp))
+    pw.write_text("a different long password")
+    capsys.readouterr()
+    assert main(init_args(d, pw, totp)) == 1
+    assert "admin@acme.test" in capsys.readouterr().err
+    assert not (d / "bpcd.json").exists()
+
+
+# ── the interactive path keeps working, and resumes too ──────────────────────
+
+
+def test_an_interrupted_interactive_setup_resumes_with_the_password_only(tmp_path, monkeypatch, capsys):
+    from bpc.server import cli
+
+    seen = []
+    real_uri = cli.totp_uri
+    monkeypatch.setattr(cli, "totp_uri", lambda secret, **kw: (seen.append(secret), real_uri(secret, **kw))[1])
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt="": PASSWORD)
+    import time
+
+    monkeypatch.setattr("builtins.input", lambda prompt="": totp_at(seen[-1], int(time.time())))
+    d = tmp_path / "d"
+    args = ["--data-dir", str(d), "init", "--origin", "x.test/acme", "--org", "Acme", "--public-url",
+            "https://x.test", "--admin-email", "admin@acme.test"]
+
+    def killed(_req):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(setup, "INIT_STEPS", tuple((n, killed if n == "finish" else f) for n, f in setup.INIT_STEPS))
+    with pytest.raises(KeyboardInterrupt):
+        main(args)
+    monkeypatch.undo()
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt="": PASSWORD)
+    no_input = []
+    monkeypatch.setattr("builtins.input", lambda prompt="": no_input.append(prompt) or "")
+    capsys.readouterr()
+    assert main(args) == 0
+    assert no_input == []  # the authenticator enrolled in the first run is kept: no new code is asked for
+    assert "interrupted" in capsys.readouterr().out
+    assert bytes(admin_row(d)["totp_secret"]) == seen[0]
+    assert main(["--data-dir", str(d), "init", "--check"]) == 0
+    # Without the setup files, init on a finished setup still refuses, as it always has.
+    assert main(args) == 1
+
+
+def test_interactive_resume_refuses_the_wrong_password(tmp_path, files, monkeypatch, capsys):
+    pw, totp = files
+    d = tmp_path / "d"
+    run_killed(tmp_path, KILLER, "after:admin", init_args(d, pw, totp))
+    from bpc.server import cli
+
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt="": "not the admin password")
+    capsys.readouterr()
+    assert main(["--data-dir", str(d), "init", "--origin", "x.test/acme", "--org", "Acme", "--public-url",
+                 "https://x.test", "--admin-email", "admin@acme.test"]) == 1
+    assert "admin@acme.test" in capsys.readouterr().err
+    assert not (d / "bpcd.json").exists()
+
+
+def test_the_key_files_are_not_world_readable_while_being_written(tmp_path, files):
+    pw, totp = files
+    d = tmp_path / "d"
+    run_killed(tmp_path, MID_WRITE_KILLER, "link:2", init_args(d, pw, totp))  # the ledger key
+    partial = [p for p in d.rglob("*.partial")]
+    assert partial, "the killed run left its temporary key file"
+    for p in partial:
+        assert stat.S_IMODE(os.stat(p).st_mode) == 0o600
