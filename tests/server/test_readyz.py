@@ -48,6 +48,21 @@ def test_readyz_is_503_when_the_ledger_cannot_be_read(server):
         svc.ledger = real
 
 
+def test_readyz_is_503_when_the_ledger_fails_while_the_signature_is_checked(server, monkeypatch):
+    from bpc.server import app as app_module
+
+    assert server.post_record(body()).status_code == 201
+    server.svc.ledger.checkpoint()
+
+    def unreadable(*_a, **_k):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(app_module, "checkpoint_signature_ok", unreadable)
+    r = server.client.get("/readyz")
+    assert r.status_code == 503
+    assert r.json() == {"ok": False, "ledger": "unreadable"}
+
+
 def test_readyz_is_503_when_the_newest_checkpoint_does_not_verify(server):
     assert server.post_record(body()).status_code == 201
     server.svc.ledger.checkpoint()
