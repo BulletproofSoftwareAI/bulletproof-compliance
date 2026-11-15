@@ -87,6 +87,69 @@ def test_the_summary_counts_controls_and_open_gates_across_projects(summary):
     assert out["controls_version"] == svc.controls.version
 
 
+def counting_evaluate(monkeypatch):
+    calls = []
+    real = app_module.evaluate
+
+    def counted(ledger, project, controls, *a, **k):
+        calls.append(project)
+        return real(ledger, project, controls, *a, **k)
+
+    monkeypatch.setattr(app_module, "evaluate", counted)
+    return calls
+
+
+def test_rapid_summary_calls_evaluate_the_controls_once(summary, monkeypatch):
+    client, token, _server = summary
+    assert client.app.state.svc.cfg.summary_cache_seconds == 30  # the default
+    calls = counting_evaluate(monkeypatch)
+    bodies = [client.get("/v1/summary", headers=bearer(token)).json() for _ in range(10)]
+    assert sorted(calls) == ["api", "web"]  # one evaluation per project, for all ten calls
+    assert all(b == bodies[0] for b in bodies)
+
+
+def test_concurrent_summary_calls_share_one_computation(summary, monkeypatch):
+    import threading
+
+    client, token, _server = summary
+    calls = counting_evaluate(monkeypatch)
+    results, start = [], threading.Barrier(8)
+
+    def call():
+        start.wait()
+        results.append(client.get("/v1/summary", headers=bearer(token)).status_code)
+
+    threads = [threading.Thread(target=call) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    assert results == [200] * 8
+    assert sorted(calls) == ["api", "web"]
+
+
+def test_the_summary_is_computed_again_once_the_cache_expires(summary, monkeypatch):
+    client, token, _server = summary
+    calls = counting_evaluate(monkeypatch)
+    now = [1000.0]
+    monkeypatch.setattr(app_module, "_monotonic", lambda: now[0])
+    client.get("/v1/summary", headers=bearer(token))
+    now[0] += 29
+    client.get("/v1/summary", headers=bearer(token))
+    assert len(calls) == 2
+    now[0] += 2  # 31 s after the first computation
+    client.get("/v1/summary", headers=bearer(token))
+    assert len(calls) == 4
+
+
+def test_an_unauthenticated_call_does_no_ledger_work(summary, monkeypatch):
+    client, _token, _server = summary
+    calls = counting_evaluate(monkeypatch)
+    for _ in range(5):
+        assert client.get("/v1/summary", headers=bearer("bpcr_" + "Q" * 43)).status_code == 401
+    assert calls == []
+
+
 def test_the_summary_token_gets_nothing_anywhere_else(summary):
     client, token, _server = summary
     checked = 0
