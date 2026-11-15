@@ -205,13 +205,77 @@ def test_an_expired_summary_is_served_stale_while_one_refresh_runs(summary, monk
     try:
         for _ in range(3):
             r = client.get("/v1/summary", headers=bearer(token))
-            assert r.status_code == 200 and r.json() == first  # the previous result, at once
+            assert r.status_code == 200 and r.json() == {**first, "stale": True}  # the previous result, at once
         assert entered.wait(10)
     finally:
         release.set()
     assert wait_for(lambda: len(calls) == 2)
     assert wait_for(lambda: client.get("/v1/summary", headers=bearer(token)).json()["as_of"] != first["as_of"])
+    assert client.get("/v1/summary", headers=bearer(token)).json()["stale"] is False
     assert sorted(calls) == ["api", "web"]  # one refresh, not one per call
+
+
+def test_a_stale_summary_is_not_served_past_ten_times_the_ttl(summary, monkeypatch):
+    """Recomputation keeps failing: the old result is served marked stale up to 10 x 30 s, then 503."""
+    client, token, _server = summary
+    now = [1000.0]
+    monkeypatch.setattr(app_module, "_monotonic", lambda: now[0])
+    first = client.get("/v1/summary", headers=bearer(token)).json()
+    assert first["stale"] is False
+
+    def broken(*_a, **_k):
+        raise RuntimeError("the ledger is unhappy")
+
+    monkeypatch.setattr(app_module, "evaluate", broken)
+    for at in (31, 150, 299):
+        now[0] = 1000.0 + at
+        r = client.get("/v1/summary", headers=bearer(token))
+        assert r.status_code == 200 and r.json() == {**first, "stale": True}, at
+    now[0] = 1000.0 + 301
+    for _ in range(3):
+        r = client.get("/v1/summary", headers=bearer(token))
+        assert r.status_code == 503 and r.headers["retry-after"] == "5"
+
+
+def test_the_maximum_stale_age_is_at_least_a_minute(summary):
+    from bpc.server.app import SummaryCache
+
+    assert SummaryCache(30).max_stale_s == 300
+    assert SummaryCache(2).max_stale_s == 60
+    assert SummaryCache(0).max_stale_s == 0  # with no cache nothing old is ever served
+
+
+def test_a_computation_that_never_returns_is_bounded_and_then_replaced(summary, monkeypatch):
+    import threading
+
+    client, token, _server = summary
+    monkeypatch.setattr(app_module, "SUMMARY_COMPUTE_TIMEOUT_S", 0.5)
+    release, calls = threading.Event(), []
+    real = app_module.evaluate
+
+    def first_one_hangs(ledger, project, controls, *a, **k):
+        calls.append(project)
+        if len(calls) == 1:
+            release.wait(60)
+        return real(ledger, project, controls, *a, **k)
+
+    monkeypatch.setattr(app_module, "evaluate", first_one_hangs)
+    out = []
+    try:
+        t = threading.Thread(target=lambda: out.append(client.get("/v1/summary", headers=bearer(token))),
+                             daemon=True)
+        t.start()
+        t.join(5)
+        assert out, "the caller that started a stuck computation waited for it without a limit"
+        assert out[0].status_code == 503 and out[0].headers["retry-after"] == "5"
+        import time
+
+        time.sleep(0.6)  # past the deadline: the stuck computation is abandoned, a new one may start
+        r = client.get("/v1/summary", headers=bearer(token))
+        assert r.status_code == 200 and r.json()["stale"] is False
+    finally:
+        release.set()
+    assert calls[1:] == ["api", "web"]
 
 
 def test_an_unauthenticated_call_does_no_ledger_work(summary, monkeypatch):
