@@ -108,38 +108,110 @@ def test_rapid_summary_calls_evaluate_the_controls_once(summary, monkeypatch):
     assert all(b == bodies[0] for b in bodies)
 
 
-def test_concurrent_summary_calls_share_one_computation(summary, monkeypatch):
+def blocking_evaluate(monkeypatch):
+    """An evaluation that waits until released, standing in for a slow one over a large ledger."""
+    import threading
+
+    calls, entered, release = [], threading.Event(), threading.Event()
+    real = app_module.evaluate
+
+    def slow(ledger, project, controls, *a, **k):
+        calls.append(project)
+        entered.set()
+        release.wait(60)
+        return real(ledger, project, controls, *a, **k)
+
+    monkeypatch.setattr(app_module, "evaluate", slow)
+    return calls, entered, release
+
+
+def wait_for(predicate, timeout=10.0):
+    import time
+
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.02)
+    return True
+
+
+def test_concurrent_first_calls_run_one_computation_and_never_wait_for_it(summary, monkeypatch):
     import threading
 
     client, token, _server = summary
-    calls = counting_evaluate(monkeypatch)
-    results, start = [], threading.Barrier(8)
-
-    def call():
-        start.wait()
-        results.append(client.get("/v1/summary", headers=bearer(token)).status_code)
-
-    threads = [threading.Thread(target=call) for _ in range(8)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(30)
-    assert results == [200] * 8
+    calls, entered, release = blocking_evaluate(monkeypatch)
+    starter = []
+    t = threading.Thread(target=lambda: starter.append(client.get("/v1/summary", headers=bearer(token))))
+    t.start()
+    assert entered.wait(10)
+    try:
+        for _ in range(5):  # while it computes, with no earlier result: 503 at once, never a wait
+            r = client.get("/v1/summary", headers=bearer(token))
+            assert r.status_code == 503 and int(r.headers["retry-after"]) > 0
+    finally:
+        release.set()
+    t.join(30)
+    assert starter[0].status_code == 200
     assert sorted(calls) == ["api", "web"]
 
 
-def test_the_summary_is_computed_again_once_the_cache_expires(summary, monkeypatch):
+def test_a_slow_summary_does_not_starve_readyz_or_ingest(summary, monkeypatch):
+    """More concurrent summary calls than the server has worker threads (40), while one evaluation is slow."""
+    import threading
+    import uuid
+
+    client, token, server = summary
+    calls, entered, release = blocking_evaluate(monkeypatch)
+    results = []
+
+    def call():
+        results.append(client.get("/v1/summary", headers=bearer(token)).status_code)
+
+    callers = [threading.Thread(target=call, daemon=True) for _ in range(60)]
+    try:
+        for c in callers:
+            c.start()
+        assert entered.wait(10)
+        answered = {}
+
+        def probe():
+            answered["readyz"] = client.get("/readyz").status_code
+            answered["ingest"] = client.post(
+                "/v1/projects/api/records", headers=bearer(server.token),
+                json={"type": "log", "idempotency_key": uuid.uuid4().hex, "attrs": {"message": "m"}}).status_code
+
+        p = threading.Thread(target=probe, daemon=True)
+        p.start()
+        p.join(5)
+        assert answered == {"readyz": 200, "ingest": 201}, "the summary held the server's workers"
+    finally:
+        release.set()
+        for c in callers:
+            c.join(60)
+    assert sorted(calls) == ["api", "web"]  # exactly one computation
+    assert set(results) <= {200, 503} and results.count(200) >= 1
+
+
+def test_an_expired_summary_is_served_stale_while_one_refresh_runs(summary, monkeypatch):
     client, token, _server = summary
-    calls = counting_evaluate(monkeypatch)
     now = [1000.0]
     monkeypatch.setattr(app_module, "_monotonic", lambda: now[0])
-    client.get("/v1/summary", headers=bearer(token))
+    first = client.get("/v1/summary", headers=bearer(token)).json()
+    calls, entered, release = blocking_evaluate(monkeypatch)
     now[0] += 29
-    client.get("/v1/summary", headers=bearer(token))
-    assert len(calls) == 2
+    assert client.get("/v1/summary", headers=bearer(token)).json() == first and calls == []  # still fresh
     now[0] += 2  # 31 s after the first computation
-    client.get("/v1/summary", headers=bearer(token))
-    assert len(calls) == 4
+    try:
+        for _ in range(3):
+            r = client.get("/v1/summary", headers=bearer(token))
+            assert r.status_code == 200 and r.json() == first  # the previous result, at once
+        assert entered.wait(10)
+    finally:
+        release.set()
+    assert wait_for(lambda: len(calls) == 2)
+    assert wait_for(lambda: client.get("/v1/summary", headers=bearer(token)).json()["as_of"] != first["as_of"])
+    assert sorted(calls) == ["api", "web"]  # one refresh, not one per call
 
 
 def test_an_unauthenticated_call_does_no_ledger_work(summary, monkeypatch):
