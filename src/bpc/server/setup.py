@@ -74,17 +74,61 @@ def totp_matches(secret: bytes, verifier: Any) -> bool:
     return hmac.compare_digest(hmac.new(salt, secret, hashlib.sha256).digest(), want)
 
 
+def recovery(data_dir: Path) -> str:
+    return (f"restore {INIT_RECORD_NAME} from a backup of {data_dir}, or start over: remove {data_dir} "
+            "(or empty it) and run init again")
+
+
 def read_init_record(data_dir: Path) -> dict[str, Any] | None:
     path = data_dir / INIT_RECORD_NAME
     try:
         body = json.loads(path.read_text())
     except FileNotFoundError:
         return None
-    except (OSError, ValueError) as exc:
-        raise SetupError(f"cannot read the init record {path}: {exc}") from None
+    except (OSError, ValueError):
+        raise SetupError(f"the init record {path} cannot be read; {recovery(data_dir)}") from None
     if not isinstance(body, dict):
-        raise SetupError(f"{path} is not an init record")
+        raise SetupError(f"the init record {path} is not an init record; {recovery(data_dir)}")
     return body
+
+
+def _is_temporary(name: str) -> bool:
+    return name.startswith(".") and name.endswith(".partial")
+
+
+def later_step_artifacts(cfg: ServerConfig) -> list[str]:
+    """What, besides the init record, is in the data directory: anything a later step makes, or a file init
+    did not make. Only the lock file, an empty keys directory and temporary files may be there before the
+    first step writes a fresh record."""
+    found = []
+    if cfg.data_dir.is_dir():
+        for entry in sorted(os.listdir(cfg.data_dir)):
+            if entry in (INIT_RECORD_NAME, "bpcd.lock", "keys") or _is_temporary(entry):
+                continue
+            found.append(entry)
+    if cfg.keys_dir.is_dir():
+        found += [f"keys/{e}" for e in sorted(os.listdir(cfg.keys_dir)) if not _is_temporary(e)]
+    elif cfg.keys_dir.exists() or cfg.keys_dir.is_symlink():
+        found.append("keys")
+    return found
+
+
+def binding_problem(cfg: ServerConfig, record: dict[str, Any]) -> str | None:
+    """Why the record does not belong to this data directory, or None. The record carries the id of the
+    ledger key from the ledger-key step on; a key whose id differs means the record came from elsewhere."""
+    kid = record.get("ledger_kid")
+    key_there = cfg.ledger_key.exists() or cfg.ledger_key.is_symlink()
+    if kid is None:
+        # Only the ledger key may exist yet: a kill between writing it and recording its id.
+        beyond = [a for a in later_step_artifacts(cfg) if a != f"keys/{cfg.ledger_key.name}"]
+        return f"it names no ledger key, but {', '.join(beyond)} exist" if beyond else None
+    if not key_there:
+        return "it names a ledger key that is missing"
+    try:
+        actual = FileSigner.load(cfg.ledger_key).kid
+    except KeyringError as exc:
+        return f"the ledger key cannot be loaded ({exc})"
+    return None if hmac.compare_digest(str(kid), actual) else "it names another ledger key"
 
 
 def credential_differences(record: dict[str, Any], password: str, totp_secret: bytes | None) -> list[str]:
@@ -119,18 +163,31 @@ def _step_settings(req: InitRequest) -> None:
     path = req.cfg.data_dir / INIT_RECORD_NAME
     have = read_init_record(req.cfg.data_dir)
     if have is None:
+        # A fresh record only on an empty data directory: otherwise deleting the record would let a rerun
+        # finish someone's setup with other settings and credentials.
+        artifacts = later_step_artifacts(req.cfg)
+        if artifacts:
+            raise SetupError(f"the init record {path} is missing but {', '.join(artifacts)} exist; "
+                             f"{recovery(req.cfg.data_dir)}")
         if req.totp_secret is None:
             raise SetupError(f"{path} is missing, so the interrupted setup cannot be resumed; give an "
                              "authenticator secret")
         write_new_file(path, _encode(_record(req, hash_password(req.password))), mode=0o600)
         return
+    problem = binding_problem(req.cfg, have)
+    if problem:
+        raise SetupError(f"the init record {path} does not belong to this setup: {problem}; "
+                         f"{recovery(req.cfg.data_dir)}")
     old, new = _flat(have), _flat(_record(req, ""))
     differ = sorted(k for k in old.keys() | new.keys() if old.get(k) != new.get(k))
     if differ:
         raise SetupError(f"an interrupted setup in {req.cfg.data_dir} was started with other settings "
                          f"({', '.join(differ)}); rerun it with the settings it started with")
     if req.renew_credentials:
-        replace_file(path, _encode(_record(req, hash_password(req.password))), mode=0o600)
+        renewed = _record(req, hash_password(req.password))
+        if "ledger_kid" in have:
+            renewed["ledger_kid"] = have["ledger_kid"]
+        replace_file(path, _encode(renewed), mode=0o600)
         return
     differ = credential_differences(have, req.password, req.totp_secret)
     if differ:
@@ -139,7 +196,16 @@ def _step_settings(req: InitRequest) -> None:
 
 
 def _step_ledger_key(req: InitRequest) -> None:
-    FileSigner.load_or_create(req.cfg.ledger_key)
+    signer = FileSigner.load_or_create(req.cfg.ledger_key)
+    record = read_init_record(req.cfg.data_dir)
+    if record is None:
+        raise SetupError(f"the init record {req.cfg.data_dir / INIT_RECORD_NAME} is missing; "
+                         f"{recovery(req.cfg.data_dir)}")
+    if record.get("ledger_kid") is None:  # bind the record to this data directory's ledger key
+        record["ledger_kid"] = signer.kid
+        replace_file(req.cfg.data_dir / INIT_RECORD_NAME, _encode(record), mode=0o600)
+    elif not hmac.compare_digest(str(record["ledger_kid"]), signer.kid):
+        raise SetupError(f"the init record names another ledger key; {recovery(req.cfg.data_dir)}")
 
 
 def _step_seal(req: InitRequest) -> None:

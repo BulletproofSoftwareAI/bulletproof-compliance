@@ -54,7 +54,7 @@ from .config import CONFIG_NAME, ConfigError, ServerConfig, SingleProcessError
 from .retention import run_retention
 from .secretfile import (TOTP_ENCODINGS, read_password_file, read_token_file, read_totp_secret_file,
                          write_token_file)
-from .setup import (INIT_RECORD_NAME, MIN_PASSWORD, InitRequest, SetupError, credential_differences,
+from .setup import (INIT_RECORD_NAME, MIN_PASSWORD, InitRequest, SetupError, binding_problem, credential_differences,
                     finished_setup_differences, interrupted_admin_exists, read_init_record, remove_leftovers,
                     run_init, setup_problems)
 from .store import ROLES, Store, StoreError
@@ -324,6 +324,10 @@ def _init_finished_already(cfg: ServerConfig, args: argparse.Namespace, password
     if record is None:
         raise CliError(f"{cfg.data_dir} has no {INIT_RECORD_NAME}, so the credential files cannot be checked "
                        "against the setup; init does not change a finished setup")
+    problem = binding_problem(cfg, record)
+    if problem:
+        raise CliError(f"the init record {cfg.data_dir / INIT_RECORD_NAME} does not belong to this setup: "
+                       f"{problem}; init does not change a finished setup")
     if str(record.get("admin_email", "")).lower() != args.admin_email.lower() and "admin_email" not in differ:
         differ.append("admin_email")
     differ += credential_differences(record, password, secret)
