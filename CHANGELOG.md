@@ -3,6 +3,74 @@
 All notable changes to bulletproof-compliance. Versions follow [PEP 440](https://peps.python.org/pep-0440/)
 (`pyproject.toml` is the version source).
 
+## Unreleased
+
+Running bpcd inside a container platform that sets it up without a terminal, may kill the setup at
+any point, has no internet access and shows bpcd on a dashboard. Every addition is opt-in: a
+deployment that uses none of the new flags or settings behaves as before.
+
+### Added
+
+- **`bpcd init` from files.** `--admin-password-file FILE` and `--totp-secret-file FILE` (always
+  together) take the admin password and authenticator secret from files, so init asks the terminal
+  nothing and prints no secret. The password file is one UTF-8 line (one trailing newline is
+  removed), at least 12 characters. The TOTP file is the raw secret encoded on one line, 16 to 64
+  bytes decoded: `--totp-secret-encoding base32` (the default, as in an `otpauth://` URI,
+  case-insensitive, `=` optional) or `base64url` (unpadded). Errors name the file, never its content.
+- **`bpcd init` finishes an interrupted setup.** Init runs in steps (settings, ledger key, seal,
+  admin, finish); a rerun after a kill at any point completes the setup. Keys, the seal certificate
+  and the settings are written under a temporary 0600 name, synced and then linked (never
+  overwriting) or renamed into place, so a kill leaves whole files only. An unfinished setup keeps
+  its settings in `bpcd.init.json` (no secrets); a rerun with other settings, or with a password or
+  TOTP secret that does not match the admin an interrupted run already created, is refused.
+  `bpcd.json` is still written last. An interrupted interactive setup is finished by typing the admin
+  password again; the authenticator enrolled in the first run is kept.
+- **Unattended reruns are no-ops.** With the two files, init on a finished setup exits 0 and changes
+  nothing when origin, org, public URL and admin email match (and `tsa_url` and
+  `summary_token_file`, when their flags are given). Any other value exits 1 naming the settings.
+- **`bpcd init --check`** reads only and exits 0 only when the setup is finished: `bpcd.json` loads,
+  the ledger key and the seal key and certificate are present, private and match, and an enabled
+  admin exists. Otherwise it lists what is missing and exits 1.
+- **`bpcd init --no-timestamping`** writes `tsa_url: ""` (which already turned RFC 3161 timestamps
+  off): the checkpoint job then makes no outbound request and logs nothing.
+- **Ingest tokens from files.** `bpcd token generate --out FILE [--kind ingest|summary]
+  [--if-missing]` writes one new token (no newline) to a new 0600 file and prints none; it needs no
+  data directory and never overwrites (`--if-missing` keeps a file that already holds a valid token).
+  `bpcd token register PROJECT --label LABEL --token-file FILE` registers a `bpci_` token from a
+  file; bpcd keeps only its SHA-256 hash, as for tokens it mints. A rerun is a no-op; a token
+  registered for another project, or revoked, is refused; a file not holding `bpci_` and 43 base64url
+  characters is refused naming the file, never the value.
+- **`bpcd project add --exist-ok`** exits 0 when the project already exists with the same name and
+  repositories, and names what differs otherwise.
+- **`GET /readyz`**, a health check that reads the ledger. It takes no credential and names no
+  project. 200: `{"ok": true, "origin", "ledger": "readable", "checkpoint": null | {"size",
+  "signature": "valid"}, "timestamping": "on" | "off"}`. 503: `{"ok": false, "ledger": "unreadable"}`
+  when the ledger cannot be read, or `"signature": "invalid"` when the newest global checkpoint does
+  not verify against the ledger's keys.
+- **A read-only summary credential and `GET /v1/summary`.** `summary_token_file` in `bpcd.json`
+  (default `""`, off; set with `bpcd init --summary-token-file FILE`) names a file holding a `bpcr_`
+  token. The server reads it at start and keeps only its hash; a missing or malformed file stops the
+  server. With `Authorization: Bearer bpcr_…`, `GET /v1/summary` returns, per project and in total,
+  the record count, the open gates and the controls by status as evaluated now (`total`,
+  `with_current_evidence` (the satisfied ones), `satisfied`, `risk_accepted`, `stale`, `failing`,
+  `no_population`). The token is compared in constant time on hashes and never logged. Every other
+  route treats it as no credential, so it can write nothing.
+
+### Changes to existing behaviour
+
+- `bpcd init` without the files no longer asks for a password and an authenticator code before
+  saying that the data directory is already initialised; it says so first.
+- `bpcd.json` is written atomically, and has the new `summary_token_file` setting. An older bpcd
+  refuses a `bpcd.json` that has it (unknown setting).
+- The ledger key and the seal are created through a temporary file and a hard link, so the data
+  directory must be on a file system that supports hard links (any local one, and Docker volumes).
+
+### Development
+
+- `tests/client/test_local_test_run.py` pins that a test run on a machine without GitHub Actions is
+  recorded as declared `evidence` with the JUnit file as payload (`bpc evidence add junit.xml --name
+  pytest --attr source=local --attr format=junit`), never as a `test_run`.
+
 ## 0.1.0.dev10 — 2026-11-14 Low-findings fixes: sign-in lockout limits, public endpoints list no projects, git ref reading confined
 
 After the release (2026-11-14): the setup instructions now pin v0.1.0.dev10. `src/bpc/release.py`, the README install line and Action reference, and `action/witness/witness-workflow.yml` name commit `6226b681bbda439ebfb5640f2f0af29d278adadb` (the commit tag v0.1.0.dev10 peels to). The text below that says the pins still name v0.1.0.dev9 describes the tagged tree itself.

@@ -36,6 +36,45 @@ BPC_GITHUB_TOKEN=<read-only token from your secrets manager> docker compose up -
 Open `https://compliance.acme.com/` and sign in. As admin, **Connect a project** in the top bar
 mints an ingest token and shows the commands and workflow YAML for that project.
 
+## Unattended setup
+
+A platform that starts bpcd without a terminal (and may stop it at any moment) runs the same
+commands on every start. Each one is safe to repeat and safe to kill:
+
+```bash
+bpcd token generate --out /run/bpcd/ingest-token --if-missing              # bpci_ token, 0600
+bpcd token generate --kind summary --out /run/bpcd/summary-token --if-missing   # optional, bpcr_
+bpcd --data-dir /data init --origin compliance.acme.com/acme --org "Acme Ltd" \
+     --public-url https://compliance.acme.com --admin-email you@acme.com \
+     --admin-password-file /run/secrets/admin-password --totp-secret-file /run/secrets/admin-totp \
+     --no-timestamping --summary-token-file /run/bpcd/summary-token
+bpcd --data-dir /data project add default --name "Default project" --exist-ok
+bpcd --data-dir /data token register default --label platform --token-file /run/bpcd/ingest-token
+bpcd --data-dir /data init --check        # exit 0: the setup is finished
+```
+
+- **The files.** The password file holds the password on one UTF-8 line (one trailing newline is
+  removed; at least 12 characters). The TOTP secret file holds the raw RFC 6238 secret on one line,
+  16 to 64 bytes once decoded, as base32 (the default: what an `otpauth://` URI carries,
+  case-insensitive, `=` padding optional) or, with `--totp-secret-encoding base64url`, as unpadded
+  base64url (43 characters for 32 bytes). A token file holds one token as bpcd mints it: `bpci_`
+  (ingest) or `bpcr_` (summary), then 43 base64url characters, optionally one trailing newline.
+  Errors name the file and never print its content. bpcd prints no secret.
+- **A killed init.** Rerun the same command. It finishes the setup: keys and the seal made before the
+  kill are kept, and files are only ever whole. A rerun with different settings, or with a password
+  or TOTP secret that does not match the admin the killed run created, is refused.
+- **A finished setup.** The same init command exits 0 and changes nothing. A different origin, org,
+  public URL or admin email (or `tsa_url` / `summary_token_file` when their flags are given) exits 1
+  naming the setting: init never changes a finished setup.
+- **Timestamping.** `--no-timestamping` writes `tsa_url: ""`, so bpcd makes no request to a TSA. Set
+  it when the container has no internet access; otherwise each checkpoint run logs a failed request.
+- **The summary credential.** With `summary_token_file` set, `GET /v1/summary` with
+  `Authorization: Bearer <the bpcr_ token>` returns every project's record count, open gates and
+  controls by status. The token opens nothing else and writes nothing. bpcd reads the file when it
+  starts, so restart bpcd after replacing it.
+- **Health.** `GET /readyz` reads the ledger and checks the newest global checkpoint's signature:
+  200 when both work, 503 otherwise. It also reports `"timestamping": "on"` or `"off"`.
+
 ## What the compose file does
 
 - **TLS and client addresses.** Caddy terminates TLS. bpcd runs with
