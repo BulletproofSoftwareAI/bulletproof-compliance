@@ -15,6 +15,7 @@ import fcntl
 import json
 import logging
 import os
+import sqlite3
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,7 +27,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..controls.engine import ControlSet, default_controls, evaluate, load_controls, requirement_status
 from ..controls.frameworks import FRAMEWORKS
-from ..core.ledger import IdempotencyConflict, Ledger
+from ..core.ledger import IdempotencyConflict, Ledger, LedgerError
 from ..core.signing import FileSigner, Signer, public_jwk
 from ..core.merkle import consistency_proof
 from ..docs.issue import Seal, issued_documents, output_path
@@ -34,6 +35,7 @@ from .config import ServerConfig, SingleProcessError
 from .github import GitHubSync, SyncReport
 from .headers import SecurityHeadersMiddleware
 from .auth import hash_token
+from .integrity import checkpoint_signature_ok
 from .oidc import GitHubOidc, OidcError, ci_attrs, policy_problem
 from .ratelimit import Throttle, TokenBucket, retry_after_header
 from .retention import RetentionReport, run_retention
@@ -353,6 +355,27 @@ def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_clie
     def healthz(request: Request) -> dict[str, Any]:
         svc = svc_of(request)
         return {"ok": True, "origin": svc.cfg.origin}
+
+    @app.get("/readyz")
+    def readyz(request: Request) -> JSONResponse:
+        """Health that reads the ledger: its metadata and the newest global checkpoint, whose signature is
+        checked. 503 if either fails. No credential, so nothing about projects (the global checkpoint size is
+        public in /v1/checkpoints/latest already)."""
+        svc = svc_of(request)
+        try:
+            if svc.ledger.meta().get("origin") != svc.cfg.origin:
+                raise LedgerError("the ledger's origin is not the configured one")
+            cp = latest_global(svc.ledger)
+        except (sqlite3.Error, LedgerError) as exc:
+            log.warning("readiness: the ledger cannot be read (%s)", type(exc).__name__)
+            return JSONResponse({"ok": False, "ledger": "unreadable"}, status_code=503)
+        checkpoint = None
+        if cp is not None:
+            checkpoint = {"size": cp["size"],
+                          "signature": "valid" if checkpoint_signature_ok(svc.ledger, cp) else "invalid"}
+        ok = checkpoint is None or checkpoint["signature"] == "valid"
+        return JSONResponse({"ok": ok, "origin": svc.cfg.origin, "ledger": "readable", "checkpoint": checkpoint},
+                            status_code=200 if ok else 503)
 
     @app.get("/.well-known/jwks.json")
     def jwks(request: Request) -> dict[str, Any]:
