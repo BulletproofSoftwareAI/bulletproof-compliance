@@ -21,6 +21,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import sqlite3
 import stat
@@ -92,25 +93,38 @@ def read_init_record(data_dir: Path) -> dict[str, Any] | None:
     return body
 
 
-def _is_temporary(name: str) -> bool:
-    return name.startswith(".") and name.endswith(".partial")
+_MKSTEMP_PART = "[a-z0-9_]{8}"  # tempfile's random part: 8 of abcdefghijklmnopqrstuvwxyz0123456789_
+
+
+def _is_own_temporary(directory: Path, name: str, targets: tuple[str, ...]) -> bool:
+    """A regular file named exactly as bpcd's temporary writer names one for a file init writes here."""
+    pattern = "|".join(re.escape(t) for t in targets)
+    if not re.fullmatch(rf"\.(?:{pattern})\.{_MKSTEMP_PART}\.partial", name):
+        return False
+    try:
+        return stat.S_ISREG(os.lstat(directory / name).st_mode)
+    except FileNotFoundError:
+        return True  # removed meanwhile: nothing there
 
 
 def later_step_artifacts(cfg: ServerConfig) -> list[str]:
     """What, besides the init record, is in the data directory: anything a later step makes, or a file init
-    did not make. Only the lock file, an empty keys directory and temporary files may be there before the
-    first step writes a fresh record."""
+    did not make. Only the lock file, an empty keys directory and bpcd's own temporary files may be there
+    before the first step writes a fresh record."""
     found = []
+    top = (CONFIG_NAME, INIT_RECORD_NAME)
+    keys = (cfg.ledger_key.name, cfg.seal_key.name, cfg.seal_cert.name)
     if cfg.data_dir.is_dir():
         for entry in sorted(os.listdir(cfg.data_dir)):
-            if entry in (INIT_RECORD_NAME, "bpcd.lock", "keys") or _is_temporary(entry):
+            if entry in (INIT_RECORD_NAME, "bpcd.lock") or _is_own_temporary(cfg.data_dir, entry, top):
+                continue
+            if entry == "keys" and cfg.keys_dir.is_dir() and not cfg.keys_dir.is_symlink():
                 continue
             found.append(entry)
-    if cfg.keys_dir.is_dir():
-        found += [f"keys/{e}" for e in sorted(os.listdir(cfg.keys_dir)) if not _is_temporary(e)]
-    elif cfg.keys_dir.exists() or cfg.keys_dir.is_symlink():
-        found.append("keys")
-    return found
+    if cfg.keys_dir.is_dir() and not cfg.keys_dir.is_symlink():
+        found += [f"keys/{e}" for e in sorted(os.listdir(cfg.keys_dir))
+                  if not _is_own_temporary(cfg.keys_dir, e, keys)]
+    return found  # a keys entry that is not a real directory was listed above
 
 
 def binding_problem(cfg: ServerConfig, record: dict[str, Any]) -> str | None:
