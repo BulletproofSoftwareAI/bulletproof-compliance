@@ -18,6 +18,7 @@ import json
 import os
 import re
 import stat
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -124,32 +125,57 @@ class FileSigner(_KeySigner):
         return cls(key)
 
 
-def partial_path(path: Path) -> Path:
-    """The temporary name write_new_file uses for `path` while the content is not yet whole."""
-    return path.with_name(f".{path.name}.partial")
+def temporary_glob(path: Path) -> str:
+    """The glob that matches the temporary files written for `path` (for removing a crash's leftovers)."""
+    return f".{path.name}.*.partial"
+
+
+def _write_temporary(path: Path, data: bytes, mode: int) -> Path:
+    """Write and sync `data` to a new temporary file next to `path` and return its name.
+
+    mkstemp gives it an unpredictable name and creates it with O_EXCL (so it never follows or reuses
+    anything already there) and mode 0600; `mode` is applied with fchmod before any byte is written.
+    """
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".partial")
+    try:
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(name)
+        raise
+    return Path(name)
 
 
 def write_new_file(path: Path | str, data: bytes, *, mode: int = 0o600) -> None:
     """Create `path` holding `data`, or raise FileExistsError if it exists. Never overwrites.
 
-    The data is written and synced under a temporary name (created with `mode`, so a key is never
-    readable by others, not even half-written), then hard-linked to `path`: a crash leaves either no
-    file at `path` or the whole file. A temporary file a crash left behind is replaced by the next call.
+    The data is written and synced under a new temporary name (see _write_temporary), then hard-linked
+    to `path`: a crash leaves either no file at `path` or the whole file, never half of one.
     """
     path = Path(path)
-    tmp = partial_path(path)
-    with contextlib.suppress(FileNotFoundError):
-        os.unlink(tmp)
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    tmp = _write_temporary(path, data, mode)
     try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(data)
-            fh.flush()
-            os.fsync(fh.fileno())
         os.link(tmp, path)
     finally:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(tmp)
+    sync_directory(path.parent)
+
+
+def replace_file(path: Path | str, data: bytes, *, mode: int = 0o644) -> None:
+    """Write `path` atomically, replacing what is there: a crash leaves the old file or the new one."""
+    path = Path(path)
+    tmp = _write_temporary(path, data, mode)
+    try:
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp)
+        raise
     sync_directory(path.parent)
 
 

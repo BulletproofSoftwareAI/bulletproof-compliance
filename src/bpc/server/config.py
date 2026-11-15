@@ -12,7 +12,7 @@ import os
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
-from ..core.signing import partial_path, sync_directory
+from ..core.signing import replace_file
 from ..core.urls import is_secure_server_url
 
 CONFIG_NAME = "bpcd.json"
@@ -117,14 +117,7 @@ class ServerConfig:
         """Write bpcd.json atomically: a crash leaves the old file or the new one, never half of one."""
         self.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         path = self.data_dir / CONFIG_NAME
-        tmp = partial_path(path)
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(json.dumps(self.settings(), indent=2, sort_keys=True) + "\n")
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, path)
-        sync_directory(self.data_dir)
+        replace_file(path, (json.dumps(self.settings(), indent=2, sort_keys=True) + "\n").encode("utf-8"), mode=0o644)
         return path
 
     @classmethod

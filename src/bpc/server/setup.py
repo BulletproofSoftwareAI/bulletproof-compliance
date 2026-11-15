@@ -16,6 +16,7 @@ import hmac
 import json
 import os
 import sqlite3
+import stat
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,7 +24,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from ..core.signing import FileSigner, KeyringError, write_new_file
+from ..core.signing import FileSigner, KeyringError, temporary_glob, write_new_file
 from ..docs.seal import SealError, check_key_permissions, ensure_seal, load_certificate, seal_matches
 from .auth import check_password, hash_password
 from .config import CONFIG_NAME, ConfigError, ServerConfig
@@ -211,8 +212,11 @@ def remove_leftovers(cfg: ServerConfig) -> None:
     """Remove what a setup killed after writing bpcd.json can leave: its settings file and temporary files."""
     with contextlib.suppress(FileNotFoundError):
         (cfg.data_dir / PENDING_NAME).unlink()
-    for directory in (cfg.data_dir, cfg.keys_dir):
-        if directory.is_dir():
-            for stale in directory.glob(".*.partial"):
-                with contextlib.suppress(FileNotFoundError):
+    targets = (cfg.data_dir / CONFIG_NAME, cfg.data_dir / PENDING_NAME, cfg.ledger_key, cfg.seal_key, cfg.seal_cert)
+    for target in targets:
+        if not target.parent.is_dir():
+            continue
+        for stale in target.parent.glob(temporary_glob(target)):  # only temporaries bpcd itself names
+            with contextlib.suppress(FileNotFoundError):
+                if stat.S_ISREG(os.lstat(stale).st_mode):
                     stale.unlink()
