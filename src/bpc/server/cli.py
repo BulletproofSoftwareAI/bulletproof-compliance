@@ -258,7 +258,7 @@ def main(argv: list[str] | None = None) -> int:
 def _token_generate(args: argparse.Namespace) -> int:
     written = write_token_file(args.out, prefix=TOKEN_KINDS[args.kind], if_missing=args.if_missing)
     print(f"Wrote a new {args.kind} token to {args.out}" if written
-          else f"{args.out} already holds a {args.kind} token; kept")
+          else f"{args.out} already holds a valid {args.kind} token; kept")
     return 0
 
 
