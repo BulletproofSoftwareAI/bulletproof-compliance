@@ -334,7 +334,7 @@ def test_a_setup_killed_between_any_two_steps_is_finished_by_the_same_command(tm
     assert main(args) == 0  # and once finished, a rerun is a no-op
 
 
-@pytest.mark.parametrize("point", ["link:1", "link:2", "link:3", "link:4", "replace:1"])
+@pytest.mark.parametrize("point", ["link:1", "link:2", "link:3", "link:4", "replace:1", "replace:2"])
 def test_a_setup_killed_in_the_middle_of_writing_a_file_leaves_no_half_file(tmp_path, files, point):
     pw, totp = files
     d = tmp_path / "d"
@@ -441,6 +441,110 @@ def test_a_password_changed_after_setup_does_not_break_the_unchanged_rerun(tmp_p
     con.commit()
     con.close()
     assert main(init_args(d, pw, totp)) == 0
+
+
+# ── re-review: the init record cannot be removed, corrupted or swapped ──────
+
+
+def everything(d: Path) -> dict[str, bytes]:
+    """Every file under the data directory with its bytes (the lock file only holds the last pid)."""
+    return {str(p.relative_to(d)): p.read_bytes() for p in sorted(d.rglob("*"))
+            if p.is_file() and p.name != "bpcd.lock"}
+
+
+def stop_after(tmp_path, d, pw, totp, step):
+    args = init_args(d, pw, totp)
+    if step == "finish":
+        init_in_subprocess(args)
+    else:
+        run_killed(tmp_path, KILLER, f"after:{step}", args)
+
+
+@pytest.mark.parametrize("step", ["ledger-key", "seal", "admin", "finish"])
+@pytest.mark.parametrize("files_used", ["same", "different"])
+def test_a_deleted_init_record_is_refused_once_a_later_step_left_anything(tmp_path, files, capsys, step, files_used):
+    pw, totp = files
+    d = tmp_path / "d"
+    stop_after(tmp_path, d, pw, totp, step)
+    (d / setup.INIT_RECORD_NAME).unlink()
+    if files_used == "different":
+        write_other(pw, "a different long password")
+        write_other(totp, other_totp())
+    before = everything(d)
+    capsys.readouterr()
+    assert main(init_args(d, pw, totp)) == 1
+    err = capsys.readouterr().err
+    assert setup.INIT_RECORD_NAME in err
+    if step != "finish":
+        assert "restore" in err and "start over" in err
+    assert everything(d) == before
+
+
+def test_a_record_deleted_right_after_the_first_step_leaves_nothing_to_protect(tmp_path, files):
+    """After only the settings step the data directory holds no key, seal or admin: a fresh start is fine."""
+    pw, totp = files
+    d = tmp_path / "d"
+    run_killed(tmp_path, KILLER, "after:settings", init_args(d, pw, totp))
+    (d / setup.INIT_RECORD_NAME).unlink()
+    write_other(pw, "a different long password")
+    assert main(init_args(d, pw, totp)) == 0
+    assert check_password("a different long password", admin_row(d)["password_hash"])
+
+
+@pytest.mark.parametrize("step", ["ledger-key", "seal", "admin"])
+def test_an_unreadable_init_record_is_refused_naming_the_recovery(tmp_path, files, capsys, step):
+    pw, totp = files
+    d = tmp_path / "d"
+    run_killed(tmp_path, KILLER, f"after:{step}", init_args(d, pw, totp))
+    (d / setup.INIT_RECORD_NAME).write_text("{not json")
+    before = everything(d)
+    capsys.readouterr()
+    assert main(init_args(d, pw, totp)) == 1
+    err = capsys.readouterr().err
+    assert setup.INIT_RECORD_NAME in err and "restore" in err and "start over" in err
+    assert everything(d) == before
+
+
+def test_an_unknown_file_in_the_data_directory_blocks_a_fresh_record(tmp_path, files, capsys):
+    pw, totp = files
+    d = tmp_path / "d"
+    d.mkdir(mode=0o700)
+    (d / "ledger.sqlite").write_bytes(b"someone else's ledger")
+    capsys.readouterr()
+    assert main(init_args(d, pw, totp)) == 1
+    assert "ledger.sqlite" in capsys.readouterr().err
+    assert not (d / setup.INIT_RECORD_NAME).exists()
+
+
+@pytest.mark.parametrize("stop", ["seal", "finish"])
+def test_a_record_from_another_data_directory_is_refused(tmp_path, files, capsys, stop):
+    """Both setups use the same settings; only the swapped record and the other setup's files match."""
+    pw, totp = files
+    a, b = tmp_path / "a", tmp_path / "b"
+    b_pw, b_totp = tmp_path / "secrets" / "b-pw", tmp_path / "secrets" / "b-totp"
+    b_pw.write_text("the other setup's password")
+    b_totp.write_text(other_totp())
+    for f in (b_pw, b_totp):
+        os.chmod(f, 0o600)
+    stop_after(tmp_path, a, pw, totp, stop)
+    stop_after(tmp_path, b, b_pw, b_totp, stop)
+    (a / setup.INIT_RECORD_NAME).write_bytes((b / setup.INIT_RECORD_NAME).read_bytes())
+    before = everything(a)
+    capsys.readouterr()
+    assert main(init_args(a, b_pw, b_totp)) == 1
+    err = capsys.readouterr().err
+    assert setup.INIT_RECORD_NAME in err and "ledger key" in err
+    assert everything(a) == before
+
+
+def test_the_record_carries_the_ledger_key_id(tmp_path, files):
+    pw, totp = files
+    d = tmp_path / "d"
+    assert main(init_args(d, pw, totp)) == 0
+    import json
+
+    record = json.loads((d / setup.INIT_RECORD_NAME).read_text())
+    assert record["ledger_kid"] == FileSigner.load(ServerConfig.load(d).ledger_key).kid
 
 
 # ── the interactive path keeps working, and resumes too ──────────────────────
