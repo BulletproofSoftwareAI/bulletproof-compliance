@@ -60,18 +60,33 @@ bpcd --data-dir /data init --check        # exit 0: the setup is finished
   base64url (43 characters for 32 bytes). A token file holds one token as bpcd mints it: `bpci_`
   (ingest) or `bpcr_` (summary), then 43 base64url characters, optionally one trailing newline.
   Errors name the file and never print its content. bpcd prints no secret.
+- **File permissions.** Every one of these files is opened once, never through a symbolic link (give
+  the file itself, not a link to it), and must be a regular file of at most 4096 bytes whose mode gives
+  others no access and the group no write: `mode & 0o027` must be 0. So 0600, 0400, 0640 and 0440 are
+  accepted, and 0644 is refused. Ownership is not checked, because a platform's secrets usually belong
+  to another uid and reach bpcd through a group (0440 in a 0750 directory). `bpcd token generate`
+  writes 0600, and `--if-missing` applies the same rule to a file it would keep.
+- **The init record.** `bpcd.init.json` (0600, in the data directory) is written by the first step
+  and kept: the settings, the admin email, the admin password's scrypt hash and a salted HMAC of the
+  TOTP secret, never a secret itself. Reruns compare the settings and both credential files with it.
 - **A killed init.** Rerun the same command. It finishes the setup: keys and the seal made before the
-  kill are kept, and files are only ever whole. A rerun with different settings, or with a password
-  or TOTP secret that does not match the admin the killed run created, is refused.
+  kill are kept, and files are only ever whole. A rerun with different settings, or a different
+  password or TOTP file, is refused naming the setting.
 - **A finished setup.** The same init command exits 0 and changes nothing. A different origin, org,
-  public URL or admin email (or `tsa_url` / `summary_token_file` when their flags are given) exits 1
-  naming the setting: init never changes a finished setup.
+  public URL, admin email, password file or TOTP file (or `tsa_url` / `summary_token_file` when their
+  flags are given) exits 1 naming the setting: init never changes a finished setup. The files are
+  compared with the init record, not with the admin's current account, so a password changed later
+  does not make the unchanged command fail (and the command never resets it).
+- **`init --check`** writes nothing, not even SQLite's `-shm` and `-wal` files, and works on a
+  read-only data directory.
 - **Timestamping.** `--no-timestamping` writes `tsa_url: ""`, so bpcd makes no request to a TSA. Set
   it when the container has no internet access; otherwise each checkpoint run logs a failed request.
 - **The summary credential.** With `summary_token_file` set, `GET /v1/summary` with
   `Authorization: Bearer <the bpcr_ token>` returns every project's record count, open gates and
   controls by status. The token opens nothing else and writes nothing. bpcd reads the file when it
-  starts, so restart bpcd after replacing it.
+  starts, so restart bpcd after replacing it. The summary is computed at most once per
+  `summary_cache_seconds` (in `bpcd.json`, default 30; 0 computes it on every request) and by one
+  request at a time; requests that arrive meanwhile wait for that result and share it.
 - **Health.** `GET /readyz` reads the ledger and checks the newest global checkpoint's signature:
   200 when both work, 503 otherwise. It also reports `"timestamping": "on"` or `"off"`.
 

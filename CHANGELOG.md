@@ -17,20 +17,32 @@ deployment that uses none of the new flags or settings behaves as before.
   removed), at least 12 characters. The TOTP file is the raw secret encoded on one line, 16 to 64
   bytes decoded: `--totp-secret-encoding base32` (the default, as in an `otpauth://` URI,
   case-insensitive, `=` optional) or `base64url` (unpadded). Errors name the file, never its content.
+  Every secret file (password, TOTP, ingest token, summary token) is opened once with `O_NOFOLLOW`
+  (a symbolic link is refused), checked on that descriptor (a regular file, at most 4096 bytes) and
+  refused if its mode gives others any access or the group write (`mode & 0o027`); 0600, 0400, 0640
+  and 0440 are accepted. Ownership is not checked: a container platform's secrets belong to another
+  uid and are shared through a group.
 - **`bpcd init` finishes an interrupted setup.** Init runs in steps (settings, ledger key, seal,
-  admin, finish); a rerun after a kill at any point completes the setup. Keys, the seal certificate
-  and the settings are written under a temporary 0600 name, synced and then linked (never
-  overwriting) or renamed into place, so a kill leaves whole files only. An unfinished setup keeps
-  its settings in `bpcd.init.json` (no secrets); a rerun with other settings, or with a password or
-  TOTP secret that does not match the admin an interrupted run already created, is refused.
-  `bpcd.json` is still written last. An interrupted interactive setup is finished by typing the admin
-  password again; the authenticator enrolled in the first run is kept.
+  admin, finish); a rerun after a kill at any point completes the setup. Keys, the seal certificate,
+  the init record and `bpcd.json` are written to a new temporary file with an unpredictable name
+  (`tempfile.mkstemp`: exclusive create, never following an existing entry), synced and then linked
+  (never overwriting) or renamed into place, so a kill leaves whole files only. The first step writes
+  the init record `bpcd.init.json` (0600, kept after the setup): the settings, the admin email, the
+  admin password's scrypt hash (the admin is created with that same hash) and a salted HMAC-SHA256
+  of the TOTP secret, never a secret. A rerun with other settings or another password or TOTP file is
+  refused naming the setting. `bpcd.json` is still written last. An interrupted interactive setup is
+  finished by typing the admin password again (the enrolled authenticator is kept); before any admin
+  exists, a new interactive enrolment replaces the recorded verifiers.
 - **Unattended reruns are no-ops.** With the two files, init on a finished setup exits 0 and changes
-  nothing when origin, org, public URL and admin email match (and `tsa_url` and
-  `summary_token_file`, when their flags are given). Any other value exits 1 naming the settings.
-- **`bpcd init --check`** reads only and exits 0 only when the setup is finished: `bpcd.json` loads,
-  the ledger key and the seal key and certificate are present, private and match, and an enabled
-  admin exists. Otherwise it lists what is missing and exits 1.
+  nothing when origin, org, public URL, admin email and both credential files match the init record
+  (and `tsa_url` and `summary_token_file`, when their flags are given). Any other value exits 1 naming
+  the settings. The files are compared with the init record, not the admin's current account, so a
+  password changed later does not make the unchanged command fail.
+- **`bpcd init --check`** writes nothing and exits 0 only when the setup is finished: `bpcd.json`
+  loads, the ledger key (loaded through one `O_NOFOLLOW` descriptor, never created) and the seal key
+  and certificate are present, private and match, and an enabled admin exists. It opens the store
+  `immutable`, so it creates no SQLite `-shm`/`-wal` file and works on a read-only data directory.
+  Otherwise it lists what is missing and exits 1.
 - **`bpcd init --no-timestamping`** writes `tsa_url: ""` (which already turned RFC 3161 timestamps
   off): the checkpoint job then makes no outbound request and logs nothing.
 - **Ingest tokens from files.** `bpcd token generate --out FILE [--kind ingest|summary]
@@ -54,14 +66,17 @@ deployment that uses none of the new flags or settings behaves as before.
   the record count, the open gates and the controls by status as evaluated now (`total`,
   `with_current_evidence` (the satisfied ones), `satisfied`, `risk_accepted`, `stale`, `failing`,
   `no_population`). The token is compared in constant time on hashes and never logged. Every other
-  route treats it as no credential, so it can write nothing.
+  route treats it as no credential, so it can write nothing. The summary is computed at most once per
+  `summary_cache_seconds` (new setting, default 30; 0 computes it every time) and by one request at a
+  time; concurrent requests wait for and share that result.
+- `/readyz` answers 503 for any ledger read error, including one during the signature check.
 
 ### Changes to existing behaviour
 
 - `bpcd init` without the files no longer asks for a password and an authenticator code before
   saying that the data directory is already initialised; it says so first.
-- `bpcd.json` is written atomically, and has the new `summary_token_file` setting. An older bpcd
-  refuses a `bpcd.json` that has it (unknown setting).
+- `bpcd.json` is written atomically, and has the new `summary_token_file` and `summary_cache_seconds`
+  settings. An older bpcd refuses a `bpcd.json` that has them (unknown settings).
 - The ledger key and the seal are created through a temporary file and a hard link, so the data
   directory must be on a file system that supports hard links (any local one, and Docker volumes).
 
