@@ -85,6 +85,11 @@ class Store:
         if "ci_policy" not in {r["name"] for r in self._con.execute("PRAGMA table_info(projects)")}:
             self._con.execute("ALTER TABLE projects ADD COLUMN ci_policy TEXT NOT NULL DEFAULT '{}'")
 
+    def checkpoint_wal(self) -> None:
+        """Move everything in the write-ahead log into the database file (for readers that cannot use it)."""
+        with self._lock:
+            self._con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
     def _q(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
         with self._lock:
             return self._con.execute(sql, args).fetchall()

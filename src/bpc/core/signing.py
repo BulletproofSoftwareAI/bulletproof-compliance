@@ -103,6 +103,34 @@ class FileSigner(_KeySigner):
     """A PKCS#8 PEM private key on disk, created 0600 and refused if readable by others."""
 
     @classmethod
+    def load(cls, path: Path | str) -> FileSigner:
+        """Load an existing key and never create one: one descriptor, no symlink, private, bounded read."""
+        path = Path(path)
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+        except FileNotFoundError:
+            raise KeyringError(f"{path} is missing") from None
+        except OSError as exc:
+            raise KeyringError(f"cannot open {path}: {exc.strerror or type(exc).__name__}") from None
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise KeyringError(f"{path} is not a regular file")
+            if stat.S_IMODE(st.st_mode) & 0o077:
+                raise KeyringError(f"refusing to use {path}: permissions {oct(stat.S_IMODE(st.st_mode))} allow "
+                                   "group/other access; chmod 600 it")
+            data = os.read(fd, 65536)
+        finally:
+            os.close(fd)
+        try:
+            key = serialization.load_pem_private_key(data, password=None)
+        except ValueError:
+            raise KeyringError(f"{path} does not hold a PEM private key") from None
+        if not isinstance(key, Ed25519PrivateKey):
+            raise KeyringError(f"{path} does not hold an Ed25519 private key")
+        return cls(key)
+
+    @classmethod
     def load_or_create(cls, path: Path | str) -> FileSigner:
         path = Path(path)
         if path.exists():

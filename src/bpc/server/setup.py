@@ -90,6 +90,7 @@ def _step_admin(req: InitRequest) -> None:
         if req.totp_secret is None:
             raise SetupError(f"there is no admin {req.admin_email} to resume with; give an authenticator secret")
         store.add_user(req.admin_email, hash_password(req.password), req.totp_secret, {"admin"})
+        store.checkpoint_wal()  # into the database file, where `init --check` reads it without writing
         return
     same_secret = req.totp_secret is None or hmac.compare_digest(bytes(row["totp_secret"]), req.totp_secret)
     if "admin" not in json.loads(row["roles"]) or not check_password(req.password, row["password_hash"]) \
@@ -136,9 +137,12 @@ def run_init(req: InitRequest) -> None:
 
 
 def _read_only_store(path: Path) -> sqlite3.Connection | None:
+    """The store's database file, opened so that nothing is written: not even the -shm and -wal files a
+    read-only WAL connection creates. `immutable=1` reads the database file only, without the write-ahead
+    log, which is why the admin step moves its row into the file (Store.checkpoint_wal)."""
     if not path.is_file():
         return None
-    return sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    return sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
 
 
 def interrupted_admin_exists(cfg: ServerConfig, email: str) -> bool:
@@ -163,9 +167,7 @@ def setup_problems(data_dir: Path) -> list[str]:
         return [f"configuration: {exc}"]
     problems = []
     try:
-        if not cfg.ledger_key.is_file():
-            raise KeyringError(f"{cfg.ledger_key} is missing")
-        FileSigner.load_or_create(cfg.ledger_key)
+        FileSigner.load(cfg.ledger_key)  # load only: --check never creates a key
     except (KeyringError, OSError, ValueError) as exc:
         problems.append(f"ledger key: {exc}")
     try:
