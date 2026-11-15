@@ -304,7 +304,7 @@ def assert_finished(d: Path) -> None:
     assert load_certificate(cfg.seal_cert).public_key().public_numbers() == key.public_key().public_numbers()
     con = sqlite3.connect(f"file:{cfg.store_db}?mode=ro", uri=True)
     assert con.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 1
-    assert not (d / setup.PENDING_NAME).exists()
+    assert (d / setup.INIT_RECORD_NAME).is_file()  # kept: later reruns compare the credential files with it
     assert not [p.name for p in d.rglob("*") if p.name.endswith(".partial")]
     row = admin_row(d)
     assert check_password(PASSWORD, row["password_hash"]) and bytes(row["totp_secret"]) == SECRET
@@ -366,6 +366,81 @@ def test_a_rerun_with_another_password_does_not_take_over_the_admin_of_a_killed_
     assert main(init_args(d, pw, totp)) == 1
     assert "admin@acme.test" in capsys.readouterr().err
     assert not (d / "bpcd.json").exists()
+
+
+# ── review finding 1: the setup commits to its credentials ───────────────────
+
+
+def write_other(path: Path, text: str) -> None:
+    path.write_text(text)  # an existing 0600 file keeps its mode
+
+
+def other_totp() -> str:
+    return base64.b32encode(bytes(range(100, 120))).decode()
+
+
+@pytest.mark.parametrize("which", ["password", "totp"])
+def test_a_killed_setup_is_not_finished_with_other_credential_files(tmp_path, files, capsys, which):
+    pw, totp = files
+    d = tmp_path / "d"
+    run_killed(tmp_path, KILLER, "after:settings", init_args(d, pw, totp))
+    if which == "password":
+        write_other(pw, "a different long password")
+    else:
+        write_other(totp, other_totp())
+    capsys.readouterr()
+    assert main(init_args(d, pw, totp)) == 1
+    err = capsys.readouterr().err
+    assert ("admin password" if which == "password" else "TOTP secret") in err
+    assert "a different long password" not in err and other_totp() not in err
+    assert not (d / "bpcd.json").exists()
+    assert setup.interrupted_admin_exists(ServerConfig(data_dir=d, origin="x.test/acme", org_name="Acme",
+                                                       public_url="https://x.test"), "admin@acme.test") is False
+
+
+@pytest.mark.parametrize("which", ["password", "totp"])
+def test_a_finished_setup_refuses_other_credential_files(tmp_path, files, capsys, which):
+    pw, totp = files
+    d = tmp_path / "d"
+    assert main(init_args(d, pw, totp)) == 0
+    before = snapshot(d)
+    if which == "password":
+        write_other(pw, "a different long password")
+    else:
+        write_other(totp, other_totp())
+    capsys.readouterr()
+    assert main(init_args(d, pw, totp)) == 1
+    err = capsys.readouterr().err
+    assert ("admin password" if which == "password" else "TOTP secret") in err
+    assert snapshot(d) == before
+
+
+def test_the_init_record_is_kept_private_and_holds_no_secret(tmp_path, files):
+    pw, totp = files
+    d = tmp_path / "d"
+    assert main(init_args(d, pw, totp)) == 0
+    record = d / setup.INIT_RECORD_NAME
+    assert stat.S_IMODE(os.stat(record).st_mode) == 0o600
+    text = record.read_text()
+    assert PASSWORD not in text and totp.read_text().strip() not in text
+    assert base64.b64encode(SECRET).decode() not in text and SECRET.hex() not in text
+    assert '"scrypt$' in text  # the same salted KDF hash the admin record holds
+    assert admin_row(d)["password_hash"] in text
+
+
+def test_a_password_changed_after_setup_does_not_break_the_unchanged_rerun(tmp_path, files):
+    """The rerun compares the files with what init recorded, not with the live admin record."""
+    from bpc.server.auth import hash_password
+
+    pw, totp = files
+    d = tmp_path / "d"
+    assert main(init_args(d, pw, totp)) == 0
+    con = sqlite3.connect(ServerConfig.load(d).store_db)
+    con.execute("UPDATE users SET password_hash = ?, totp_secret = ? WHERE email = ?",
+                (hash_password("changed later in the portal"), os.urandom(20), "admin@acme.test"))
+    con.commit()
+    con.close()
+    assert main(init_args(d, pw, totp)) == 0
 
 
 # ── the interactive path keeps working, and resumes too ──────────────────────
