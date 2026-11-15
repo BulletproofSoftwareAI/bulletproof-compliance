@@ -188,6 +188,53 @@ def test_check_exits_0_only_for_a_finished_setup_and_creates_nothing(tmp_path, f
     assert "seal" in capsys.readouterr().out
 
 
+def listing(d: Path) -> dict[str, tuple[int, int]]:
+    return {str(p.relative_to(d)): (p.stat().st_size, p.stat().st_mtime_ns) for p in sorted(d.rglob("*"))}
+
+
+def init_in_subprocess(args):
+    """Init in its own process, so every database connection is closed and the files are settled."""
+    env = {k: v for k, v in os.environ.items() if k != "WEB_CONCURRENCY"}
+    proc = subprocess.run([sys.executable, "-m", "bpc.server.cli", *args], capture_output=True, text=True, env=env,
+                          timeout=120)
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_check_cannot_create_a_ledger_key_even_if_one_vanishes_after_a_look(tmp_path, files, monkeypatch, capsys):
+    pw, totp = files
+    d = tmp_path / "d"
+    init_in_subprocess(init_args(d, pw, totp))
+    key = ServerConfig.load(d).ledger_key
+    key.unlink()
+    before = listing(d)
+    # The key "was there" at the first look and is gone at the second: --check must still only load.
+    real_exists = Path.exists
+    monkeypatch.setattr(Path, "is_file", lambda self: True if self == key else real_exists(self))
+    monkeypatch.setattr(Path, "exists", lambda self: False if self == key else real_exists(self))
+    capsys.readouterr()
+    assert main(["--data-dir", str(d), "init", "--check"]) == 1
+    assert "ledger key" in capsys.readouterr().out
+    monkeypatch.undo()
+    assert not key.exists()
+    assert listing(d) == before
+
+
+def test_check_works_on_a_read_only_data_directory_and_writes_nothing(tmp_path, files):
+    pw, totp = files
+    d = tmp_path / "d"
+    init_in_subprocess(init_args(d, pw, totp))
+    before = listing(d)
+    dirs = [d, d / "keys"]
+    for directory in dirs:
+        os.chmod(directory, 0o500)
+    try:
+        assert main(["--data-dir", str(d), "init", "--check"]) == 0
+    finally:
+        for directory in dirs:
+            os.chmod(directory, 0o700)
+    assert listing(d) == before
+
+
 # ── killed part-way ──────────────────────────────────────────────────────────
 
 KILLER = textwrap.dedent("""
