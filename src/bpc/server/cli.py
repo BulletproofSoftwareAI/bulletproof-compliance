@@ -2,14 +2,15 @@
 
     bpcd init --data-dir DIR --origin ORIGIN --org NAME --public-url URL --admin-email EMAIL
               [--admin-password-file FILE --totp-secret-file FILE [--totp-secret-encoding base32|base64url]]
-              [--no-timestamping]
+              [--no-timestamping] [--summary-token-file FILE]
     bpcd init --data-dir DIR --check   exit 0 only if the setup is finished
     bpcd project add ID --name NAME [--repo owner/name ...] [--exist-ok]
     bpcd project ci-policy ID [--ref PATTERN ...] [--workflow PATTERN ...] [--forget-repository-ids]
                                    show or set which refs and workflows may send ci_verified evidence
     bpcd token mint PROJECT --label LABEL
     bpcd token register PROJECT --label LABEL --token-file FILE   register a bpci_ token from a file
-    bpcd token generate --out FILE [--if-missing]  write a new token to a new 0600 file (no --data-dir)
+    bpcd token generate --out FILE [--kind ingest|summary] [--if-missing]
+                                   write a new token to a new 0600 file (no --data-dir)
     bpcd user add EMAIL --role ROLE [--role ROLE ...]
     bpcd sync                      run the GitHub sync once
     bpcd issue PROJECT REPO PR     issue an AI provenance record
@@ -48,7 +49,7 @@ from ..docs.overview import issue_overview
 from ..docs.poam import issue_poam
 from ..docs.sbom import issue_sbom_bundle
 from ..docs.pdf import macos_library_env, renderer_problem
-from .auth import INGEST_TOKEN_PREFIX, hash_password, new_totp_secret, totp_uri, verify_totp
+from .auth import INGEST_TOKEN_PREFIX, SUMMARY_TOKEN_PREFIX, hash_password, new_totp_secret, totp_uri, verify_totp
 from .config import CONFIG_NAME, ConfigError, ServerConfig, SingleProcessError
 from .retention import run_retention
 from .secretfile import (TOTP_ENCODINGS, read_password_file, read_token_file, read_totp_secret_file,
@@ -57,6 +58,7 @@ from .setup import (MIN_PASSWORD, InitRequest, SetupError, finished_setup_differ
                     remove_leftovers, run_init, setup_problems)
 from .store import ROLES, Store, StoreError
 PDF_COMMANDS = frozenset({"serve", "issue", "report"})
+TOKEN_KINDS = {"ingest": INGEST_TOKEN_PREFIX, "summary": SUMMARY_TOKEN_PREFIX}
 _REEXEC_GUARD = "BPCD_REEXECED"
 
 
@@ -112,6 +114,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--no-timestamping", action="store_true",
                    help="write tsa_url \"\" to bpcd.json: no RFC 3161 timestamps, so no outbound TSA requests "
                         "(for a server without internet access)")
+    p.add_argument("--summary-token-file", metavar="FILE",
+                   help="write summary_token_file to bpcd.json: the bpcr_ token in FILE may read GET /v1/summary "
+                        "and nothing else (see `token generate --kind summary`)")
     p.add_argument("--check", action="store_true",
                    help="change nothing; exit 0 if the setup in --data-dir is finished, 1 if not")
 
@@ -143,9 +148,11 @@ def main(argv: list[str] | None = None) -> int:
     tr.add_argument("project")
     tr.add_argument("--label", required=True)
     tr.add_argument("--token-file", required=True, metavar="FILE", help="file holding one bpci_ token")
-    tg = tok.add_parser("generate", help="write a new ingest token to a new 0600 file, without registering it "
+    tg = tok.add_parser("generate", help="write a new token to a new 0600 file, without registering it "
                                          "(needs no --data-dir)")
     tg.add_argument("--out", required=True, metavar="FILE")
+    tg.add_argument("--kind", choices=sorted(TOKEN_KINDS), default="ingest",
+                    help="ingest (bpci_, for `token register`) or summary (bpcr_, for --summary-token-file)")
     tg.add_argument("--if-missing", action="store_true", help="exit 0 and keep FILE if it already holds a valid token")
 
     usr = sub.add_parser("user", help="manage portal users").add_subparsers(dest="sub", required=True)
@@ -249,8 +256,9 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _token_generate(args: argparse.Namespace) -> int:
-    written = write_token_file(args.out, prefix=INGEST_TOKEN_PREFIX, if_missing=args.if_missing)
-    print(f"Wrote a new ingest token to {args.out}" if written else f"{args.out} already holds an ingest token; kept")
+    written = write_token_file(args.out, prefix=TOKEN_KINDS[args.kind], if_missing=args.if_missing)
+    print(f"Wrote a new {args.kind} token to {args.out}" if written
+          else f"{args.out} already holds a {args.kind} token; kept")
     return 0
 
 
@@ -268,7 +276,10 @@ def _init(ap: argparse.ArgumentParser, args: argparse.Namespace, data_dir: Path)
         ap.error(f"init needs {', '.join(missing)} (or --check)")
     if bool(args.admin_password_file) != bool(args.totp_secret_file):
         ap.error("--admin-password-file and --totp-secret-file go together")
-    options = {"tsa_url": ""} if args.no_timestamping else {}
+    options: dict[str, str] = {"tsa_url": ""} if args.no_timestamping else {}
+    if args.summary_token_file:
+        read_token_file(args.summary_token_file, prefix=SUMMARY_TOKEN_PREFIX)  # refuse a bad file now, not at serve
+        options["summary_token_file"] = str(Path(args.summary_token_file).resolve())
     cfg = ServerConfig(data_dir=data_dir, origin=args.origin, org_name=args.org,
                        public_url=args.public_url.rstrip("/"), **options)
     if args.admin_password_file:
@@ -296,7 +307,8 @@ def _init(ap: argparse.ArgumentParser, args: argparse.Namespace, data_dir: Path)
 def _init_finished_already(cfg: ServerConfig, args: argparse.Namespace) -> int:
     """An unattended init on a finished setup: a no-op if it asks for what is there, an error naming what differs."""
     # Only what the command sets is compared: a setting edited in bpcd.json since is not a difference.
-    names = ["origin", "org_name", "public_url"] + (["tsa_url"] if args.no_timestamping else [])
+    names = ["origin", "org_name", "public_url"] + (["tsa_url"] if args.no_timestamping else []) \
+        + (["summary_token_file"] if args.summary_token_file else [])
     differ = finished_setup_differences(cfg, names, args.admin_email)
     if differ:
         raise CliError(f"{cfg.data_dir} is already initialised with other settings ({', '.join(differ)}); "

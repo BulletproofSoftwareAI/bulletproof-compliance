@@ -52,6 +52,9 @@ class ServerConfig:
     retention_interval_s: int = 86400
     # Internal controls (JSON, see src/bpc/controls/controls.json); "" uses the packaged default set.
     controls_file: str = ""
+    # A file holding the bpcr_ token that may read GET /v1/summary and nothing else; "" turns it off.
+    # Read when the server starts; only its SHA-256 is kept in memory.
+    summary_token_file: str = ""
 
     def __post_init__(self) -> None:
         self.data_dir = Path(self.data_dir)

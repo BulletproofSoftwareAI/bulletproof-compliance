@@ -12,6 +12,8 @@ import base64
 import binascii
 import contextlib
 import fcntl
+import hashlib
+import hmac
 import json
 import logging
 import os
@@ -31,10 +33,12 @@ from ..core.ledger import IdempotencyConflict, Ledger, LedgerError
 from ..core.signing import FileSigner, Signer, public_jwk
 from ..core.merkle import consistency_proof
 from ..docs.issue import Seal, issued_documents, output_path
-from .config import ServerConfig, SingleProcessError
+from ..core.timefmt import utc_now
+from .config import ConfigError, ServerConfig, SingleProcessError
 from .github import GitHubSync, SyncReport
 from .headers import SecurityHeadersMiddleware
-from .auth import hash_token
+from .auth import SUMMARY_TOKEN_PREFIX, hash_token
+from .secretfile import SecretFileError, read_token_file
 from .integrity import checkpoint_signature_ok
 from .oidc import GitHubOidc, OidcError, ci_attrs, policy_problem
 from .ratelimit import Throttle, TokenBucket, retry_after_header
@@ -311,11 +315,64 @@ def ingest(svc: Services, project: str, credential: str, claims: dict[str, Any] 
     return (200 if res.replayed else 201), out
 
 
+# ── the read-only cross-project summary ──────────────────────────────────────
+
+SUMMARY_STATUSES = ("satisfied", "risk_accepted", "stale", "failing", "no_population")
+_NO_SUMMARY = hashlib.sha256(b"summary credential not configured").digest()  # compared against when off
+
+
+def summary_token_digest(cfg: ServerConfig) -> bytes | None:
+    """SHA-256 of the token in cfg.summary_token_file, or None when the summary credential is off."""
+    if not cfg.summary_token_file:
+        return None
+    try:
+        token = read_token_file(cfg.summary_token_file, prefix=SUMMARY_TOKEN_PREFIX)
+    except SecretFileError as exc:
+        raise ConfigError(f"summary_token_file: {exc}") from None
+    return hashlib.sha256(token.encode("ascii")).digest()
+
+
+def _check_summary_credential(request: Request, digest: bytes | None) -> None:
+    """Accept only `Authorization: Bearer <the summary token>`. Hashes are compared in constant time, and the
+    presented value is never logged or echoed."""
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    presented = hashlib.sha256(token.encode("utf-8", "surrogateescape")).digest()
+    matches = hmac.compare_digest(presented, digest if digest is not None else _NO_SUMMARY)
+    if digest is None or scheme.lower() != "bearer" or not matches:
+        raise ApiError(401, "missing or unknown summary credential")
+
+
+def cross_project_summary(svc: Services) -> dict[str, Any]:
+    """Per project and in total: records, open gates, and controls by status as evaluated now."""
+    def zero() -> dict[str, int]:
+        return {"total": 0, "with_current_evidence": 0, **{s: 0 for s in SUMMARY_STATUSES}}
+
+    totals = {"projects": 0, "records": 0, "open_gates": 0, "controls": zero()}
+    projects = []
+    for p in svc.store.projects():
+        controls = zero()
+        for result in evaluate(svc.ledger, p["id"], svc.controls):
+            controls["total"] += 1
+            controls[result.status] = controls.get(result.status, 0) + 1
+        controls["with_current_evidence"] = controls["satisfied"]
+        entry = {"id": p["id"], "name": p["name"], "records": svc.ledger.size(p["id"]),
+                 "open_gates": len(svc.store.gates(status="open", project=p["id"])), "controls": controls}
+        projects.append(entry)
+        totals["projects"] += 1
+        totals["records"] += entry["records"]
+        totals["open_gates"] += entry["open_gates"]
+        for k, v in controls.items():
+            totals["controls"][k] = totals["controls"].get(k, 0) + v
+    return {"as_of": utc_now(), "controls_version": svc.controls.version, "projects": projects, "totals": totals}
+
+
 # ── app ──────────────────────────────────────────────────────────────────────
 
 
 def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_client_factory: Any = None,
                tsa_stamper: Any = None, run_jobs: bool = True) -> FastAPI:
+    summary_digest = summary_token_digest(cfg)  # a bad token file stops the server here, before it listens
+
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
         with single_process_lock(cfg.lock_file):
@@ -452,6 +509,12 @@ def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_clie
                               **({"requirements": reqs} if framework else {})}
         return {"project": project, "controls_version": svc.controls.version,
                 "controls": [r.to_dict() for r in results], "frameworks": frameworks}
+
+    @app.get("/v1/summary")
+    def summary(request: Request) -> dict[str, Any]:
+        """Every project's counts, for a dashboard. Only the read-only summary credential opens it."""
+        _check_summary_credential(request, summary_digest)
+        return cross_project_summary(svc_of(request))
 
     @app.get("/v1/projects/{project}/documents/{doc_id}/markdown")
     def document_markdown(project: str, doc_id: str, request: Request) -> Response:

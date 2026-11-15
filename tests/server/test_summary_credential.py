@@ -101,7 +101,7 @@ def test_the_summary_token_gets_nothing_anywhere_else(summary):
             assert with_token.status_code == anonymous.status_code, (method, path)
             assert token not in with_token.text
             checked += 1
-    assert checked > 40  # the API and the whole portal
+    assert checked >= 40  # every API and portal route and method (40 when this was written)
 
 
 def test_the_summary_token_cannot_write(summary):

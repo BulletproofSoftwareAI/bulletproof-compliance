@@ -10,8 +10,9 @@ File formats:
   16 to 64 bytes once decoded. Encoding `base32` (the default): RFC 4648 base32 as in the `secret=`
   value of an `otpauth://` URI, case-insensitive, `=` padding optional. Encoding `base64url`:
   unpadded RFC 4648 base64url, for example the 43 characters a 32-byte secret generator writes.
-- **Token file:** one token as bpcd mints it, the prefix (`bpci` for an ingest token), `_` and 43
-  base64url characters; one trailing newline allowed. `bpcd token generate` writes one with no newline.
+- **Token file:** one token as bpcd mints it: the prefix (`bpci` for an ingest token, `bpcr` for the
+  read-only summary token), `_` and 43 base64url characters; one trailing newline allowed.
+  `bpcd token generate` writes one with no newline.
 """
 
 from __future__ import annotations

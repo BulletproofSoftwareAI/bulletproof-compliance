@@ -18,7 +18,7 @@ from urllib.parse import quote
 from .trust import TrustError
 
 __all__ = [
-    "INGEST_TOKEN_PREFIX", "TrustError", "check_password", "hash_password", "hash_token", "is_token", "mint_token",
+    "INGEST_TOKEN_PREFIX", "SUMMARY_TOKEN_PREFIX", "TrustError", "check_password", "hash_password", "hash_token", "is_token", "mint_token",
     "new_totp_secret", "totp_at", "totp_uri", "verify_totp",
 ]
 
@@ -95,6 +95,7 @@ def check_password(password: str, stored: str) -> bool:
 
 
 INGEST_TOKEN_PREFIX = "bpci"
+SUMMARY_TOKEN_PREFIX = "bpcr"  # read-only cross-project summary (app.py, GET /v1/summary)
 _TOKEN_BODY = re.compile(r"[A-Za-z0-9_-]{43}")  # secrets.token_urlsafe(32): 256 bits
 
 
