@@ -36,10 +36,13 @@ def summary_file(tmp_path):
 
 
 @pytest.fixture
-def summary(server, summary_file):
-    """The `server` fixture's data directory, served again with the summary credential configured."""
+def summary(server, summary_file, request):
+    """The `server` fixture's data directory, served again with the summary credential configured
+    (and, when parametrised indirectly, with that summary_cache_seconds)."""
     cfg = server.cfg
     cfg.summary_token_file = str(summary_file)
+    if hasattr(request, "param"):
+        cfg.summary_cache_seconds = request.param
     cfg.save()
     server.client.__exit__(None, None, None)  # one server per data directory
     app = create_app(ServerConfig.load(cfg.data_dir), run_jobs=False)
@@ -276,6 +279,30 @@ def test_a_computation_that_never_returns_is_bounded_and_then_replaced(summary, 
     finally:
         release.set()
     assert calls[1:] == ["api", "web"]
+
+
+@pytest.mark.parametrize("summary", [0], indirect=True)
+def test_with_no_cache_a_call_during_a_computation_gets_503_and_the_next_one_computes(summary, monkeypatch):
+    """summary_cache_seconds 0, as documented: nothing cached, nothing old served, 503 while one runs."""
+    import threading
+
+    client, token, _server = summary
+    assert client.app.state.svc.cfg.summary_cache_seconds == 0
+    calls, entered, release = blocking_evaluate(monkeypatch)
+    out = []
+    t = threading.Thread(target=lambda: out.append(client.get("/v1/summary", headers=bearer(token))), daemon=True)
+    t.start()
+    assert entered.wait(10)
+    try:
+        r = client.get("/v1/summary", headers=bearer(token))
+        assert r.status_code == 503 and r.headers["retry-after"] == "5"
+    finally:
+        release.set()
+    t.join(30)
+    assert out[0].status_code == 200 and out[0].json()["stale"] is False
+    again = client.get("/v1/summary", headers=bearer(token))
+    assert again.status_code == 200 and again.json()["stale"] is False
+    assert len(calls) == 4  # computed again: nothing is cached
 
 
 def test_an_unauthenticated_call_does_no_ledger_work(summary, monkeypatch):

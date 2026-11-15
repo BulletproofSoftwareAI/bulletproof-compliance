@@ -71,7 +71,8 @@ bpcd --data-dir /data init --check        # exit 0: the setup is finished
   TOTP secret, never a secret itself, and from the ledger-key step on the ledger key's id. Reruns
   compare the settings and both credential files with it. Back it up with the rest of the volume.
   If it is missing or unreadable, or holds another setup's key id, while anything other than the
-  lock file, an empty `keys/` and temporary files is in the data directory, init refuses and changes
+  lock file, an empty `keys/` and bpcd's own temporary files (regular files named
+  `.<file>.<8 random characters>.partial`) is in the data directory, init refuses and changes
   nothing. To recover, restore `bpcd.init.json` from a backup of this data directory, or remove the
   data directory (or empty it) and run init again to start over.
 - **A killed init.** Rerun the same command. It finishes the setup: keys and the seal made before the
@@ -90,10 +91,14 @@ bpcd --data-dir /data init --check        # exit 0: the setup is finished
   `Authorization: Bearer <the bpcr_ token>` returns every project's record count, open gates and
   controls by status. The token opens nothing else and writes nothing. bpcd reads the file when it
   starts, so restart bpcd after replacing it. The summary is computed at most once per
-  `summary_cache_seconds` (in `bpcd.json`, default 30; 0 computes it on every request), one
-  computation at a time in one worker thread. Nobody waits for it: while it runs, a request gets the
-  previous result if there is one, otherwise `503` with `Retry-After: 5`. A dashboard should show the
-  last value it has on a 503 and retry.
+  `summary_cache_seconds` (in `bpcd.json`, default 30), one computation at a time in one worker
+  thread. Nobody else waits for it. While it runs, a request gets the previous result with
+  `"stale": true` if that is younger than 10 x `summary_cache_seconds` (at least 60 s), otherwise
+  `503` with `Retry-After: 5`. A fresh result says `"stale": false`. A computation still running
+  after 120 s is abandoned: its caller gets the 503 and the next request starts a new one. With
+  `summary_cache_seconds: 0` nothing is cached and nothing old is served: every request computes,
+  and a request that arrives while a computation runs gets `503` with `Retry-After: 5`. A dashboard
+  should show the last value it has on a 503 and retry.
 - **Health.** `GET /readyz` reads the ledger and checks the newest global checkpoint's signature:
   200 when both work, 503 otherwise. It also reports `"timestamping": "on"` or `"off"`.
 

@@ -32,7 +32,8 @@ deployment that uses none of the new flags or settings behaves as before.
   of the TOTP secret, never a secret. From the ledger-key step on it also carries the ledger key's
   id, so a record from another data directory is refused. A rerun with other settings or another
   password or TOTP file is refused naming the setting. A fresh record is written only on an empty
-  data directory (the lock file, an empty `keys/` and temporary files at most): a missing, unreadable
+  data directory (the lock file, an empty `keys/` and bpcd's own temporary files, regular files named
+  `.<file>.<8 random characters>.partial`, at most): a missing, unreadable
   or foreign record next to anything else is refused, naming the record and the recovery (restore
   `bpcd.init.json` from a backup of the data directory, or remove the data directory and start
   over). `bpcd.json` is still written last. An interrupted interactive setup is
@@ -72,9 +73,13 @@ deployment that uses none of the new flags or settings behaves as before.
   `with_current_evidence` (the satisfied ones), `satisfied`, `risk_accepted`, `stale`, `failing`,
   `no_population`). The token is compared in constant time on hashes and never logged. Every other
   route treats it as no credential, so it can write nothing. The summary is computed at most once per
-  `summary_cache_seconds` (new setting, default 30; 0 computes it every time), by one computation at a
-  time in one worker thread. No other caller waits for it: while it runs, callers get the previous
-  result if there is one, otherwise 503 with `Retry-After: 5`, so `/readyz` and ingest stay responsive.
+  `summary_cache_seconds` (new setting, default 30), by one computation at a time in one worker
+  thread. No other caller waits for it, so `/readyz` and ingest stay responsive. While it runs,
+  callers get the previous result marked `"stale": true` if it is younger than 10 x
+  `summary_cache_seconds` (at least 60 s), otherwise 503 with `Retry-After: 5`; fresh results say
+  `"stale": false`. A computation running past 120 s is abandoned and the next request starts a new
+  one. With `summary_cache_seconds: 0` nothing is cached or served stale: every request computes, and
+  one that arrives during a computation gets 503 with `Retry-After: 5`.
 - `/readyz` answers 503 for any ledger read error, including one during the signature check.
 
 ### Changes to existing behaviour
