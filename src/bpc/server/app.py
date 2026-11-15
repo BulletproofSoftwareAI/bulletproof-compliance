@@ -423,13 +423,13 @@ def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_clie
             if svc.ledger.meta().get("origin") != svc.cfg.origin:
                 raise LedgerError("the ledger's origin is not the configured one")
             cp = latest_global(svc.ledger)
+            checkpoint = None
+            if cp is not None:  # the signature check reads the ledger's keys too
+                checkpoint = {"size": cp["size"],
+                              "signature": "valid" if checkpoint_signature_ok(svc.ledger, cp) else "invalid"}
         except (sqlite3.Error, LedgerError) as exc:
             log.warning("readiness: the ledger cannot be read (%s)", type(exc).__name__)
             return JSONResponse({"ok": False, "ledger": "unreadable"}, status_code=503)
-        checkpoint = None
-        if cp is not None:
-            checkpoint = {"size": cp["size"],
-                          "signature": "valid" if checkpoint_signature_ok(svc.ledger, cp) else "invalid"}
         ok = checkpoint is None or checkpoint["signature"] == "valid"
         return JSONResponse({"ok": ok, "origin": svc.cfg.origin, "ledger": "readable", "checkpoint": checkpoint,
                              "timestamping": "off" if svc.tsa_stamper is None else "on"},
