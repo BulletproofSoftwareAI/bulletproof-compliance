@@ -1,6 +1,9 @@
 """Secrets handed to bpcd as files (a container platform's secret mounts), never as arguments or variables.
 
-Every error names the file and what is wrong with it, never any of its content.
+Every error names the file and what is wrong with it, never any of its content. Each file is opened once,
+never through a symbolic link, and must be a regular file of at most 4096 bytes whose permissions give
+others no access and the group no write (0600, 0400, 0640 and 0440 are accepted). Ownership is not
+checked: a platform's secrets belong to another uid and reach bpcd through a group.
 
 File formats:
 
@@ -28,6 +31,9 @@ from ..core.signing import b64url_decode, write_new_file
 from .auth import is_token, mint_token
 
 MAX_SECRET_FILE = 4096
+# Others may have no access at all, and nobody but the owner may write. Group read is allowed: a container
+# platform's secrets are owned by another uid and shared through a group (0440 in a 0750 directory).
+FORBIDDEN_MODE_BITS = 0o007 | 0o020
 MIN_TOTP_BYTES = 16  # RFC 4226 section 4: at least 128 bits
 MAX_TOTP_BYTES = 64
 TOTP_ENCODINGS = ("base32", "base64url")
@@ -50,6 +56,10 @@ def _read_secret_bytes(path: Path, what: str) -> bytes:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
             raise SecretFileError(f"the {what} file {path} is not a regular file")
+        mode = stat.S_IMODE(st.st_mode)
+        if mode & FORBIDDEN_MODE_BITS:
+            raise SecretFileError(f"the {what} file {path} has permissions {oct(mode)}: others may not have any "
+                                  "access and the group may not write (0600, 0640 or 0440 are fine)")
         if st.st_size > MAX_SECRET_FILE:
             raise SecretFileError(f"the {what} file {path} is over {MAX_SECRET_FILE} bytes")
         chunks, size = [], 0
