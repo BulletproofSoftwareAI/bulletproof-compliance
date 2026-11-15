@@ -19,6 +19,7 @@ import logging
 import os
 import sqlite3
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -342,6 +343,31 @@ def _check_summary_credential(request: Request, digest: bytes | None) -> None:
         raise ApiError(401, "missing or unknown summary credential")
 
 
+def _monotonic() -> float:
+    return time.monotonic()
+
+
+class SummaryCache:
+    """At most one computation of the summary per `ttl_s` seconds, and never two at once.
+
+    A caller that arrives while another computes waits on the lock and then takes that result, so a
+    burst of requests costs one evaluation of the controls, not one per request.
+    """
+
+    def __init__(self, ttl_s: int) -> None:
+        self.ttl_s = max(0, ttl_s)
+        self._lock = threading.Lock()
+        self._value: dict[str, Any] | None = None
+        self._at = 0.0
+
+    def get(self, compute) -> dict[str, Any]:  # type: ignore[no-untyped-def]
+        with self._lock:
+            if self._value is None or self.ttl_s == 0 or _monotonic() - self._at >= self.ttl_s:
+                self._value = compute()
+                self._at = _monotonic()
+            return self._value
+
+
 def cross_project_summary(svc: Services) -> dict[str, Any]:
     """Per project and in total: records, open gates, and controls by status as evaluated now."""
     def zero() -> dict[str, int]:
@@ -372,6 +398,7 @@ def cross_project_summary(svc: Services) -> dict[str, Any]:
 def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_client_factory: Any = None,
                tsa_stamper: Any = None, run_jobs: bool = True) -> FastAPI:
     summary_digest = summary_token_digest(cfg)  # a bad token file stops the server here, before it listens
+    summary_cache = SummaryCache(cfg.summary_cache_seconds)
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
@@ -514,7 +541,8 @@ def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_clie
     def summary(request: Request) -> dict[str, Any]:
         """Every project's counts, for a dashboard. Only the read-only summary credential opens it."""
         _check_summary_credential(request, summary_digest)
-        return cross_project_summary(svc_of(request))
+        svc = svc_of(request)
+        return summary_cache.get(lambda: cross_project_summary(svc))
 
     @app.get("/v1/projects/{project}/documents/{doc_id}/markdown")
     def document_markdown(project: str, doc_id: str, request: Request) -> Response:
