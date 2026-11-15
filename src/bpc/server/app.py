@@ -347,25 +347,54 @@ def _monotonic() -> float:
     return time.monotonic()
 
 
-class SummaryCache:
-    """At most one computation of the summary per `ttl_s` seconds, and never two at once.
+SUMMARY_RETRY_AFTER_S = 5
 
-    A caller that arrives while another computes waits on the lock and then takes that result, so a
-    burst of requests costs one evaluation of the controls, not one per request.
+
+class SummaryCache:
+    """One computation of the summary in flight at a time, at most once per `ttl_s` seconds, and no caller
+    ever waits for it in a worker thread.
+
+    Runs on the event loop, so deciding who computes needs no lock. The computation runs in one worker
+    thread. The caller that starts it awaits the result without holding a worker. Callers that arrive
+    meanwhile get the previous result if there is one (stale while it is refreshed), otherwise 503 with
+    Retry-After. Other routes keep their workers, so /readyz and ingest stay responsive.
     """
 
     def __init__(self, ttl_s: int) -> None:
         self.ttl_s = max(0, ttl_s)
-        self._lock = threading.Lock()
         self._value: dict[str, Any] | None = None
         self._at = 0.0
+        self._task: asyncio.Future | None = None  # type: ignore[type-arg]
 
-    def get(self, compute) -> dict[str, Any]:  # type: ignore[no-untyped-def]
-        with self._lock:
-            if self._value is None or self.ttl_s == 0 or _monotonic() - self._at >= self.ttl_s:
-                self._value = compute()
-                self._at = _monotonic()
+    def _fresh(self) -> bool:
+        return self._value is not None and self.ttl_s > 0 and _monotonic() - self._at < self.ttl_s
+
+    async def _refresh(self, compute) -> dict[str, Any] | None:  # type: ignore[no-untyped-def]
+        try:
+            value = await run_in_threadpool(compute)
+        except Exception as exc:  # the caller gets a 503; a background refresh keeps the previous value
+            log.warning("summary: computing it failed (%s)", type(exc).__name__)
+            return None
+        finally:
+            self._task = None
+        self._value, self._at = value, _monotonic()
+        return value
+
+    async def get(self, compute) -> dict[str, Any]:  # type: ignore[no-untyped-def]
+        if self._fresh():
+            return self._value  # type: ignore[return-value]
+        busy = ApiError(503, "the summary is being computed; retry shortly",
+                        headers={"Retry-After": str(SUMMARY_RETRY_AFTER_S)})
+        if self._task is None:
+            self._task = asyncio.ensure_future(self._refresh(compute))
+            if self._value is None or self.ttl_s == 0:
+                value = await asyncio.shield(self._task)
+                if value is None:
+                    raise busy
+                return value
+        if self._value is not None and self.ttl_s > 0:
             return self._value
+        raise busy
 
 
 def cross_project_summary(svc: Services) -> dict[str, Any]:
@@ -538,11 +567,11 @@ def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_clie
                 "controls": [r.to_dict() for r in results], "frameworks": frameworks}
 
     @app.get("/v1/summary")
-    def summary(request: Request) -> dict[str, Any]:
+    async def summary(request: Request) -> dict[str, Any]:
         """Every project's counts, for a dashboard. Only the read-only summary credential opens it."""
-        _check_summary_credential(request, summary_digest)
+        _check_summary_credential(request, summary_digest)  # cheap: hashes only, before any ledger work
         svc = svc_of(request)
-        return summary_cache.get(lambda: cross_project_summary(svc))
+        return await summary_cache.get(lambda: cross_project_summary(svc))
 
     @app.get("/v1/projects/{project}/documents/{doc_id}/markdown")
     def document_markdown(project: str, doc_id: str, request: Request) -> Response:
