@@ -18,6 +18,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
+from ..core.signing import write_new_file
+
 SEAL_YEARS = 5
 
 
@@ -29,14 +31,48 @@ def create_seal(key_path: Path, cert_path: Path, *, org_name: str) -> None:
     """Create a seal key (0600, never overwritten) and a self-signed certificate."""
     if key_path.exists() or cert_path.exists():
         raise SealError(f"refusing to overwrite an existing seal in {key_path.parent}")
+    ensure_seal(key_path, cert_path, org_name=org_name)
+
+
+def ensure_seal(key_path: Path, cert_path: Path, *, org_name: str) -> None:
+    """Create the seal, or finish one that an interrupted `bpcd init` started. Never replaces a key.
+
+    A key without its certificate (the run stopped between the two files) gets its self-signed
+    certificate. A key and certificate that exist are kept if they belong together. A certificate
+    without its key is refused: that is not a state init leaves behind.
+    """
+    if cert_path.exists() and not key_path.exists():
+        raise SealError(f"refusing to use {cert_path}: its key {key_path.name} is missing")
     key_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    key = ec.generate_private_key(ec.SECP256R1())
+    if key_path.exists():
+        check_key_permissions(key_path)
+        key = serialization.load_pem_private_key(key_path.read_bytes(), password=None)
+        if not isinstance(key, ec.EllipticCurvePrivateKey):
+            raise SealError(f"{key_path} does not hold an EC private key")
+        if cert_path.exists():
+            if not seal_matches(key, load_certificate(cert_path)):
+                raise SealError(f"{cert_path} does not certify the key in {key_path.name}")
+            return
+    else:
+        key = ec.generate_private_key(ec.SECP256R1())
+        write_new_file(key_path, key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                                   serialization.NoEncryption()), mode=0o600)
+    write_new_file(cert_path, _self_signed(key, org_name).public_bytes(serialization.Encoding.PEM), mode=0o644)
+
+
+def seal_matches(key: ec.EllipticCurvePrivateKey, cert: x509.Certificate) -> bool:
+    spki = serialization.PublicFormat.SubjectPublicKeyInfo
+    return (cert.public_key().public_bytes(serialization.Encoding.DER, spki)
+            == key.public_key().public_bytes(serialization.Encoding.DER, spki))
+
+
+def _self_signed(key: ec.EllipticCurvePrivateKey, org_name: str) -> x509.Certificate:
     name = x509.Name([
         x509.NameAttribute(NameOID.ORGANIZATION_NAME, org_name[:64]),
         x509.NameAttribute(NameOID.COMMON_NAME, f"{org_name[:40]} compliance document seal"),
     ])
     now = dt.datetime.now(dt.UTC).replace(microsecond=0)
-    cert = (
+    return (
         x509.CertificateBuilder()
         .subject_name(name).issuer_name(name)
         .public_key(key.public_key())
@@ -53,12 +89,6 @@ def create_seal(key_path: Path, cert_path: Path, *, org_name: str) -> None:
         .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
         .sign(key, hashes.SHA256())
     )
-    pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                            serialization.NoEncryption())
-    fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "wb") as fh:
-        fh.write(pem)
-    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
 
 
 def check_key_permissions(key_path: Path) -> None:

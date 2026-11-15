@@ -122,10 +122,10 @@ def test_a_bad_totp_file_is_refused_naming_the_file_never_the_value(tmp_path, fi
 
 def test_a_short_or_missing_password_file_is_refused_naming_the_file(tmp_path, files, capsys):
     pw, totp = files
-    pw.write_text("short\n")
+    pw.write_text("Tq9-zz\n")
     assert main(init_args(tmp_path / "d", pw, totp)) == 1
     err = capsys.readouterr().err
-    assert str(pw) in err and "at least 12" in err and "short" not in err.replace("at least", "")
+    assert str(pw) in err and "at least 12" in err and "Tq9-zz" not in err
     missing = tmp_path / "nope"
     assert main(init_args(tmp_path / "d", missing, totp)) == 1
     assert str(missing) in capsys.readouterr().err

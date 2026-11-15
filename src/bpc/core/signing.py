@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
 import hashlib
 import json
 import os
@@ -118,11 +119,47 @@ class FileSigner(_KeySigner):
         pem = key.private_bytes(
             serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
         )
-        # O_EXCL: never overwrite a key that appeared between the check and the write.
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(pem)
+        # Never overwrite a key that appeared between the check and the write, and never leave half a key.
+        write_new_file(path, pem, mode=0o600)
         return cls(key)
+
+
+def partial_path(path: Path) -> Path:
+    """The temporary name write_new_file uses for `path` while the content is not yet whole."""
+    return path.with_name(f".{path.name}.partial")
+
+
+def write_new_file(path: Path | str, data: bytes, *, mode: int = 0o600) -> None:
+    """Create `path` holding `data`, or raise FileExistsError if it exists. Never overwrites.
+
+    The data is written and synced under a temporary name (created with `mode`, so a key is never
+    readable by others, not even half-written), then hard-linked to `path`: a crash leaves either no
+    file at `path` or the whole file. A temporary file a crash left behind is replaced by the next call.
+    """
+    path = Path(path)
+    tmp = partial_path(path)
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(tmp)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.link(tmp, path)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp)
+    sync_directory(path.parent)
+
+
+def sync_directory(directory: Path) -> None:
+    """fsync a directory, so a file just linked or renamed into it survives a power loss."""
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 # ── DSSE ─────────────────────────────────────────────────────────────────────
