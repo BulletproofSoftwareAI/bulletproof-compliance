@@ -219,6 +219,7 @@ def test_the_token_is_never_logged(summary, caplog):
 def test_a_bad_summary_token_file_stops_the_server_naming_the_file(tmp_path, content):
     f = tmp_path / "bad"
     f.write_text(content)
+    os.chmod(f, 0o600)
     cfg = ServerConfig(data_dir=tmp_path / "x", origin="o.test/a", org_name="A", public_url=PUBLIC_URL,
                        summary_token_file=str(f))
     with pytest.raises(ConfigError) as exc:
@@ -235,6 +236,8 @@ def test_a_bad_summary_token_file_stops_the_server_naming_the_file(tmp_path, con
 def test_init_sets_the_summary_token_file(tmp_path, summary_file, capsys):
     (tmp_path / "pw").write_text("a long admin password")
     (tmp_path / "totp").write_text(base64.b32encode(os.urandom(20)).decode())
+    for name in ("pw", "totp"):
+        os.chmod(tmp_path / name, 0o600)
     d = tmp_path / "d"
     args = ["--data-dir", str(d), "init", "--origin", "x.test/acme", "--org", "Acme", "--public-url",
             "https://x.test", "--admin-email", "a@acme.test", "--admin-password-file", str(tmp_path / "pw"),

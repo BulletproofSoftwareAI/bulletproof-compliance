@@ -31,6 +31,8 @@ def data_dir(tmp_path, monkeypatch):
     secrets_dir.mkdir()
     (secrets_dir / "pw").write_text("a long admin password")
     (secrets_dir / "totp").write_text(base64.b32encode(os.urandom(20)).decode())
+    for name in ("pw", "totp"):
+        os.chmod(secrets_dir / name, 0o600)
     d = tmp_path / "d"
     assert main(["--data-dir", str(d), "init", "--origin", "x.test/acme", "--org", "Acme", "--public-url",
                  "https://x.test", "--admin-email", "a@acme.test", "--admin-password-file", str(secrets_dir / "pw"),
@@ -128,6 +130,7 @@ def test_a_token_of_the_wrong_format_is_refused_naming_the_file_never_the_value(
     assert main(["--data-dir", d, "project", "add", "api", "--name", "API"]) == 0
     f = tmp_path / "t"
     f.write_text(content)
+    os.chmod(f, 0o600)
     capsys.readouterr()
     assert main(["--data-dir", d, "token", "register", "api", "--label", "x", "--token-file", str(f)]) == 1
     err = capsys.readouterr().err
@@ -143,6 +146,7 @@ def test_the_token_file_may_end_with_one_newline(data_dir, tmp_path):
     token = "bpci_" + "Ab1-_" * 8 + "xyz"
     f = tmp_path / "t"
     f.write_text(token + "\n")
+    os.chmod(f, 0o440)  # the stack's convention: owned by another uid, readable through a group
     assert main(["--data-dir", d, "token", "register", "api", "--label", "x", "--token-file", str(f)]) == 0
     assert Store(ServerConfig.load(data_dir).store_db).project_for_ingest_token(token) == "api"
 

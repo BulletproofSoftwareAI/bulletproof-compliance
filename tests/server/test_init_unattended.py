@@ -44,6 +44,8 @@ def files(tmp_path):
     pw.write_text(PASSWORD + "\n")
     totp = secrets_dir / "admin-totp"
     totp.write_text(base64.b32encode(SECRET).decode().rstrip("=") + "\n")
+    for f in (pw, totp):
+        os.chmod(f, 0o600)  # secret files may not be readable by others
     return pw, totp
 
 

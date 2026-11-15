@@ -28,6 +28,8 @@ def init_cmd(tmp_path, monkeypatch):
     monkeypatch.delenv("WEB_CONCURRENCY", raising=False)
     (tmp_path / "pw").write_text("a long admin password")
     (tmp_path / "totp").write_text(base64.b32encode(os.urandom(20)).decode())
+    for name in ("pw", "totp"):
+        os.chmod(tmp_path / name, 0o600)
     d = tmp_path / "d"
 
     def run(*extra):
