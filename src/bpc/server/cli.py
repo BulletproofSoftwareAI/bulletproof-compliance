@@ -2,6 +2,7 @@
 
     bpcd init --data-dir DIR --origin ORIGIN --org NAME --public-url URL --admin-email EMAIL
               [--admin-password-file FILE --totp-secret-file FILE [--totp-secret-encoding base32|base64url]]
+              [--no-timestamping]
     bpcd init --data-dir DIR --check   exit 0 only if the setup is finished
     bpcd project add ID --name NAME [--repo owner/name ...] [--exist-ok]
     bpcd project ci-policy ID [--ref PATTERN ...] [--workflow PATTERN ...] [--forget-repository-ids]
@@ -108,6 +109,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="read the admin's authenticator secret from FILE instead of enrolling one at the terminal")
     p.add_argument("--totp-secret-encoding", choices=TOTP_ENCODINGS, default="base32",
                    help="how --totp-secret-file is encoded (default base32, as in an otpauth:// URI)")
+    p.add_argument("--no-timestamping", action="store_true",
+                   help="write tsa_url \"\" to bpcd.json: no RFC 3161 timestamps, so no outbound TSA requests "
+                        "(for a server without internet access)")
     p.add_argument("--check", action="store_true",
                    help="change nothing; exit 0 if the setup in --data-dir is finished, 1 if not")
 
@@ -264,8 +268,9 @@ def _init(ap: argparse.ArgumentParser, args: argparse.Namespace, data_dir: Path)
         ap.error(f"init needs {', '.join(missing)} (or --check)")
     if bool(args.admin_password_file) != bool(args.totp_secret_file):
         ap.error("--admin-password-file and --totp-secret-file go together")
+    options = {"tsa_url": ""} if args.no_timestamping else {}
     cfg = ServerConfig(data_dir=data_dir, origin=args.origin, org_name=args.org,
-                       public_url=args.public_url.rstrip("/"))
+                       public_url=args.public_url.rstrip("/"), **options)
     if args.admin_password_file:
         # Unattended: nothing is asked or shown, and a rerun is safe at any point.
         password = read_password_file(args.admin_password_file, min_length=MIN_PASSWORD)
@@ -290,7 +295,8 @@ def _init(ap: argparse.ArgumentParser, args: argparse.Namespace, data_dir: Path)
 
 def _init_finished_already(cfg: ServerConfig, args: argparse.Namespace) -> int:
     """An unattended init on a finished setup: a no-op if it asks for what is there, an error naming what differs."""
-    names = ["origin", "org_name", "public_url"]
+    # Only what the command sets is compared: a setting edited in bpcd.json since is not a difference.
+    names = ["origin", "org_name", "public_url"] + (["tsa_url"] if args.no_timestamping else [])
     differ = finished_setup_differences(cfg, names, args.admin_email)
     if differ:
         raise CliError(f"{cfg.data_dir} is already initialised with other settings ({', '.join(differ)}); "

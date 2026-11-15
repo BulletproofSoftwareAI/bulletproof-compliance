@@ -374,7 +374,8 @@ def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_clie
             checkpoint = {"size": cp["size"],
                           "signature": "valid" if checkpoint_signature_ok(svc.ledger, cp) else "invalid"}
         ok = checkpoint is None or checkpoint["signature"] == "valid"
-        return JSONResponse({"ok": ok, "origin": svc.cfg.origin, "ledger": "readable", "checkpoint": checkpoint},
+        return JSONResponse({"ok": ok, "origin": svc.cfg.origin, "ledger": "readable", "checkpoint": checkpoint,
+                             "timestamping": "off" if svc.tsa_stamper is None else "on"},
                             status_code=200 if ok else 503)
 
     @app.get("/.well-known/jwks.json")
