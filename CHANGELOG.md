@@ -148,7 +148,8 @@ deployment that uses none of the new flags or settings behaves as before.
   beneath it (the root itself, `keys/`, `blobs/`, each `blobs/<project>/`, `documents/` and each
   `documents/<project>/<type>/<id>/`) must be a real directory, checked with `lstat` and never
   followed, owned by bpcd's user, with no group or other write bit (0700, 0750 and 0755 pass; 0770
-  and 0775 are refused). Init (fresh and resumed), `init --check`, serve and every other command
+  and 0775 are refused; the data directory itself is stricter, see the next entry). Init (fresh and
+  resumed), `init --check`, serve and every other command
   refuse otherwise, naming the directory. `--check` and serve report the same list. Before,
   `mkdir(exist_ok=True)` took a planted link, so a resumed init wrote the seal key into a linked
   `keys/`, and blobs and documents went to wherever a linked `blobs/` or `documents/` pointed. **Existing installs:** a data directory, `keys/` or
@@ -156,11 +157,34 @@ deployment that uses none of the new flags or settings behaves as before.
   runs as, is now refused. So are `documents/` levels created group-writable under a umask of 002 (they
   used to get the umask's mode). Fix with `chmod go-w` or `chown`. Init still makes the data
   directory 0700, now through a descriptor opened with `O_NOFOLLOW`. New document directories are
-  0750 at every level. The process lock no longer creates a missing data directory. Whatever is at
+  0700 at every level. The process lock no longer creates a missing data directory. Whatever is at
   one of those names must be the directory: a regular file, FIFO, socket or device at
   `blobs/<project>` or at any `documents/` level is refused like a link. Before, it was skipped, so
   `init --check` said complete and serve started, and the first payload or document for that project
   failed.
+- **The data directory gives the group and others no access at all.** It holds `server.sqlite`
+  (password hashes and the raw TOTP secrets) and the keys, and SQLite used to create the databases
+  0644. The rule above only refused group or other write, so after `chmod 755` on the data directory
+  `init --check` and serve passed while any local user could enter it and copy the credential store.
+  Now the data directory (the target, when your setting is a link) must have no group or other bit at
+  all: 0700 passes, and 0750, 0755, 0711, 0710 and 0701 are refused by `init --check`, serve and every
+  other command alike, with `.../d has permissions 0o755: the data directory holds the credential store
+  and the keys, so only its owner may have any access (chmod 700 .../d)`. **Existing installs:** a
+  data directory init created (0700) or the Docker image's `/data` (0700) is unaffected. One you made
+  wider by hand is refused: run `chmod 700 <data directory>` (in the container:
+  `docker compose run --rm --entrypoint chmod bpcd 700 /data`, as bpcd's own user). Rerunning `bpcd init` on an interrupted
+  setup makes it 0700 itself, as init always has. The directories beneath keep the rule above.
+- **bpcd sets the mode of what it creates, whatever the umask.** Both databases are created 0600, and
+  SQLite gives each `-wal`, `-shm` and `-journal` the database file's mode whenever any connection
+  creates one, so they are 0600 too. Blobs and issued documents' files are created 0400 (read only,
+  owner only; were 0444), document directories 0700 (were 0750), and every directory bpcd creates gets
+  exactly the mode it asks for (before, `os.mkdir` applied the umask, which can only narrow it). An
+  auditor bundle (`bpcd export`, the portal's export) and `population --out` are written 0600, with
+  0700 directories in a bundle written as a tree (were 0644 and 0755 under umask 022, and
+  world-writable under umask 000). **Existing installs:** existing files keep their modes. A
+  `server.sqlite` or `ledger.sqlite` created 0644 by an earlier version is accepted, not refused or
+  changed (its new sidecars are 0644 too): the 0700 data directory protects it. To tighten it anyway,
+  stop bpcd and run `chmod 600 <data directory>/*.sqlite*`.
 - **Names reserved for regular files refuse anything else, without blocking.** `bpcd.json`, the init
   record, the lock, the ledger key, the seal key, `seal.crt`, both databases and their `-wal`/`-shm`,
   every blob and every issued document's file must be regular files: a directory, FIFO, socket or link
@@ -176,8 +200,8 @@ deployment that uses none of the new flags or settings behaves as before.
   with `O_NOFOLLOW` and must be a regular file. Before, a linked blob's target went into the auditor
   bundle (`bpcd export`, the portal's export). A document file must be a regular file in directories
   that pass the rule above. Before, the API markdown route and the portal's file route served a
-  link's target. Both are now refused (an error naming the blob, or 410). A new blob gets its 0444
-  mode on its descriptor, not by name. The interactive init's resume probe no longer opens a store
+  link's target. Both are now refused (an error naming the blob, or 410). A new blob gets its mode
+  (now 0400) on its descriptor, not by name. The interactive init's resume probe no longer opens a store
   reached through a link.
 - Every file-system operation init, `--check` and serve perform on the data directory is listed in
   [docs/data-directory-file-operations.md](docs/data-directory-file-operations.md), with what it

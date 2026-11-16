@@ -75,13 +75,23 @@ bpcd --data-dir /data init --check        # exit 0: the setup is finished
   one init has yet to create). bpcd resolves it once at start and uses the target. Nothing beneath it
   may be a link: the data directory itself, `keys/`, `blobs/` and `documents/`, and every directory
   bpcd creates inside them, must be a real directory owned by bpcd's user that the group and others
-  cannot write (0700, 0750 and 0755 pass; 0770 and 0775 are refused). A file, FIFO or socket where
-  a directory belongs is refused like a link, and the names bpcd keeps files at (settings, keys,
-  databases, blobs, document files) must hold regular files. Init, `init --check`, serve and every
-  other command refuse, naming the entry. Fix it with `chown` and `chmod go-w`, or by replacing the
-  entry with the directory or file it should be. Every file operation bpcd performs on the
-  data directory, and what it follows, is listed in
-  [data-directory-file-operations.md](data-directory-file-operations.md).
+  cannot write (0700, 0750 and 0755 pass; 0770 and 0775 are refused). The data directory itself (the
+  target, when it is a link) must give the group and others no access at all, `mode & 0o077` must
+  be 0: it holds `server.sqlite` (password hashes, the raw TOTP secrets) and the keys, so 0700 passes
+  and 0750, 0755 and 0711 are refused, with `chmod 700 <data directory>` in the message. Init makes
+  it 0700, and so does the Docker image. A file, FIFO or socket where a directory belongs is refused
+  like a link, and the names bpcd keeps files at (settings, keys, databases, blobs, document files)
+  must hold regular files. Init, `init --check`, serve and every other command refuse, naming the
+  entry. Fix it with `chmod 700` on the data directory, `chown` and `chmod go-w` beneath it, or by
+  replacing the entry with the directory or file it should be.
+- **File modes.** bpcd sets the mode of every file and directory it creates, whatever your umask:
+  both databases and their `-wal`, `-shm` and `-journal` 0600, the keys and `bpcd.init.json` 0600,
+  blobs and document files 0400, the directories 0700, `bpcd.json` and `seal.crt` (no secrets) 0644.
+  An auditor bundle and `population --out` are written 0600 wherever you tell bpcd to put them. A
+  database an earlier version created 0644 is accepted and left as it is (the 0700 data directory
+  protects it); stop bpcd and `chmod 600 <data directory>/*.sqlite*` to tighten it. Every file
+  operation bpcd performs on the data directory, what it follows and the mode it creates, is listed
+  in [data-directory-file-operations.md](data-directory-file-operations.md).
 - **The init record.** `bpcd.init.json` (0600, in the data directory) is written by the first step
   and kept: the settings, the admin email, the admin password's scrypt hash and a salted HMAC of the
   TOTP secret, never a secret itself, and from the ledger-key step on the ledger key's id. Reruns
