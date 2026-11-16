@@ -263,6 +263,15 @@ def test_a_computation_that_never_returns_is_bounded_and_then_replaced(summary, 
         return real(ledger, project, controls, *a, **k)
 
     monkeypatch.setattr(app_module, "evaluate", first_one_hangs)
+    finished, real_summary = [], app_module.cross_project_summary
+
+    def summary_then_count(svc):
+        try:
+            return real_summary(svc)
+        finally:
+            finished.append(True)
+
+    monkeypatch.setattr(app_module, "cross_project_summary", summary_then_count)
     out = []
     try:
         t = threading.Thread(target=lambda: out.append(client.get("/v1/summary", headers=bearer(token))),
@@ -276,9 +285,13 @@ def test_a_computation_that_never_returns_is_bounded_and_then_replaced(summary, 
         time.sleep(0.6)  # past the deadline: the stuck computation is abandoned, a new one may start
         r = client.get("/v1/summary", headers=bearer(token))
         assert r.status_code == 200 and r.json()["stale"] is False
+        assert calls[1:] == ["api", "web"]  # the replacement; the stuck one is still on its first project
     finally:
         release.set()
-    assert calls[1:] == ["api", "web"]
+        # The stuck computation resumes and reads the ledger: let it finish before the fixture shuts the
+        # app down, so the test never depends on the shutdown waiting for it.
+        assert wait_for(lambda: len(finished) == 2, timeout=30)
+    assert calls == ["api", "api", "web", "web"]
 
 
 @pytest.mark.parametrize("ttl", [30, 0])
