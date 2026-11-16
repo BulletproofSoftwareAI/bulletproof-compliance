@@ -94,9 +94,42 @@ def read_init_record(data_dir: Path) -> dict[str, Any] | None:
         body = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         raise SetupError(f"the init record {path} cannot be read; {recovery(data_dir)}") from None
-    if not isinstance(body, dict):
-        raise SetupError(f"the init record {path} is not an init record; {recovery(data_dir)}")
+    wrong = ["the whole file"] if not isinstance(body, dict) else malformed_fields(body)
+    if wrong:
+        raise SetupError(f"the init record {path} is not an init record (bad or missing: {', '.join(wrong)}); "
+                         f"{recovery(data_dir)}")
     return body
+
+
+_SCRYPT_HASH = re.compile(r"scrypt\$[1-9][0-9]*\$[1-9][0-9]*\$[1-9][0-9]*\$[A-Za-z0-9+/]+=*\$[A-Za-z0-9+/]+=*")
+
+
+def _is_base64(text: Any, *, min_bytes: int) -> bool:
+    try:
+        return isinstance(text, str) and len(base64.b64decode(text, validate=True)) >= min_bytes
+    except ValueError:
+        return False
+
+
+def malformed_fields(body: dict[str, Any]) -> list[str]:
+    """The fields of an init record that are missing or not what init writes, by name (never by value).
+    Every record has them from the first step on, except ledger_kid, which the ledger-key step adds."""
+    wrong = []
+    if not isinstance(body.get("config"), dict):
+        wrong.append("config")
+    if not isinstance(body.get("admin_email"), str) or not body["admin_email"]:
+        wrong.append("admin_email")
+    password_hash = body.get("admin_password_scrypt")
+    if not isinstance(password_hash, str) or not _SCRYPT_HASH.fullmatch(password_hash):
+        wrong.append("admin_password_scrypt")
+    verifier = body.get("totp_verifier")
+    if not (isinstance(verifier, dict) and _is_base64(verifier.get("salt"), min_bytes=16)
+            and isinstance(verifier.get("hmac_sha256"), str)
+            and re.fullmatch(r"[0-9a-f]{64}", verifier["hmac_sha256"])):
+        wrong.append("totp_verifier")
+    if "ledger_kid" in body and (not isinstance(body["ledger_kid"], str) or not body["ledger_kid"]):
+        wrong.append("ledger_kid")
+    return wrong
 
 
 _MKSTEMP_PART = "[a-z0-9_]{8}"  # tempfile's random part: 8 of abcdefghijklmnopqrstuvwxyz0123456789_
@@ -342,7 +375,26 @@ def setup_problems(data_dir: Path) -> list[str]:
             con.close()
     if not admins:
         problems.append("admin: no enabled admin user")
+    problems += _init_record_problems(cfg)
     return problems
+
+
+def _init_record_problems(cfg: ServerConfig) -> list[str]:
+    """The kept init record is what makes the unattended init repeatable: it must be there, private, whole
+    and bound to this data directory's ledger key. Reads only."""
+    path = cfg.data_dir / INIT_RECORD_NAME
+    try:
+        record = read_init_record(cfg.data_dir)  # one descriptor, no symlink, mode & 0o027 == 0, well formed
+    except SetupError as exc:
+        return [f"init record: {exc}"]
+    if record is None:
+        return [f"init record: {path} is missing, so the unattended init cannot be repeated; "
+                f"restore {INIT_RECORD_NAME} from a backup of {cfg.data_dir}"]
+    problem = binding_problem(cfg, record)
+    if problem:
+        return [f"init record: {path} does not belong to this setup: {problem}; "
+                f"restore {INIT_RECORD_NAME} from a backup of {cfg.data_dir}"]
+    return []
 
 
 def finished_setup_differences(requested: ServerConfig, names: list[str], admin_email: str) -> list[str]:
