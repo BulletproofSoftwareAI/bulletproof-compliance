@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.record import PROJECT_RE, matches
-from ..core.signing import create_private_database
+from ..core.signing import create_private_database, database_link_problem
 from ..core.timefmt import utc_now
 from .auth import INGEST_TOKEN_PREFIX, hash_token, is_token, mint_token
 
@@ -63,20 +63,6 @@ _SCHEMA = [
 
 class StoreError(ValueError):
     pass
-
-
-def database_link_problem(path: Path | str) -> str | None:
-    """Why the database name or its -wal/-shm is not a plain file (a link or another entry), or None.
-    SQLite follows a link and puts its -wal/-shm next to the target, so no connection may open such a name."""
-    path = Path(path)
-    for entry in (path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")):
-        try:
-            st = os.lstat(entry)
-        except FileNotFoundError:
-            continue
-        if not stat.S_ISREG(st.st_mode):
-            return f"{entry} is not a regular file (a symbolic link or another entry); remove or restore it"
-    return None
 
 
 def database_entry_problem(path: Path | str) -> str | None:
@@ -132,6 +118,9 @@ class Store:
     def __init__(self, path: Path | str) -> None:
         # It holds password hashes and TOTP secrets: a new store is created 0600 whatever the umask, and
         # SQLite gives its -wal, -shm and -journal the same mode whenever it creates them.
+        problem = database_link_problem(path)  # every command comes through here: a link is never followed
+        if problem:
+            raise StoreError(f"refusing the store: {problem}")
         create_private_database(path)
         self._con = sqlite3.connect(path, isolation_level=None, check_same_thread=False, timeout=30)
         self._con.row_factory = sqlite3.Row

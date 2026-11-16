@@ -59,6 +59,7 @@ from .signing import (
     b64url,
     b64url_decode,
     create_private_database,
+    database_link_problem,
     dsse_sign,
     kid_for,
     directory_problem,
@@ -168,6 +169,9 @@ class Ledger:
             ensure_directory(self.blob_dir, mode=0o700)
         except UnsafeDirectoryError as exc:
             raise LedgerError(f"refusing the blob directory: {exc}") from None
+        problem = database_link_problem(self.db_path)  # every command comes through here
+        if problem:
+            raise LedgerError(f"refusing the ledger: {problem}")
         create_private_database(self.db_path)  # 0600 whatever the umask; SQLite gives its sidecars that mode
         self._con = sqlite3.connect(self.db_path, isolation_level=None, check_same_thread=False, timeout=30)
         self._con.execute("PRAGMA journal_mode=WAL")

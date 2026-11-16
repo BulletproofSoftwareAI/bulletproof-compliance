@@ -264,6 +264,21 @@ def replace_file(path: Path | str, data: bytes, *, mode: int = 0o644) -> None:
     sync_directory(path.parent)
 
 
+def database_link_problem(path: Path | str) -> str | None:
+    """Why the database name or its -wal/-shm/-journal is not a plain file (a link or another entry), or
+    None. SQLite follows a link and puts its sidecars next to the target, so no connection may open such a
+    name. `Store` and `Ledger` call this themselves before they connect: no command can skip it."""
+    path = Path(path)
+    for entry in (path, *(path.with_name(path.name + suffix) for suffix in ("-wal", "-shm", "-journal"))):
+        try:
+            st = os.lstat(entry)
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            return f"{entry} is not a regular file (a symbolic link or another entry); remove or restore it"
+    return None
+
+
 def create_private_database(path: Path | str) -> bool:
     """Create an empty database file at `path`, mode 0600 whatever the umask, unless something is at its
     name (O_EXCL: a link, even a dangling one, is never followed). True if it was created.
