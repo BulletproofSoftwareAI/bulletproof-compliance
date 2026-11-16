@@ -58,7 +58,8 @@ SERVER_SET_FIELDS = frozenset({"assurance", "actor_kind"})
 MAX_GATE_TITLE = 200
 
 
-__all__ = ["SingleProcessError", "create_app", "open_services", "run_sync_once", "single_process_lock"]
+__all__ = ["SingleProcessError", "create_app", "open_services", "run_sync_once", "single_process_lock",
+           "startup_problems"]
 
 
 class ApiError(Exception):
@@ -99,7 +100,7 @@ def open_services(cfg: ServerConfig, *, oidc: GitHubOidc | None = None,
         oidc=oidc or GitHubOidc(cfg.oidc_audience),
         github_client_factory=github_client_factory,
         tsa_stamper=tsa_stamper if tsa_stamper is not None else (http_stamper(cfg.tsa_url) if cfg.tsa_url else None),
-        controls=load_controls(cfg.controls_file) if cfg.controls_file else default_controls(),
+        controls=configured_controls(cfg),
         ingest_limiter=TokenBucket(rate_per_s=cfg.ingest_rate_per_min / 60, burst=max(1, cfg.ingest_burst))
         if cfg.ingest_rate_per_min > 0 else None,
     )
@@ -331,6 +332,60 @@ def summary_token_digest(cfg: ServerConfig) -> bytes | None:
     except SecretFileError as exc:
         raise ConfigError(f"summary_token_file: {exc}") from None
     return hashlib.sha256(token.encode("ascii")).digest()
+
+
+def configured_controls(cfg: ServerConfig) -> ControlSet:
+    """The internal controls serve evaluates: cfg.controls_file, or the packaged default set."""
+    return load_controls(cfg.controls_file) if cfg.controls_file else default_controls()
+
+
+def startup_problems(cfg: ServerConfig) -> list[str]:
+    """Everything that stops `bpcd serve` from starting on an initialised data directory, or []. Reads only.
+
+    `bpcd serve` runs this before it listens and refuses to start on any problem; `bpcd init --check`
+    reports the same list. Each item uses the loader serve itself uses: the summary token
+    (summary_token_digest, as create_app), the controls (configured_controls, as open_services), the ledger
+    key (FileSigner.load, which load_or_create uses for an existing key; on an initialised data directory a
+    missing key is refused, never replaced), the ledger database (the origin and current-key checks Ledger
+    runs when it opens), the seal key and certificate (the reader seal_pdf uses, so a broken seal stops the
+    server at start rather than at the first document) and the store (store_file_problem).
+    """
+    from ..docs.seal import SealError, load_certificate, load_seal_key, seal_matches
+    from ..controls.engine import ControlError
+    from ..core.ledger import ledger_file_problem
+    from ..core.signing import KeyringError
+    from .store import store_file_problem
+
+    problems = []
+    try:
+        summary_token_digest(cfg)
+    except ConfigError as exc:
+        problems.append(str(exc))
+    try:
+        configured_controls(cfg)
+    except ControlError as exc:
+        problems.append(f"controls_file: {exc}")
+    signer_kid = None
+    try:
+        signer_kid = FileSigner.load(cfg.ledger_key).kid
+    except KeyringError as exc:
+        problems.append(f"ledger key: {exc}")
+    if cfg.ledger_db.exists():  # a ledger that is not there yet is created by the first start
+        problem = ledger_file_problem(cfg.ledger_db, origin=cfg.origin, signer_kid=signer_kid)
+        if problem:
+            problems.append(f"ledger: {problem}")
+    try:
+        key = load_seal_key(cfg.seal_key)  # one descriptor, never a symlink: what is checked is what is read
+        if not cfg.seal_cert.is_file():  # the certificate is public: only its presence and its key matter
+            raise SealError(f"{cfg.seal_cert.name} is missing from {cfg.keys_dir}")
+        if not seal_matches(key, load_certificate(cfg.seal_cert)):
+            raise SealError(f"{cfg.seal_cert.name} does not certify {cfg.seal_key.name}")
+    except (SealError, OSError, ValueError) as exc:
+        problems.append(f"seal: {exc}")
+    problem = store_file_problem(cfg.store_db)
+    if problem:
+        problems.append(f"store: {problem}")
+    return problems
 
 
 def _check_summary_credential(request: Request, digest: bytes | None) -> None:

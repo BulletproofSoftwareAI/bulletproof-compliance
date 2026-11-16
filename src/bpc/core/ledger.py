@@ -199,24 +199,19 @@ class Ledger:
                 ("anchor_not_before", now),
             ):
                 self._con.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (k, v))
-        elif meta.get("origin") != self.origin:
-            raise LedgerError(f"ledger origin is {meta.get('origin')!r}, not {self.origin!r}")
+        elif problem := _origin_problem(meta, self.origin):
+            raise LedgerError(problem)
 
     def _check_signer_is_current(self) -> None:
-        expected = self.current_kid()
-        if expected != self._signer.kid:
-            raise LedgerError(f"signer {self._signer.kid} is not the ledger's current key {expected}")
+        problem = _signer_problem(self.current_kid(), self._signer.kid)
+        if problem:
+            raise LedgerError(problem)
 
     def meta(self) -> dict[str, str]:
         return dict(self._con.execute("SELECT key, value FROM meta").fetchall())
 
     def current_kid(self) -> str:
-        current = kid_for(b64url_decode(self.meta()["anchor_public_key"]))
-        for env in self.key_events():
-            stmt = json.loads(_dsse_payload(env))
-            if "new_kid" in stmt:
-                current = stmt["new_kid"]
-        return current
+        return _current_kid(self.meta(), self.key_events())
 
     # ── appends ──────────────────────────────────────────────────────────────
 
@@ -700,6 +695,46 @@ class Ledger:
 
 def _dsse_payload(env: dict[str, Any]) -> bytes:
     return base64.b64decode(env["payload"])
+
+
+def _origin_problem(meta: dict[str, str], origin: str) -> str | None:
+    return None if meta.get("origin") == origin else f"ledger origin is {meta.get('origin')!r}, not {origin!r}"
+
+
+def _signer_problem(current_kid: str, signer_kid: str) -> str | None:
+    return None if current_kid == signer_kid else f"signer {signer_kid} is not the ledger's current key {current_kid}"
+
+
+def _current_kid(meta: dict[str, str], key_events: list[dict[str, Any]]) -> str:
+    current = kid_for(b64url_decode(meta["anchor_public_key"]))
+    for env in key_events:
+        stmt = json.loads(_dsse_payload(env))
+        if "new_kid" in stmt:
+            current = stmt["new_kid"]
+    return current
+
+
+def ledger_file_problem(db_path: Path | str, *, origin: str, signer_kid: str | None) -> str | None:
+    """What Ledger(db_path, ..., origin=origin) would refuse in an existing ledger database, or None. Read
+    only: opened `immutable` (no -wal/-shm file is created). The origin and current-key checks are the ones
+    Ledger runs when it opens (_origin_problem, _signer_problem); a database without tables is one Ledger
+    initialises, so nothing is wrong with it. `signer_kid` None skips the key check (no key to compare)."""
+    con = sqlite3.connect(f"file:{db_path}?mode=ro&immutable=1", uri=True)
+    try:
+        if not con.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall():
+            return None
+        meta = dict(con.execute("SELECT key, value FROM meta").fetchall())
+        events = [json.loads(r[0]) for r in con.execute("SELECT envelope FROM key_events ORDER BY id")]
+        if not meta:
+            return None
+        problem = _origin_problem(meta, origin)
+        if problem is None and signer_kid is not None:
+            problem = _signer_problem(_current_kid(meta, events), signer_kid)
+        return problem
+    except (sqlite3.Error, ValueError, KeyError) as exc:
+        return f"the ledger database {db_path} cannot be read ({type(exc).__name__}: {exc})"
+    finally:
+        con.close()
 
 
 def _unlink(path: Path) -> None:

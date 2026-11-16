@@ -32,7 +32,7 @@ from typing import Any
 
 from ..core.signing import (OWNER_ONLY_MODE, FileSigner, KeyringError, PrivateFileError, read_private_file,
                             replace_file, temporary_glob, write_new_file)
-from ..docs.seal import SealError, ensure_seal, load_certificate, load_seal_key, seal_matches
+from ..docs.seal import ensure_seal
 from .auth import check_password, hash_password
 from .config import CONFIG_NAME, ConfigError, ServerConfig
 from .store import Store
@@ -362,24 +362,18 @@ def interrupted_admin_exists(cfg: ServerConfig, email: str) -> bool:
 
 
 def setup_problems(data_dir: Path) -> list[str]:
-    """What is missing from a finished setup; empty when it is complete. Reads only; creates nothing."""
+    """What is missing from a finished setup; empty when it is complete. Reads only; creates nothing.
+
+    First everything `bpcd serve` refuses to start on (app.startup_problems: the same list and loaders
+    serve uses, so --check passes exactly when serve can start), then what only a finished setup needs and
+    serve does not load: an enabled admin and the init record that makes the unattended init repeatable."""
+    from .app import startup_problems
+
     try:
-        cfg = ServerConfig.load(data_dir)
+        cfg = ServerConfig.load(data_dir)  # the loader serve uses
     except (ConfigError, OSError, ValueError, TypeError) as exc:
         return [f"configuration: {exc}"]
-    problems = []
-    try:
-        FileSigner.load(cfg.ledger_key)  # load only: --check never creates a key
-    except (KeyringError, OSError, ValueError) as exc:
-        problems.append(f"ledger key: {exc}")
-    try:
-        key = load_seal_key(cfg.seal_key)  # one descriptor, never a symlink: what is checked is what is read
-        if not cfg.seal_cert.is_file():  # the certificate is public: only its presence and its key matter
-            raise SealError(f"{cfg.seal_cert.name} is missing from {cfg.keys_dir}")
-        if not seal_matches(key, load_certificate(cfg.seal_cert)):
-            raise SealError(f"{cfg.seal_cert.name} does not certify {cfg.seal_key.name}")
-    except (SealError, OSError, ValueError) as exc:
-        problems.append(f"seal: {exc}")
+    problems = startup_problems(cfg)
     con = _read_only_store(cfg.store_db)
     try:
         admins = 0 if con is None else sum(

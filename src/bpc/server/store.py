@@ -62,6 +62,23 @@ class StoreError(ValueError):
     pass
 
 
+def store_file_problem(path: Path | str) -> str | None:
+    """Why an initialised data directory's store cannot be opened, or None. Read only (`immutable`: no
+    -wal/-shm file is created). `bpcd init` creates the store with the first admin, so a missing store on
+    an initialised data directory means every user, token and gate is gone: refused, not recreated."""
+    path = Path(path)
+    if not path.exists():
+        return f"{path} is missing (bpcd init creates it with the first admin); restore it from a backup"
+    con = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
+    try:
+        con.execute("SELECT name FROM sqlite_master").fetchall()
+    except sqlite3.Error as exc:
+        return f"{path} is not a readable SQLite database ({exc})"
+    finally:
+        con.close()
+    return None
+
+
 @dataclass(frozen=True)
 class User:
     id: str

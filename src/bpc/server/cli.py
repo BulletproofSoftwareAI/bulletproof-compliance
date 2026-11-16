@@ -362,8 +362,13 @@ def _run(cfg: ServerConfig, args: argparse.Namespace) -> int:
     if args.cmd == "serve":
         import uvicorn
 
-        from .app import create_app
+        from .app import create_app, startup_problems
 
+        # Refuse to start on anything `bpcd init --check` reports for these files (the same list, the same
+        # loaders), before the lock is taken or any file is created.
+        problems = startup_problems(cfg)
+        if problems:
+            raise CliError(f"{cfg.data_dir}: cannot start: " + "; ".join(problems))
         # The sign-in throttle counts failures per client address, so behind a reverse proxy the real
         # address must come from the proxy, and only from it: anyone else could forge the header.
         uvicorn.run(create_app(cfg), host=args.host, port=args.port, workers=1,
