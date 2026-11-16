@@ -21,7 +21,11 @@ deployment that uses none of the new flags or settings behaves as before.
   (a symbolic link is refused), checked on that descriptor (a regular file, at most 4096 bytes) and
   refused if its mode gives others any access or the group write (`mode & 0o027`); 0600, 0400, 0640
   and 0440 are accepted. Ownership is not checked: a container platform's secrets belong to another
-  uid and are shared through a group.
+  uid and are shared through a group. Init and `init --check` read the files they resume from or
+  check the same way, through one reader: the init record (at most 64 KiB), the ledger key when it
+  already exists, and the seal key. `bpcd serve` loads the ledger key and signs PDFs with the seal key
+  as before (no group or other access at all, `mode & 0o077`), so a group-readable key that init
+  accepts is still refused by the server.
 - **`bpcd init` finishes an interrupted setup.** Init runs in steps (settings, ledger key, seal,
   admin, finish); a rerun after a kill at any point completes the setup. Keys, the seal certificate,
   the init record and `bpcd.json` are written to a new temporary file with an unpredictable name
@@ -38,7 +42,10 @@ deployment that uses none of the new flags or settings behaves as before.
   `bpcd.init.json` from a backup of the data directory, or remove the data directory and start
   over). `bpcd.json` is still written last. An interrupted interactive setup is
   finished by typing the admin password again (the enrolled authenticator is kept); before any admin
-  exists, a new interactive enrolment replaces the recorded verifiers.
+  exists, a new interactive enrolment replaces the recorded verifiers. Whether the admin exists is
+  read through a read-only connection that sees SQLite's write-ahead log, so a run killed after the
+  admin row committed and before it reached the database file resumes too; the admin step moves the
+  row into the database file whenever it finds or creates it.
 - **Unattended reruns are no-ops.** With the two files, init on a finished setup exits 0 and changes
   nothing when origin, org, public URL, admin email and both credential files match the init record
   (and `tsa_url` and `summary_token_file`, when their flags are given). Any other value exits 1 naming
@@ -46,7 +53,9 @@ deployment that uses none of the new flags or settings behaves as before.
   password changed later does not make the unchanged command fail.
 - **`bpcd init --check`** writes nothing and exits 0 only when the setup is finished: `bpcd.json`
   loads, the ledger key (loaded through one `O_NOFOLLOW` descriptor, never created) and the seal key
-  and certificate are present, private and match, and an enabled admin exists. It opens the store
+  (read the same way) and certificate are present, private and match, an enabled admin exists, and
+  the init record is there, private, well formed and bound to this ledger key (without it the
+  unattended init cannot be repeated). It opens the store
   `immutable`, so it creates no SQLite `-shm`/`-wal` file and works on a read-only data directory.
   Otherwise it lists what is missing and exits 1.
 - **`bpcd init --no-timestamping`** writes `tsa_url: ""` (which already turned RFC 3161 timestamps

@@ -65,7 +65,9 @@ bpcd --data-dir /data init --check        # exit 0: the setup is finished
   others no access and the group no write: `mode & 0o027` must be 0. So 0600, 0400, 0640 and 0440 are
   accepted, and 0644 is refused. Ownership is not checked, because a platform's secrets usually belong
   to another uid and reach bpcd through a group (0440 in a 0750 directory). `bpcd token generate`
-  writes 0600, and `--if-missing` applies the same rule to a file it would keep.
+  writes 0600, and `--if-missing` applies the same rule to a file it would keep. Init and
+  `init --check` read the init record, an existing ledger key and the seal key the same way.
+  `bpcd serve` still wants both keys with no group or other access at all (0600 or 0400), as before.
 - **The init record.** `bpcd.init.json` (0600, in the data directory) is written by the first step
   and kept: the settings, the admin email, the admin password's scrypt hash and a salted HMAC of the
   TOTP secret, never a secret itself, and from the ledger-key step on the ledger key's id. Reruns
@@ -84,7 +86,9 @@ bpcd --data-dir /data init --check        # exit 0: the setup is finished
   compared with the init record, not with the admin's current account, so a password changed later
   does not make the unchanged command fail (and the command never resets it).
 - **`init --check`** writes nothing, not even SQLite's `-shm` and `-wal` files, and works on a
-  read-only data directory.
+  read-only data directory. It also exits 1 when `bpcd.init.json` is missing, unreadable, a
+  symbolic link, readable by others, malformed or bound to another ledger key, because the same
+  init command could then not be repeated.
 - **Timestamping.** `--no-timestamping` writes `tsa_url: ""`, so bpcd makes no request to a TSA. Set
   it when the container has no internet access; otherwise each checkpoint run logs a failed request.
 - **The summary credential.** With `summary_token_file` set, `GET /v1/summary` with
