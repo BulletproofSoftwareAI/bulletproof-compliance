@@ -126,7 +126,11 @@ class FileSigner(_KeySigner):
         path = Path(path)
         if os.path.lexists(path):  # anything there, a symlink included, is loaded (and judged) by load
             return cls.load(path)
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        path.parent.parent.mkdir(parents=True, exist_ok=True)
+        try:  # never create a key through a linked or shared directory
+            ensure_directory(path.parent, mode=0o700)
+        except UnsafeDirectoryError as exc:
+            raise KeyringError(f"refusing to create the ledger key: {exc}") from None
         key = Ed25519PrivateKey.generate()
         pem = key.private_bytes(
             serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
@@ -267,6 +271,64 @@ def sync_directory(directory: Path) -> None:
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+# ── bpcd's directories ───────────────────────────────────────────────────────
+
+# A directory bpcd creates files beneath must be a real directory (never a symbolic link: a link would send
+# everything created beneath it elsewhere), owned by bpcd's user, that the group and others cannot write
+# (so nobody else can put a link, or anything, into it). Checked with lstat, never following the last
+# component; checking each directory from the data directory down means no other user can swap one later.
+DIRECTORY_FORBIDDEN_MODE = 0o022
+
+
+class UnsafeDirectoryError(ValueError):
+    """A directory bpcd would use is a link, not a directory, another user's, or writable by others."""
+
+
+def directory_problem(path: Path | str) -> str | None:
+    """Why `path` cannot be one of bpcd's directories, or None (also when nothing is there)."""
+    path = Path(path)
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    if stat.S_ISLNK(st.st_mode):
+        return (f"{path} is a symbolic link; bpcd's directories must be real directories (put the directory "
+                "itself there; only the data directory may be a link, and it is resolved at start)")
+    if not stat.S_ISDIR(st.st_mode):
+        return f"{path} is not a directory; remove or restore it"
+    if st.st_uid != os.geteuid():
+        return f"{path} belongs to uid {st.st_uid}, not to bpcd's user (uid {os.geteuid()}); chown it"
+    mode = stat.S_IMODE(st.st_mode)
+    if mode & DIRECTORY_FORBIDDEN_MODE:
+        return f"{path} has permissions {oct(mode)}: only its owner may write to it (chmod go-w it)"
+    return None
+
+
+def ensure_directory(path: Path | str, *, mode: int = 0o700) -> Path:
+    """Create the directory `path` (its parent must exist) unless something is at its name, then require
+    it to pass directory_problem. os.mkdir never follows a link at `path`; mode is the umask-reduced mode."""
+    path = Path(path)
+    with contextlib.suppress(FileExistsError):
+        os.mkdir(path, mode)
+    problem = directory_problem(path)
+    if problem is None and not os.path.isdir(path):  # removed in between
+        problem = f"{path} disappeared while bpcd created it"
+    if problem:
+        raise UnsafeDirectoryError(problem)
+    return path
+
+
+def ensure_directories(base: Path | str, *parts: str, mode: int = 0o700) -> Path:
+    """`base`/parts[0]/parts[1]/..., each level created with ensure_directory. `base` itself must pass."""
+    path = Path(base)
+    problem = directory_problem(path) or (None if path.is_dir() else f"{path} is missing")
+    if problem:
+        raise UnsafeDirectoryError(problem)
+    for part in parts:
+        path = ensure_directory(path / part, mode=mode)
+    return path
 
 
 # ── DSSE ─────────────────────────────────────────────────────────────────────

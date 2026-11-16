@@ -376,6 +376,11 @@ def _run(cfg: ServerConfig, args: argparse.Namespace) -> int:
                     proxy_headers=bool(args.trusted_proxy), forwarded_allow_ips=args.trusted_proxy or None,
                     server_header=False)
         return 0
+    from .app import directory_problems
+
+    problems = directory_problems(cfg)  # the check serve and init --check run, before anything is opened
+    if problems:
+        raise CliError(f"{cfg.data_dir}: " + "; ".join(problems))
     if args.cmd == "controls" and args.sub == "export":
         _export_controls(cfg, Path(args.directory))
         return 0

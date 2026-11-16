@@ -23,7 +23,7 @@ from ..controls.engine import ORG_PROJECT, ControlSet
 from ..controls.frameworks import FRAMEWORKS
 from ..core.canonical import canonical_bytes
 from ..core.ledger import Ledger
-from ..core.signing import Signer, dsse_sign
+from ..core.signing import Signer, dsse_sign, ensure_directories, ensure_directory
 from ..server.trust import CREDENTIALS, authorise
 from . import changepack, cisa, conformance, provenance
 from .base import OSCAL_VERSION, SELF_ASSESSMENT, CheckpointRef, DocumentError, json_bytes
@@ -171,7 +171,11 @@ def issue_document(
         raise DocumentError(f"record_attrs may not replace {sorted(set(extra) & set(attrs))}")
     attrs.update(extra)
     directory = output_path(docs_dir, project, attrs, "manifest").parent
-    directory.mkdir(parents=True, exist_ok=True, mode=0o750)
+    # Every level from docs_dir down is a real directory of bpcd's user that only it can write, created
+    # without following a link: a planted link would put the documents (and later reads) elsewhere.
+    Path(docs_dir).parent.mkdir(parents=True, exist_ok=True)
+    ensure_directory(docs_dir, mode=0o750)
+    ensure_directories(docs_dir, *directory.relative_to(docs_dir).parts, mode=0o750)
     files: dict[str, Path] = {}
     for name, data in outputs.items():
         files[name] = output_path(docs_dir, project, attrs, name)

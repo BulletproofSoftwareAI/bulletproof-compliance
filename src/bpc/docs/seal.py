@@ -17,7 +17,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from ..core.signing import MAX_KEY_FILE, OWNER_ONLY_MODE, PrivateFileError, read_private_file, write_new_file
+from ..core.signing import (MAX_KEY_FILE, OWNER_ONLY_MODE, PrivateFileError, UnsafeDirectoryError, ensure_directory,
+                            read_private_file, write_new_file)
 
 SEAL_YEARS = 5
 
@@ -44,7 +45,11 @@ def ensure_seal(key_path: Path, cert_path: Path, *, org_name: str) -> None:
     key_there = os.path.lexists(key_path)  # a symlink counts as there, and is then refused by load_seal_key
     if cert_path.exists() and not key_there:
         raise SealError(f"refusing to use {cert_path}: its key {key_path.name} is missing")
-    key_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    key_path.parent.parent.mkdir(parents=True, exist_ok=True)
+    try:  # never write the seal through a linked or shared directory
+        ensure_directory(key_path.parent, mode=0o700)
+    except UnsafeDirectoryError as exc:
+        raise SealError(f"refusing to write the seal: {exc}") from None
     if key_there:
         key = load_seal_key(key_path)
         if cert_path.exists():

@@ -30,8 +30,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..core.signing import (OWNER_ONLY_MODE, FileSigner, KeyringError, PrivateFileError, read_private_file,
-                            replace_file, temporary_glob, write_new_file)
+from ..core.signing import (OWNER_ONLY_MODE, FileSigner, KeyringError, PrivateFileError, UnsafeDirectoryError,
+                            directory_problem, ensure_directory, read_private_file, replace_file, temporary_glob,
+                            write_new_file)
 from ..docs.seal import ensure_seal
 from .auth import check_password, hash_password
 from .config import CONFIG_NAME, ConfigError, ServerConfig
@@ -309,18 +310,45 @@ INIT_STEPS: tuple[tuple[str, Callable[[InitRequest], None]], ...] = (
 )
 
 
+def _make_root(root: Path) -> None:
+    """Create the data directory 0700, or take the one there, and make it 0700 through a descriptor opened
+    without following a link: it must be a real directory of bpcd's user (ServerConfig resolved the
+    operator's link, if the data directory is one, so `root` is the target). Its parents are the
+    operator's and are created as the umask gives them, as before."""
+    root.parent.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(FileExistsError):
+        os.mkdir(root, 0o700)
+    try:
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError as exc:
+        raise SetupError(f"refusing the data directory: {directory_problem(root) or exc.strerror}") from None
+    try:
+        st = os.fstat(fd)
+        if st.st_uid != os.geteuid():
+            raise SetupError(f"refusing the data directory: {root} belongs to uid {st.st_uid}, not to bpcd's user "
+                             f"(uid {os.geteuid()}); chown it")
+        os.fchmod(fd, 0o700)
+    finally:
+        os.close(fd)
+
+
 def run_init(req: InitRequest) -> None:
     """Set up a new server, or finish one that was interrupted. Refuses a finished setup."""
-    from .app import single_process_lock
+    from .app import directory_problems, single_process_lock
 
     cfg = req.cfg
     if (cfg.data_dir / CONFIG_NAME).exists():
         raise SetupError(f"{cfg.data_dir} is already initialised")
     if len(req.password) < MIN_PASSWORD:
         raise SetupError(f"password must be at least {MIN_PASSWORD} characters")
-    cfg.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(cfg.data_dir, 0o700)
-    cfg.keys_dir.mkdir(exist_ok=True, mode=0o700)
+    _make_root(cfg.data_dir)
+    try:
+        ensure_directory(cfg.keys_dir, mode=0o700)
+    except UnsafeDirectoryError as exc:
+        raise SetupError(f"refusing the keys directory: {exc}") from None
+    problems = directory_problems(cfg)  # the check serve and init --check run: nothing is written through a link
+    if problems:
+        raise SetupError(f"{cfg.data_dir}: " + "; ".join(problems))
     with single_process_lock(cfg.lock_file):  # one init at a time, and never while bpcd serves
         if (cfg.data_dir / CONFIG_NAME).exists():
             raise SetupError(f"{cfg.data_dir} is already initialised")
@@ -411,8 +439,10 @@ def settle_databases(cfg: ServerConfig) -> None:
     """Move committed write-ahead-log changes into the store and ledger files, under the process lock (so
     never while bpcd serves). Only the unattended rerun does this; `init --check` writes nothing and refuses
     a database whose WAL is not empty. Entries that are not regular files are left for the check to refuse."""
-    from .app import single_process_lock
+    from .app import directory_problems, single_process_lock
 
+    if directory_problems(cfg):  # nothing is written into a directory the check refuses; it reports it
+        return
     with single_process_lock(cfg.lock_file):
         for db in (cfg.store_db, cfg.ledger_db):
             entries = (db, db.with_name(db.name + "-wal"), db.with_name(db.name + "-shm"))
@@ -447,7 +477,7 @@ def remove_leftovers(cfg: ServerConfig) -> None:
     targets = (cfg.data_dir / CONFIG_NAME, cfg.data_dir / INIT_RECORD_NAME, cfg.ledger_key, cfg.seal_key,
                cfg.seal_cert)
     for target in targets:
-        if not target.parent.is_dir():
+        if directory_problem(target.parent) or not target.parent.is_dir():  # never remove through a link
             continue
         for stale in target.parent.glob(temporary_glob(target)):  # only temporaries bpcd itself names
             with contextlib.suppress(FileNotFoundError):

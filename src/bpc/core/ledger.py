@@ -53,10 +53,13 @@ from .record import (
 )
 from .signing import (
     Signer,
+    UnsafeDirectoryError,
     b64url,
     b64url_decode,
     dsse_sign,
     kid_for,
+    directory_problem,
+    ensure_directory,
     revocation_statement,
     rotation_statement,
 )
@@ -157,7 +160,11 @@ class Ledger:
         self._signer = signer
         self._lock = threading.RLock()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.blob_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.blob_dir.parent.mkdir(parents=True, exist_ok=True)
+        try:  # payloads are never written through a linked or shared directory
+            ensure_directory(self.blob_dir, mode=0o700)
+        except UnsafeDirectoryError as exc:
+            raise LedgerError(f"refusing the blob directory: {exc}") from None
         self._con = sqlite3.connect(self.db_path, isolation_level=None, check_same_thread=False, timeout=30)
         self._con.execute("PRAGMA journal_mode=WAL")
         self._con.execute("PRAGMA synchronous=FULL")
@@ -425,9 +432,23 @@ class Ledger:
             raise LedgerError("invalid blob reference")
         return self.blob_dir / project / ref
 
+    def _project_blob_dir(self, project: str, *, create: bool) -> Path:
+        """blobs/<project>, created if asked, and refused unless it is a real directory of bpcd's user that
+        only that user can write (blobs/ itself was checked when the ledger opened)."""
+        path = self.blob_dir / project
+        try:
+            if create:
+                return ensure_directory(path, mode=0o700)
+            problem = directory_problem(path)
+            if problem:
+                raise UnsafeDirectoryError(problem)
+        except UnsafeDirectoryError as exc:
+            raise LedgerError(f"refusing the blob directory of {project}: {exc}") from None
+        return path
+
     def _write_blob(self, project: str, ref: str, data: bytes) -> Path:
         path = self.blob_path(project, ref)
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self._project_blob_dir(project, create=True)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
             with os.fdopen(fd, "wb") as fh:
@@ -560,7 +581,8 @@ class Ledger:
         result, rec = self._in_tx(run)
         # Record first, then delete: a crash in between leaves a recorded erasure
         # with a leftover blob (retried here on the next call), never a silently
-        # missing payload.
+        # missing payload. Never through a linked blob directory: that would delete someone else's file.
+        self._project_blob_dir(project, create=False)
         _unlink(self.blob_path(project, rec["payload_ref"]))
         return result
 

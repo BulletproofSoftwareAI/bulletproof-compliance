@@ -33,7 +33,7 @@ from starlette.concurrency import run_in_threadpool
 from ..controls.engine import ControlSet, default_controls, evaluate, load_controls, requirement_status
 from ..controls.frameworks import FRAMEWORKS
 from ..core.ledger import IdempotencyConflict, Ledger, LedgerError
-from ..core.signing import FileSigner, Signer, public_jwk
+from ..core.signing import FileSigner, Signer, directory_problem, public_jwk
 from ..core.merkle import consistency_proof
 from ..docs.issue import Seal, issued_documents, output_path
 from ..core.timefmt import utc_now
@@ -60,8 +60,8 @@ SERVER_SET_FIELDS = frozenset({"assurance", "actor_kind"})
 MAX_GATE_TITLE = 200
 
 
-__all__ = ["SingleProcessError", "create_app", "open_services", "run_sync_once", "single_process_lock",
-           "startup_problems"]
+__all__ = ["SingleProcessError", "create_app", "directory_problems", "open_services", "run_sync_once",
+           "single_process_lock", "startup_problems"]
 
 
 class ApiError(Exception):
@@ -139,7 +139,10 @@ def checkpoint_job(svc: Services) -> None:
 def single_process_lock(path: Path):  # type: ignore[no-untyped-def]
     if int(os.environ.get("WEB_CONCURRENCY", "1")) > 1:
         raise SingleProcessError("bpcd runs as exactly one worker; unset WEB_CONCURRENCY or set it to 1")
-    path.parent.mkdir(parents=True, exist_ok=True)
+    # The data directory is never created here (init makes it): it must be there, real, ours, ours to write.
+    problem = directory_problem(path.parent) or (None if path.parent.is_dir() else f"{path.parent} is missing")
+    if problem:
+        raise SingleProcessError(f"refusing the lock file {path}: {problem}")
     # Never through a symlink, never blocking on a FIFO; then the descriptor itself is judged before anything
     # is written: a regular file of ours, with one name, owner only. Nothing is truncated before the lock.
     try:
@@ -352,11 +355,61 @@ def configured_controls(cfg: ServerConfig) -> ControlSet:
     return load_controls(cfg.controls_file) if cfg.controls_file else default_controls()
 
 
+MAX_DIRECTORY_PROBLEMS = 20  # a tree of bad directories is reported by its first few, then counted
+
+
+def _tree_problems(top: Path, depth: int, found: list[str]) -> None:
+    """Every directory `depth` levels below `top` (a checked directory), by lstat: a link or a directory that
+    fails directory_problem is reported. Files are not opened or stat'ed; their readers judge them."""
+    if depth <= 0:
+        return
+    try:
+        entries = sorted(os.scandir(top), key=lambda e: e.name)
+    except OSError as exc:
+        found.append(f"{top} cannot be listed ({exc.strerror or type(exc).__name__})")
+        return
+    for entry in entries:
+        if entry.is_symlink() or entry.is_dir(follow_symlinks=False):
+            problem = directory_problem(entry.path)
+            if problem:
+                found.append(problem)
+            else:
+                _tree_problems(Path(entry.path), depth - 1, found)
+
+
+def directory_problems(cfg: ServerConfig) -> list[str]:
+    """Every directory bpcd creates or uses beneath the data directory that it must refuse, or []. Reads only.
+
+    The data directory (resolved once, in ServerConfig: it may be the operator's link), keys/, blobs/ and
+    documents/ (when there), each project's directory in blobs/, and documents/<project>/<type>/<id>: each
+    must be a real directory (checked without following a link), owned by bpcd's user, that the group and
+    others cannot write (signing.directory_problem). init, `init --check`, serve and every other command
+    run this one check. A missing keys/, blobs/ or documents/ is no problem here (the files in keys/ are
+    checked by their own loaders; serve and the first document create the others).
+    """
+    root = cfg.data_dir
+    problem = directory_problem(root) or (None if root.is_dir() else f"{root} is missing")
+    if problem:
+        return [f"directory: {problem}"]
+    found: list[str] = []
+    for top, depth in ((cfg.keys_dir, 0), (cfg.blob_dir, 1), (cfg.docs_dir, 3)):
+        problem = directory_problem(top)
+        if problem:
+            found.append(problem)
+        elif top.is_dir():
+            _tree_problems(top, depth, found)
+    shown = [f"directory: {p}" for p in found[:MAX_DIRECTORY_PROBLEMS]]
+    if len(found) > MAX_DIRECTORY_PROBLEMS:
+        shown.append(f"directory: and {len(found) - MAX_DIRECTORY_PROBLEMS} more like these")
+    return shown
+
+
 def startup_problems(cfg: ServerConfig) -> list[str]:
     """Everything that stops `bpcd serve` from starting on an initialised data directory, or []. Reads only.
 
     `bpcd serve` runs this before it listens and refuses to start on any problem; `bpcd init --check`
-    reports the same list. Each item uses the loader serve itself uses: the summary token
+    reports the same list. First the directories (directory_problems, which every command runs), then
+    each item with the loader serve itself uses: the summary token
     (summary_token_digest, as create_app), the controls (configured_controls, as open_services), the ledger
     key (FileSigner.load, which load_or_create uses for an existing key; on an initialised data directory a
     missing key is refused, never replaced), the ledger database (the origin and current-key checks Ledger
@@ -369,7 +422,7 @@ def startup_problems(cfg: ServerConfig) -> list[str]:
     from ..core.signing import KeyringError
     from .store import database_entry_problem, store_file_problem
 
-    problems = []
+    problems = directory_problems(cfg)  # first: the files below are only meaningful in sound directories
     try:  # what single_process_lock refuses, judged without opening it (that would create or lock it)
         st = os.lstat(cfg.lock_file)
         if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_nlink != 1 \

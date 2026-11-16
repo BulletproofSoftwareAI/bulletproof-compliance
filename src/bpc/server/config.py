@@ -60,7 +60,9 @@ class ServerConfig:
     summary_cache_seconds: int = 30
 
     def __post_init__(self) -> None:
-        self.data_dir = Path(self.data_dir)
+        # Resolved once, here: the data directory may be a link the operator set up (to a volume, say), and
+        # from now on its target is the root. Nothing beneath it may be a link (app.directory_problems).
+        self.data_dir = Path(os.path.realpath(self.data_dir))
         if not self.oidc_audience:
             self.oidc_audience = self.public_url
         if not is_secure_server_url(self.public_url):
