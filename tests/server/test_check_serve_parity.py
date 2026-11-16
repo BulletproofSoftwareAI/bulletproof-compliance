@@ -27,6 +27,8 @@ from bpc.docs.seal import create_seal
 from bpc.server.cli import main
 from bpc.server.config import ServerConfig
 
+from .promptly import call_promptly
+
 PASSWORD = "a long admin password"
 
 SERVE_ONCE = textwrap.dedent("""
@@ -109,7 +111,8 @@ def listing(d: Path) -> dict[str, tuple[int, int, int]]:
 
 
 def run_check(d: Path) -> int:
-    return main(["--data-dir", str(d), "init", "--check"])
+    """`bpcd init --check`, failing the test if it does not return promptly (a FIFO it blocks on)."""
+    return call_promptly(main, ["--data-dir", str(d), "init", "--check"], root=d.parent)
 
 
 def run_serve(d: Path, monkeypatch) -> int:
@@ -119,7 +122,7 @@ def run_serve(d: Path, monkeypatch) -> int:
             pass
 
     monkeypatch.setattr(uvicorn, "run", run)
-    return main(["--data-dir", str(d), "serve"])
+    return call_promptly(main, ["--data-dir", str(d), "serve"], root=d.parent)
 
 
 # ── breakages ────────────────────────────────────────────────────────────────
@@ -225,6 +228,49 @@ def _put(path: Path, kind: str) -> None:
         _make_dir(path, 0o770)
 
 
+def _put_file(path: Path, kind: str) -> None:
+    """Replace what is at a name reserved for a regular file with `kind`: a symlink (to the file that was
+    there, or to an empty one), a directory or a FIFO. Missing parents become 0750 directories."""
+    for parent in reversed(path.parents):
+        if not parent.exists():
+            parent.mkdir(mode=0o750)
+    if kind == "a symlink":
+        real = path.with_name(path.name + ".real")
+        if path.is_file() and not path.is_symlink():
+            os.rename(path, real)
+        else:
+            real.write_bytes(b"")
+        path.symlink_to(real)
+        return
+    if path.exists() or path.is_symlink():
+        path.unlink()
+    if kind == "a directory":
+        path.mkdir(mode=0o700)
+    else:
+        os.mkfifo(path, 0o600)
+
+
+FILE_KINDS = ["a directory", "a FIFO"]
+BLOB = Path("blobs") / "acme" / ("0" * 32)  # blobs/<project>/<ref>: the name is reserved, no record is needed
+DOCUMENT_FILE = Path("documents") / "acme" / "overview" / "doc-1" / "overview.md"
+
+
+def _file_rows(where, kinds=FILE_KINDS):  # type: ignore[no-untyped-def]
+    """{kind: (breaker, True)}: `where(root)` is the path; serve refuses each kind."""
+    return {kind: (lambda r, kind=kind: _put_file(where(r), kind), True) for kind in kinds}
+
+
+def _database_rows(where):  # type: ignore[no-untyped-def]
+    rows = {}
+    for suffix in ("", "-wal", "-shm"):
+        for kind in ["a symlink", *FILE_KINDS]:
+            label = f"{kind}" if not suffix else f"its {suffix} {kind}"
+            rows[label] = (lambda r, s=suffix, kind=kind: (
+                _remove_db(where(r)) if not s and kind != "a symlink" else None,
+                _put_file(where(r).with_name(where(r).name + s), kind)), True)
+    return rows
+
+
 # documents/<project>/<type>/<id>/ (no document needs to be issued: the names are reserved for directories)
 DOC_LEVELS = {"a project's directory": "acme", "a document type's directory": "acme/overview",
               "a document's directory": "acme/overview/doc-1"}
@@ -266,6 +312,12 @@ BREAK = {
         "unknown setting": (lambda r: _edit_config(r, no_such_setting=1), True),
         "insecure public_url": (lambda r: _edit_config(r, public_url="http://x.test"), True),
         "symlink": (lambda r: _symlink(r / "d" / "bpcd.json"), True),  # init replaces it: refused
+        **_file_rows(lambda r: r / "d" / "bpcd.json"),
+    },
+    "lock file": {
+        "missing": (lambda r: (r / "d" / "bpcd.lock").unlink(), False),  # serve creates it
+        "group-readable 0640": (lambda r: os.chmod(r / "d" / "bpcd.lock", 0o640), True),
+        **_file_rows(lambda r: r / "d" / "bpcd.lock", ["a symlink", *FILE_KINDS]),
     },
     "summary token file": {
         "missing": (lambda r: os.unlink(_cfg(r).summary_token_file), True),
@@ -274,11 +326,13 @@ BREAK = {
         "group-readable 0640": (lambda r: os.chmod(_cfg(r).summary_token_file, 0o640), False),  # shared-secret rule
         "malformed": (lambda r: Path(_cfg(r).summary_token_file).write_text("not a token"), True),
         "wrong prefix": (_ingest_token_as_summary, True),
+        **_file_rows(lambda r: Path(_cfg(r).summary_token_file)),
     },
     "controls file": {
         "missing": (lambda r: os.unlink(_cfg(r).controls_file), True),
         "malformed": (lambda r: Path(_cfg(r).controls_file).write_text("{not json"), True),
         "symlink": (lambda r: _symlink(Path(_cfg(r).controls_file)), False),  # public configuration
+        **_file_rows(lambda r: Path(_cfg(r).controls_file)),
     },
     "ledger key": {
         "missing": (lambda r: _cfg(r).ledger_key.unlink(), True),
@@ -287,28 +341,35 @@ BREAK = {
         "mode 0644": (lambda r: os.chmod(_cfg(r).ledger_key, 0o644), True),
         "malformed": (lambda r: _cfg(r).ledger_key.write_text("not a key"), True),
         "another key": (_other_ledger_key, True),
+        **_file_rows(lambda r: _cfg(r).ledger_key),
     },
     "seal key": {
         "missing": (lambda r: _cfg(r).seal_key.unlink(), True),
         "symlink": (lambda r: _symlink(_cfg(r).seal_key), True),
         "mode 0640": (lambda r: os.chmod(_cfg(r).seal_key, 0o640), True),
         "malformed": (lambda r: _cfg(r).seal_key.write_text("not a key"), True),
+        **_file_rows(lambda r: _cfg(r).seal_key),
     },
     "seal certificate": {
         "missing": (lambda r: _cfg(r).seal_cert.unlink(), True),
         "malformed": (lambda r: _cfg(r).seal_cert.write_text("not a certificate"), True),
         "another seal's": (_other_seal_cert, True),
         "symlink": (lambda r: _symlink(_cfg(r).seal_cert), False),  # public
+        **_file_rows(lambda r: _cfg(r).seal_cert),
     },
     "ledger database": {
         "missing": (lambda r: _remove_db(_cfg(r).ledger_db), False),  # the first start creates it
         "malformed": (lambda r: _garbage_db(_cfg(r).ledger_db), True),
         "another origin": (_other_ledger_origin, True),
+        **_database_rows(lambda r: _cfg(r).ledger_db),
     },
     "store database": {
         "missing": (lambda r: _remove_db(_cfg(r).store_db), True),  # init made it with the admin
         "malformed": (lambda r: _garbage_db(_cfg(r).store_db), True),
+        **_database_rows(lambda r: _cfg(r).store_db),
     },
+    "a blob file": _file_rows(lambda r: r / "d" / BLOB, ["a symlink", *FILE_KINDS]),
+    "a document file": _file_rows(lambda r: r / "d" / DOCUMENT_FILE, ["a symlink", *FILE_KINDS]),
 }
 
 CASES = [(item, how) for item, ways in BREAK.items() for how in ways]
