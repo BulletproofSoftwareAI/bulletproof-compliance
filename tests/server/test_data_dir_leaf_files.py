@@ -59,7 +59,7 @@ def test_a_blob_gets_its_mode_through_its_descriptor(server, monkeypatch):
     assert r.status_code == 201, r.text
     monkeypatch.undo()
     blob = server.cfg.blob_dir / "api" / r.json()["record"]["payload_ref"]
-    assert oct(blob.stat().st_mode & 0o777) == "0o444"
+    assert oct(blob.stat().st_mode & 0o777) == "0o400"
 
 
 def test_an_issued_document_file_replaced_by_a_link_is_never_served(server, victim):
