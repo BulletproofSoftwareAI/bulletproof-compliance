@@ -124,6 +124,14 @@ deployment that uses none of the new flags or settings behaves as before.
   setup settles the log itself, under the lock, so a restart after a crash still works.
 - A `/v1/summary` computation abandoned at its caller's deadline can no longer fill the cache when
   it finishes late; the next request starts a new one.
+- **Shutdown no longer closes the ledger under running work.** A `/v1/summary` computation abandoned
+  at its deadline, and a checkpoint, GitHub sync or retention job already running when bpcd stops,
+  kept using the ledger in a worker thread while shutdown closed its database connection, which
+  could crash the process (segmentation fault) as it stopped. Shutdown now waits up to 10 s for that
+  work, then signs the final checkpoint as before. Work still running after 10 s keeps the
+  connection: bpcd logs a warning and leaves it to the process exit instead of closing it. The ledger's
+  `-wal` may then stay non-empty, as after a crash, and the next `bpcd serve` refuses to start until
+  the unattended init is rerun to settle it.
 - **The data directory may be a link; nothing beneath it may be.** bpcd resolves the data directory
   once at start (`realpath`) and uses the target as the root, so a link to a volume path works, even
   a dangling one that init then creates (before, that crashed init with a traceback). Every directory
