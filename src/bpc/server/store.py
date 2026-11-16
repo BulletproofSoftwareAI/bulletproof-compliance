@@ -64,6 +64,20 @@ class StoreError(ValueError):
     pass
 
 
+def database_link_problem(path: Path | str) -> str | None:
+    """Why the database name or its -wal/-shm is not a plain file (a link or another entry), or None.
+    SQLite follows a link and puts its -wal/-shm next to the target, so no connection may open such a name."""
+    path = Path(path)
+    for entry in (path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")):
+        try:
+            st = os.lstat(entry)
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            return f"{entry} is not a regular file (a symbolic link or another entry); remove or restore it"
+    return None
+
+
 def database_entry_problem(path: Path | str) -> str | None:
     """Why a database file (or its -wal/-shm) cannot be read safely without writing, or None.
 
@@ -73,13 +87,9 @@ def database_entry_problem(path: Path | str) -> str | None:
     updates the -shm index), so a reader that must write nothing refuses rather than judge stale data.
     Stopping bpcd serve (it checkpoints on exit) or rerunning the unattended init settles it."""
     path = Path(path)
-    for entry in (path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")):
-        try:
-            st = os.lstat(entry)
-        except FileNotFoundError:
-            continue
-        if not stat.S_ISREG(st.st_mode):
-            return f"{entry} is not a regular file (a symbolic link or another entry); remove or restore it"
+    problem = database_link_problem(path)
+    if problem:
+        return problem
     wal = path.with_name(path.name + "-wal")
     if wal.exists() and wal.stat().st_size > 0:
         return (f"{wal} holds changes not yet in {path.name} (bpcd is running, or stopped without a "

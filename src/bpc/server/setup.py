@@ -36,7 +36,7 @@ from ..core.signing import (OWNER_ONLY_MODE, FileSigner, KeyringError, PrivateFi
 from ..docs.seal import ensure_seal
 from .auth import check_password, hash_password
 from .config import CONFIG_NAME, ConfigError, ServerConfig
-from .store import Store
+from .store import Store, database_link_problem
 
 MIN_PASSWORD = 12
 INIT_RECORD_NAME = "bpcd.init.json"
@@ -363,7 +363,7 @@ def _read_only_store(path: Path) -> sqlite3.Connection | None:
     """The store's database file, opened so that nothing is written: not even the -shm and -wal files a
     read-only WAL connection creates. `immutable=1` reads the database file only, without the write-ahead
     log, which is why the admin step moves its row into the file (Store.checkpoint_wal)."""
-    if not path.is_file():
+    if database_link_problem(path) or not path.is_file():  # a link is reported by the check, never read
         return None
     return sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
 
@@ -377,7 +377,9 @@ def interrupted_admin_exists(cfg: ServerConfig, email: str) -> bool:
     connection never checkpoints or removes the WAL; SQLite may create or update the -shm index). Only an
     interactive init asks this, and it writes to the data directory anyway.
     """
-    if not cfg.store_db.is_file():
+    # Never through a link or into a directory the check refuses: SQLite would put its -shm next to the
+    # target. Such a setup is refused by run_init, which this only precedes.
+    if directory_problem(cfg.data_dir) or database_link_problem(cfg.store_db) or not cfg.store_db.is_file():
         return False
     con = sqlite3.connect(f"file:{cfg.store_db}?mode=ro", uri=True)
     try:
@@ -460,6 +462,8 @@ def finished_setup_differences(requested: ServerConfig, names: list[str], admin_
     current = ServerConfig.load(requested.data_dir).settings()
     wanted = requested.settings()
     differ = [n for n in names if current.get(n) != wanted.get(n)]
+    if database_link_problem(requested.store_db):
+        return differ  # never read through a link; the setup check that follows refuses it, naming it
     con = _read_only_store(requested.store_db)
     try:
         row = None if con is None else con.execute(

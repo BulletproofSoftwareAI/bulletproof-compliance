@@ -123,9 +123,9 @@ def export_bundle(
         if include_payloads:
             for r in recs:
                 if r["payload_ref"]:
-                    path = ledger.blob_path(p, r["payload_ref"])
-                    if path.exists():
-                        files[f"blobs/{p}/{r['payload_ref']}"] = path.read_bytes()
+                    blob = ledger.read_blob(p, r["payload_ref"])  # never through a link; None when erased
+                    if blob is not None:
+                        files[f"blobs/{p}/{r['payload_ref']}"] = blob
         if docs_dir is not None:
             for r in recs:
                 located = document_files(r["attrs"]) if r["type"] == ISSUED_TYPE else None

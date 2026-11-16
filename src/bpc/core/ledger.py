@@ -21,10 +21,12 @@ Guarantees, and how each is enforced:
 from __future__ import annotations
 
 import base64
+import errno
 import hashlib
 import json
 import os
 import sqlite3
+import stat
 import threading
 import uuid
 from collections.abc import Iterator
@@ -385,7 +387,7 @@ class Ledger:
         if (payload is None) != (rec["payload_ref"] is None):
             return False
         if payload is not None:
-            blob = self._read_blob(rec["project"], rec["payload_ref"])
+            blob = self.read_blob(rec["project"], rec["payload_ref"])
             if blob is None:  # erased: the original can no longer be compared
                 return False
             return payload_commit(blob[:SALT_BYTES], payload) == rec["payload_commit"]
@@ -449,23 +451,38 @@ class Ledger:
     def _write_blob(self, project: str, ref: str, data: bytes) -> Path:
         path = self.blob_path(project, ref)
         self._project_blob_dir(project, create=True)
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)  # O_EXCL: never through a link
         try:
             with os.fdopen(fd, "wb") as fh:
                 fh.write(data)
                 fh.flush()
                 os.fsync(fh.fileno())
+                os.fchmod(fh.fileno(), 0o444)  # on what was written, never by name
         except BaseException:
             _unlink(path)
             raise
-        os.chmod(path, 0o444)
         return path
 
-    def _read_blob(self, project: str, ref: str) -> bytes | None:
+    def read_blob(self, project: str, ref: str) -> bytes | None:
+        """A stored blob (salt and payload) as it is on disk, or None if there is none. Opened once, without
+        following a link and without blocking, and refused unless it is a regular file in a project
+        directory that passes the directory rule: a planted link is never read, exported or served."""
+        path = self.blob_path(project, ref)
+        self._project_blob_dir(project, create=False)
         try:
-            return self.blob_path(project, ref).read_bytes()
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
         except FileNotFoundError:
             return None
+        except OSError as exc:
+            what = "a symbolic link" if exc.errno == errno.ELOOP else (exc.strerror or type(exc).__name__)
+            raise LedgerError(f"refusing the blob {path}: {what}") from None
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise LedgerError(f"refusing the blob {path}: not a regular file")
+            with os.fdopen(fd, "rb", closefd=False) as fh:
+                return fh.read()
+        finally:
+            os.close(fd)
 
     def read_payload(self, project: str, seq: int) -> bytes | None:
         """The payload bytes, or None if the record has none or it was erased. Raises if tampered."""
@@ -474,7 +491,7 @@ class Ledger:
             raise LedgerError(f"no record {project}#{seq}")
         if rec["payload_ref"] is None:
             return None
-        blob = self._read_blob(project, rec["payload_ref"])
+        blob = self.read_blob(project, rec["payload_ref"])
         if blob is None:
             return None
         if payload_commit(blob[:SALT_BYTES], blob[SALT_BYTES:]) != rec["payload_commit"]:

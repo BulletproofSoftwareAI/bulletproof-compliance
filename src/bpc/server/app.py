@@ -35,7 +35,7 @@ from ..controls.frameworks import FRAMEWORKS
 from ..core.ledger import IdempotencyConflict, Ledger, LedgerError
 from ..core.signing import FileSigner, Signer, directory_problem, public_jwk
 from ..core.merkle import consistency_proof
-from ..docs.issue import Seal, issued_documents, output_path
+from ..docs.issue import Seal, issued_documents, stored_output
 from ..core.timefmt import utc_now
 from .config import ConfigError, ServerConfig, SingleProcessError
 from .github import GitHubSync, SyncReport
@@ -745,8 +745,8 @@ def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_clie
         rec = next((r for r in issued_documents(svc.ledger, project) if r["attrs"].get("doc_id") == doc_id), None)
         if rec is None:
             raise ApiError(404, "no such document")
-        path = output_path(svc.cfg.docs_dir, project, rec["attrs"], "md")
-        if not path.is_file():
+        path = stored_output(svc.cfg.docs_dir, project, rec["attrs"], "md")  # never a link, in sound directories
+        if path is None:
             raise ApiError(410, "document file is missing from storage")
         return Response(path.read_bytes(), media_type="text/markdown; charset=utf-8")
 

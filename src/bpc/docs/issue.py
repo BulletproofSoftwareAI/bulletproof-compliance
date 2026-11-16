@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 from collections.abc import Callable
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
@@ -23,7 +24,7 @@ from ..controls.engine import ORG_PROJECT, ControlSet
 from ..controls.frameworks import FRAMEWORKS
 from ..core.canonical import canonical_bytes
 from ..core.ledger import Ledger
-from ..core.signing import Signer, dsse_sign, ensure_directories, ensure_directory
+from ..core.signing import Signer, directory_problem, dsse_sign, ensure_directories, ensure_directory
 from ..server.trust import CREDENTIALS, authorise
 from . import changepack, cisa, conformance, provenance
 from .base import OSCAL_VERSION, SELF_ASSESSMENT, CheckpointRef, DocumentError, json_bytes
@@ -81,6 +82,23 @@ def output_path(docs_dir: Path, project: str, attrs: dict[str, Any], name: str) 
     stem = attrs.get("stem") or f"{attrs['subject']['repo'].replace('/', '_')}-pr{attrs['subject']['pr']}"
     filename = f"{stem}.manifest.dsse.json" if name == "manifest" else f"{stem}.{name}"
     return docs_dir / project / attrs["doc_type"] / attrs["doc_id"] / filename
+
+
+def stored_output(docs_dir: Path, project: str, attrs: dict[str, Any], name: str) -> Path | None:
+    """The stored output file (output_path), or None unless every directory from docs_dir down to it passes
+    the directory rule (signing.directory_problem) and the file itself is a regular file, judged with lstat:
+    a link planted in its place is never served."""
+    base = Path(docs_dir)
+    path = output_path(base, project, attrs, name)
+    parts = path.parent.relative_to(base).parts
+    for depth in range(len(parts) + 1):  # docs_dir itself, then each level down to the document's directory
+        directory = base.joinpath(*parts[:depth])
+        if directory_problem(directory) or not directory.is_dir():
+            return None
+    try:
+        return path if stat.S_ISREG(os.lstat(path).st_mode) else None
+    except FileNotFoundError:
+        return None
 
 
 def _write_once(path: Path, data: bytes) -> None:
