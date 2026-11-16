@@ -18,7 +18,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from ..core.signing import write_new_file
+from ..core.signing import MAX_KEY_FILE, PrivateFileError, read_private_file, write_new_file
 
 SEAL_YEARS = 5
 
@@ -39,16 +39,15 @@ def ensure_seal(key_path: Path, cert_path: Path, *, org_name: str) -> None:
 
     A key without its certificate (the run stopped between the two files) gets its self-signed
     certificate. A key and certificate that exist are kept if they belong together. A certificate
-    without its key is refused: that is not a state init leaves behind.
+    without its key is refused: that is not a state init leaves behind. A key that is there is read
+    with load_seal_key (one descriptor, never through a symlink).
     """
-    if cert_path.exists() and not key_path.exists():
+    key_there = os.path.lexists(key_path)  # a symlink counts as there, and is then refused by load_seal_key
+    if cert_path.exists() and not key_there:
         raise SealError(f"refusing to use {cert_path}: its key {key_path.name} is missing")
     key_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if key_path.exists():
-        check_key_permissions(key_path)
-        key = serialization.load_pem_private_key(key_path.read_bytes(), password=None)
-        if not isinstance(key, ec.EllipticCurvePrivateKey):
-            raise SealError(f"{key_path} does not hold an EC private key")
+    if key_there:
+        key = load_seal_key(key_path)
         if cert_path.exists():
             if not seal_matches(key, load_certificate(cert_path)):
                 raise SealError(f"{cert_path} does not certify the key in {key_path.name}")
@@ -89,6 +88,23 @@ def _self_signed(key: ec.EllipticCurvePrivateKey, org_name: str) -> x509.Certifi
         .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
         .sign(key, hashes.SHA256())
     )
+
+
+def load_seal_key(key_path: Path) -> ec.EllipticCurvePrivateKey:
+    """The seal key that `bpcd init` resumes with and `init --check` checks, read with read_private_file:
+    opened once without following a symlink, checked with fstat (a regular file, `mode & 0o027 == 0`,
+    bounded) and read from that descriptor. Signing a PDF (seal_pdf) keeps check_key_permissions."""
+    try:
+        data = read_private_file(key_path, what="seal key", max_size=MAX_KEY_FILE)
+    except PrivateFileError as exc:
+        raise SealError(str(exc)) from None
+    try:
+        key = serialization.load_pem_private_key(data, password=None)
+    except (ValueError, TypeError):
+        raise SealError(f"{key_path} does not hold an unencrypted PEM private key") from None
+    if not isinstance(key, ec.EllipticCurvePrivateKey):
+        raise SealError(f"{key_path} does not hold an EC private key")
+    return key
 
 
 def check_key_permissions(key_path: Path) -> None:

@@ -30,11 +30,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ec
-
 from ..core.signing import FileSigner, KeyringError, replace_file, temporary_glob, write_new_file
-from ..docs.seal import SealError, check_key_permissions, ensure_seal, load_certificate, seal_matches
+from ..docs.seal import SealError, ensure_seal, load_certificate, load_seal_key, seal_matches
 from .auth import check_password, hash_password
 from .config import CONFIG_NAME, ConfigError, ServerConfig
 from .store import Store
@@ -318,11 +315,10 @@ def setup_problems(data_dir: Path) -> list[str]:
     except (KeyringError, OSError, ValueError) as exc:
         problems.append(f"ledger key: {exc}")
     try:
-        if not (cfg.seal_key.is_file() and cfg.seal_cert.is_file()):
-            raise SealError(f"{cfg.seal_key.name} or {cfg.seal_cert.name} is missing from {cfg.keys_dir}")
-        check_key_permissions(cfg.seal_key)
-        key = serialization.load_pem_private_key(cfg.seal_key.read_bytes(), password=None)
-        if not isinstance(key, ec.EllipticCurvePrivateKey) or not seal_matches(key, load_certificate(cfg.seal_cert)):
+        key = load_seal_key(cfg.seal_key)  # one descriptor, never a symlink: what is checked is what is read
+        if not cfg.seal_cert.is_file():  # the certificate is public: only its presence and its key matter
+            raise SealError(f"{cfg.seal_cert.name} is missing from {cfg.keys_dir}")
+        if not seal_matches(key, load_certificate(cfg.seal_cert)):
             raise SealError(f"{cfg.seal_cert.name} does not certify {cfg.seal_key.name}")
     except (SealError, OSError, ValueError) as exc:
         problems.append(f"seal: {exc}")
