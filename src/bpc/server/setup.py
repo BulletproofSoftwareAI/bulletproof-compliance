@@ -249,7 +249,11 @@ def _step_settings(req: InitRequest) -> None:
 
 
 def _step_ledger_key(req: InitRequest) -> None:
-    signer = FileSigner.load_or_create(req.cfg.ledger_key)
+    key = req.cfg.ledger_key
+    # A key that is there (anything at its name: a symlink counts, and is refused) is read the way
+    # `init --check` and binding_problem read it (FileSigner.load: one descriptor, mode & 0o027 == 0).
+    # Only when nothing is there is one created; write_new_file never replaces one that appears meanwhile.
+    signer = FileSigner.load(key) if os.path.lexists(key) else FileSigner.load_or_create(key)
     record = read_init_record(req.cfg.data_dir)
     if record is None:
         raise SetupError(f"the init record {req.cfg.data_dir / INIT_RECORD_NAME} is missing; "
