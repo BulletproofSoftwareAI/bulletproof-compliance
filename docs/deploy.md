@@ -71,6 +71,15 @@ bpcd --data-dir /data init --check        # exit 0: the setup is finished
   same way (one descriptor, never a symbolic link) but owner only: `mode & 0o077` must be 0, so 0600
   and 0400 pass and 0640 or 0440 are refused. Init, `init --check` and `bpcd serve` apply this one
   rule with the same message, so `--check` passes exactly the keys the server will use.
+- **Directories.** The data directory may be a symbolic link you set up (to a volume path, say, even
+  one init has yet to create). bpcd resolves it once at start and uses the target. Nothing beneath it
+  may be a link: the data directory itself, `keys/`, `blobs/` and `documents/`, and every directory
+  bpcd creates inside them, must be a real directory owned by bpcd's user that the group and others
+  cannot write (0700, 0750 and 0755 pass; 0770 and 0775 are refused). Init, `init --check`, serve
+  and every other command refuse, naming the directory. Fix it with `chown` and `chmod go-w`, or by
+  replacing the link with the directory it points to. Every file operation bpcd performs on the
+  data directory, and what it follows, is listed in
+  [data-directory-file-operations.md](data-directory-file-operations.md).
 - **The init record.** `bpcd.init.json` (0600, in the data directory) is written by the first step
   and kept: the settings, the admin email, the admin password's scrypt hash and a salted HMAC of the
   TOTP secret, never a secret itself, and from the ledger-key step on the ledger key's id. Reruns

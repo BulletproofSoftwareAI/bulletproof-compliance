@@ -124,6 +124,31 @@ deployment that uses none of the new flags or settings behaves as before.
   setup settles the log itself, under the lock, so a restart after a crash still works.
 - A `/v1/summary` computation abandoned at its caller's deadline can no longer fill the cache when
   it finishes late; the next request starts a new one.
+- **The data directory may be a link; nothing beneath it may be.** bpcd resolves the data directory
+  once at start (`realpath`) and uses the target as the root, so a link to a volume path works, even
+  a dangling one that init then creates (before, that crashed init with a traceback). Every directory
+  beneath it (the root itself, `keys/`, `blobs/`, each `blobs/<project>/`, `documents/` and each
+  `documents/<project>/<type>/<id>/`) must be a real directory, checked with `lstat` and never
+  followed, owned by bpcd's user, with no group or other write bit (0700, 0750 and 0755 pass; 0770
+  and 0775 are refused). Init (fresh and resumed), `init --check`, serve and every other command
+  refuse otherwise, naming the directory. `--check` and serve report the same list. Before,
+  `mkdir(exist_ok=True)` took a planted link, so a resumed init wrote the seal key into a linked
+  `keys/`, and blobs and documents went to wherever a linked `blobs/` or `documents/` pointed. **Existing installs:** a data directory, `keys/` or
+  `blobs/` made group-writable by hand, or a data directory owned by another uid than the one bpcd
+  runs as, is now refused. So are `documents/` levels created group-writable under a umask of 002 (they
+  used to get the umask's mode). Fix with `chmod go-w` or `chown`. Init still makes the data
+  directory 0700, now through a descriptor opened with `O_NOFOLLOW`. New document directories are
+  0750 at every level. The process lock no longer creates a missing data directory.
+- Blobs and issued documents' files are never read through a symbolic link. A blob is opened once
+  with `O_NOFOLLOW` and must be a regular file. Before, a linked blob's target went into the auditor
+  bundle (`bpcd export`, the portal's export). A document file must be a regular file in directories
+  that pass the rule above. Before, the API markdown route and the portal's file route served a
+  link's target. Both are now refused (an error naming the blob, or 410). A new blob gets its 0444
+  mode on its descriptor, not by name. The interactive init's resume probe no longer opens a store
+  reached through a link.
+- Every file-system operation init, `--check` and serve perform on the data directory is listed in
+  [docs/data-directory-file-operations.md](docs/data-directory-file-operations.md), with what it
+  follows, what it can change and why it is safe.
 
 ### Development
 
