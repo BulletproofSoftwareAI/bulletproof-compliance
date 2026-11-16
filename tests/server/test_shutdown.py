@@ -1,0 +1,161 @@
+"""Shutting down never closes the ledger under work that is still running in a worker thread.
+
+Two kinds of work outlive the request or task that started them: a summary computation abandoned after
+SUMMARY_COMPUTE_TIMEOUT_S (its caller got a 503, its thread keeps reading the ledger), and a periodic job
+(checkpoint, GitHub sync, retention) whose asyncio task is cancelled while its body runs in a thread.
+Closing the SQLite connection under either can crash the process (a segmentation fault was seen with a
+cursor being iterated while `close()` ran). The lifespan waits for that work, for at most
+SHUTDOWN_WAIT_S; work still running after that keeps the connection, which is left to process exit.
+
+No sleep decides an outcome here: every computation blocks on an event the test sets only once the
+shutdown is known to be waiting (or has returned), and a spy on `Ledger.close` records whether the
+blocked work was still running when the ledger was closed. The spy does not close a ledger that is
+still in use, so the old behaviour fails these tests instead of crashing the test run.
+"""
+
+import logging
+import threading
+
+import pytest
+from fastapi.testclient import TestClient
+
+from bpc.core.ledger import Ledger
+from bpc.server import app as app_module
+from bpc.server.app import create_app
+from bpc.server.cli import main
+from bpc.server.config import ServerConfig
+
+from .conftest import PUBLIC_URL
+
+
+class Work:
+    """Stands in for a slow piece of ledger work: it blocks until released, then does the real work."""
+
+    def __init__(self, real):  # type: ignore[no-untyped-def]
+        self.real = real
+        self.entered, self.release, self.finished = threading.Event(), threading.Event(), threading.Event()
+        self.running = False
+        self.errors: list[BaseException] = []
+
+    def __call__(self, *a, **k):  # type: ignore[no-untyped-def]
+        self.running = True
+        self.entered.set()
+        try:
+            assert self.release.wait(30), "never released"
+            return self.real(*a, **k)  # reads (and for a job writes) the ledger
+        except BaseException as exc:
+            self.errors.append(exc)
+            raise
+        finally:
+            self.running = False
+            self.finished.set()
+
+
+@pytest.fixture
+def shutdown(server, tmp_path, monkeypatch):
+    """Builds a second app on the `server` fixture's data directory (with the summary credential) and
+    spies on Ledger.close and on the lifespan's wait for running work."""
+    token_file = tmp_path / "summary-token"
+    assert main(["token", "generate", "--kind", "summary", "--out", str(token_file)]) == 0
+    cfg = server.cfg
+    cfg.summary_token_file = str(token_file)
+    cfg.save()
+    server.client.__exit__(None, None, None)  # one server per data directory
+
+    state = {"work": None, "closes": [], "draining": threading.Event()}
+    real_close = Ledger.close
+
+    def spy_close(self):  # type: ignore[no-untyped-def]
+        work = state["work"]
+        running = bool(work and work.running)
+        state["closes"].append(running)
+        if not running:  # closing under running work is what is tested; do not crash the test run with it
+            real_close(self)
+
+    monkeypatch.setattr(Ledger, "close", spy_close)
+    real_wait = getattr(app_module, "_wait_for_workers", None)
+
+    async def spy_wait(*a, **k):  # type: ignore[no-untyped-def]
+        state["draining"].set()
+        return await real_wait(*a, **k)
+
+    monkeypatch.setattr(app_module, "_wait_for_workers", spy_wait, raising=False)
+
+    def make(run_jobs=False, **changes):  # type: ignore[no-untyped-def]
+        loaded = ServerConfig.load(cfg.data_dir)
+        for k, v in changes.items():
+            setattr(loaded, k, v)
+        client = TestClient(create_app(loaded, run_jobs=run_jobs), base_url=PUBLIC_URL)
+        client.__enter__()
+        return client
+
+    yield make, state, token_file.read_text()
+    work = state["work"]
+    if work is not None:
+        work.release.set()
+        assert work.finished.wait(30)
+    server.client.__enter__()
+
+
+def exit_in_background(client):  # type: ignore[no-untyped-def]
+    t = threading.Thread(target=client.__exit__, args=(None, None, None), daemon=True)
+    t.start()
+    return t
+
+
+def abandoned_summary(make, state, token, monkeypatch):  # type: ignore[no-untyped-def]
+    """A summary computation that is past its deadline (its caller got 503) and still running."""
+    monkeypatch.setattr(app_module, "SUMMARY_COMPUTE_TIMEOUT_S", 0.2)
+    work = state["work"] = Work(app_module.cross_project_summary)
+    monkeypatch.setattr(app_module, "cross_project_summary", work)
+    client = make()
+    svc = client.app.state.svc
+    r = client.get("/v1/summary", headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 503  # abandoned: its caller is answered, its thread still runs
+    assert work.entered.is_set() and work.running
+    return client, svc, work
+
+
+def test_shutdown_waits_for_an_abandoned_summary_computation_then_closes(shutdown, monkeypatch):
+    make, state, token = shutdown
+    client, svc, work = abandoned_summary(make, state, token, monkeypatch)
+    stopping = exit_in_background(client)
+    assert state["draining"].wait(5), "the shutdown did not wait for the running computation"
+    assert state["closes"] == []  # nothing closed yet: the computation still runs
+    work.release.set()
+    stopping.join(30)
+    assert not stopping.is_alive()
+    assert work.finished.is_set() and work.errors == []
+    assert state["closes"] == [False]  # closed once, after the computation ended
+
+
+def test_a_computation_still_running_after_the_bound_keeps_the_ledger_open(shutdown, monkeypatch, caplog):
+    make, state, token = shutdown
+    monkeypatch.setattr(app_module, "SHUTDOWN_WAIT_S", 0.2, raising=False)
+    client, svc, work = abandoned_summary(make, state, token, monkeypatch)
+    with caplog.at_level(logging.WARNING, logger="bpc.server.app"):
+        client.__exit__(None, None, None)  # returns after the bound; the computation is still blocked
+    assert work.running
+    assert state["closes"] == [], "the ledger was closed under a running summary computation"
+    assert any("left open" in r.getMessage() for r in caplog.records)
+    work.release.set()
+    assert work.finished.wait(30)
+    assert work.errors == []  # it finished reading a ledger that was still open
+    svc.ledger.close()  # what process exit would do
+
+
+def test_shutdown_waits_for_a_periodic_job_running_in_a_worker(shutdown, monkeypatch):
+    """The job's asyncio task is cancelled at shutdown, but cancelling it does not stop its thread."""
+    make, state, _token = shutdown
+    work = state["work"] = Work(app_module.checkpoint_job)
+    monkeypatch.setattr(app_module, "checkpoint_job", work)
+    client = make(run_jobs=True, checkpoint_interval_s=3600, sync_interval_s=0, retention_days=0)  # runs once at start
+    assert work.entered.wait(10)
+    stopping = exit_in_background(client)
+    assert state["draining"].wait(5), "the shutdown did not wait for the running job"
+    assert state["closes"] == []
+    work.release.set()
+    stopping.join(30)
+    assert not stopping.is_alive()
+    assert work.errors == []
+    assert state["closes"] == [False]
