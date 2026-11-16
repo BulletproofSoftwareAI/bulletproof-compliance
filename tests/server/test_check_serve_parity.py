@@ -189,7 +189,7 @@ BREAK = {
         "not JSON": (lambda r: (r / "d" / "bpcd.json").write_text("{not json"), True),
         "unknown setting": (lambda r: _edit_config(r, no_such_setting=1), True),
         "insecure public_url": (lambda r: _edit_config(r, public_url="http://x.test"), True),
-        "symlink": (lambda r: _symlink(r / "d" / "bpcd.json"), False),  # settings, not a secret
+        "symlink": (lambda r: _symlink(r / "d" / "bpcd.json"), True),  # init replaces it: refused
     },
     "summary token file": {
         "missing": (lambda r: os.unlink(_cfg(r).summary_token_file), True),
