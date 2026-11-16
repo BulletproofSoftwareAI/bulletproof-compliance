@@ -204,10 +204,42 @@ def retention_job(svc: Services) -> RetentionReport:
     return report
 
 
-async def _every(seconds: int, fn, name: str) -> None:  # type: ignore[no-untyped-def]
+SHUTDOWN_WAIT_S = 10  # at shutdown, how long to wait for ledger work still running in worker threads
+
+
+class WorkerThreads:
+    """Work that runs in a worker thread and can outlive whoever awaited it: a summary computation
+    abandoned after its deadline, a periodic job whose task is cancelled at shutdown. Cancelling the
+    awaiting task does not stop the thread, so the lifespan waits for these before it closes the ledger.
+    Runs on the event loop, so the set needs no lock."""
+
+    def __init__(self) -> None:
+        self._running: set[asyncio.Future] = set()  # type: ignore[type-arg]
+
+    async def run(self, fn):  # type: ignore[no-untyped-def]
+        """run_in_threadpool(fn), tracked until the thread returns even if this await is cancelled."""
+        fut = asyncio.ensure_future(run_in_threadpool(fn))
+        self._running.add(fut)
+        fut.add_done_callback(self._running.discard)
+        return await asyncio.shield(fut)
+
+    def running(self) -> list[asyncio.Future]:  # type: ignore[type-arg]
+        return list(self._running)
+
+
+async def _wait_for_workers(pending, timeout: float) -> bool:  # type: ignore[no-untyped-def]
+    """Wait at most `timeout` s for the futures in `pending` to finish. True if none is still running."""
+    pending = [f for f in pending if not f.done()]
+    if not pending:
+        return True
+    _done, still = await asyncio.wait(pending, timeout=timeout)
+    return not still
+
+
+async def _every(seconds: int, fn, name: str, workers: WorkerThreads) -> None:  # type: ignore[no-untyped-def]
     while True:
         try:
-            await run_in_threadpool(fn)
+            await workers.run(fn)
         except Exception:
             log.exception("job %s failed", name)
         await asyncio.sleep(seconds)
@@ -493,13 +525,16 @@ class SummaryCache:
     SUMMARY_COMPUTE_TIMEOUT_S; a computation still running after that is abandoned (its late result is
     discarded) and the next caller starts a new one. Callers that arrive meanwhile get the previous result
     marked `"stale": true` if it is younger than `max_stale_s` (10 x ttl, at least 60 s), otherwise 503
-    with Retry-After. Other routes keep their workers, so /readyz and ingest stay responsive.
+    with Retry-After. Other routes keep their workers, so /readyz and ingest stay responsive. An abandoned
+    computation stays tracked in `workers` until its thread returns, so shutdown does not close the
+    ledger under it.
 
     With ttl 0 nothing is cached and nothing old is served: every call starts a computation unless one
     is already running, and a call that arrives while one runs gets 503 with Retry-After.
     """
 
-    def __init__(self, ttl_s: int) -> None:
+    def __init__(self, ttl_s: int, workers: WorkerThreads | None = None) -> None:
+        self.workers = workers or WorkerThreads()  # every computation, abandoned ones too, until it returns
         self.ttl_s = max(0, ttl_s)
         self.max_stale_s = max(10 * self.ttl_s, SUMMARY_MIN_STALE_S) if self.ttl_s else 0
         self._value: dict[str, Any] | None = None
@@ -516,7 +551,7 @@ class SummaryCache:
 
     async def _refresh(self, compute, generation: int) -> dict[str, Any] | None:  # type: ignore[no-untyped-def]
         try:
-            value = await run_in_threadpool(compute)
+            value = await self.workers.run(compute)
         except Exception as exc:  # the caller gets a 503; a background refresh keeps the previous value
             log.warning("summary: computing it failed (%s)", type(exc).__name__)
             value = None
@@ -592,7 +627,8 @@ def cross_project_summary(svc: Services) -> dict[str, Any]:
 def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_client_factory: Any = None,
                tsa_stamper: Any = None, run_jobs: bool = True) -> FastAPI:
     summary_digest = summary_token_digest(cfg)  # a bad token file stops the server here, before it listens
-    summary_cache = SummaryCache(cfg.summary_cache_seconds)
+    workers = WorkerThreads()  # ledger work that can outlive its caller; shutdown waits for it
+    summary_cache = SummaryCache(cfg.summary_cache_seconds, workers)
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
@@ -604,20 +640,26 @@ def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_clie
             if run_jobs:
                 if cfg.checkpoint_interval_s > 0:
                     tasks.append(asyncio.create_task(_every(cfg.checkpoint_interval_s,
-                                                            lambda: checkpoint_job(svc), "checkpoint")))
+                                                            lambda: checkpoint_job(svc), "checkpoint", workers)))
                 if cfg.sync_interval_s > 0:
                     tasks.append(asyncio.create_task(_every(cfg.sync_interval_s, lambda: run_sync_once(svc),
-                                                            "github-sync")))
+                                                            "github-sync", workers)))
                 if cfg.retention_days > 0 and cfg.retention_interval_s > 0:
                     tasks.append(asyncio.create_task(_every(cfg.retention_interval_s, lambda: retention_job(svc),
-                                                            "retention")))
+                                                            "retention", workers)))
             try:
                 yield
             finally:
                 for t in tasks:
-                    t.cancel()
+                    t.cancel()  # stops the loops; a job body already in a thread runs on and is waited for
+                idle = await _wait_for_workers(workers.running(), SHUTDOWN_WAIT_S)
+                # Safe beside a reader still running: it is what the periodic checkpoint does beside requests.
                 svc.ledger.checkpoint()
-                svc.ledger.close()
+                if idle:
+                    svc.ledger.close()
+                else:  # closing the connection under a thread still using it can crash the process
+                    log.warning("shutdown: ledger work still running in a worker thread after %s s; the ledger "
+                                "connection is left open for process exit, not closed under it", SHUTDOWN_WAIT_S)
 
     app = FastAPI(title="bpcd", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(SecurityHeadersMiddleware)
