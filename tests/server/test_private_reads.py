@@ -285,3 +285,103 @@ def test_the_init_record_is_read_through_one_descriptor(finished, monkeypatch):
     monkeypatch.setattr(Path, "read_text", lambda self, *a, **k: pytest.fail(f"read_text: {self}"))
     assert setup.read_init_record(d)["admin_email"] == "admin@acme.test"
     assert len(opened) == 1 and opened[0] & os.O_NOFOLLOW and opened[0] & os.O_CLOEXEC
+
+
+# ── final review finding 3: --check validates the kept init record ──────────
+# The record makes the unattended init repeatable; a setup without a sound one is not complete.
+
+
+def listing(d: Path) -> dict[str, tuple[int, int, int]]:
+    """Every entry under d (directories included) with its mode, size and mtime."""
+    out = {}
+    for p in sorted(d.rglob("*")):
+        st = p.lstat()
+        out[str(p.relative_to(d))] = (st.st_mode, st.st_size, st.st_mtime_ns)
+    return out
+
+
+def _edit_record(d: Path, change) -> None:
+    import json
+
+    from bpc.server import setup
+
+    path = d / setup.INIT_RECORD_NAME
+    body = json.loads(path.read_text())
+    change(body)
+    path.write_text(json.dumps(body))  # the existing 0600 file keeps its mode
+
+
+def _deleted(d):
+    from bpc.server import setup
+
+    (d / setup.INIT_RECORD_NAME).unlink()
+
+
+def _not_json(d):
+    from bpc.server import setup
+
+    (d / setup.INIT_RECORD_NAME).write_text("{not json")
+
+
+def _world_readable(d):
+    from bpc.server import setup
+
+    os.chmod(d / setup.INIT_RECORD_NAME, 0o644)
+
+
+def _symlinked(d):
+    from bpc.server import setup
+
+    _symlink_in_place(d / setup.INIT_RECORD_NAME)
+
+
+def _unreadable(d):
+    from bpc.server import setup
+
+    os.chmod(d / setup.INIT_RECORD_NAME, 0o000)
+
+
+DAMAGE = {
+    "deleted": _deleted,
+    "not json": _not_json,
+    "world readable": _world_readable,
+    "symlinked": _symlinked,
+    "unreadable": _unreadable,
+    "not an object": lambda d: (d / "bpcd.init.json").write_text("[]"),
+    "empty object": lambda d: _edit_record(d, lambda b: b.clear()),
+    "another ledger key": lambda d: _edit_record(d, lambda b: b.update(ledger_kid="another-key-id")),
+    "no ledger key": lambda d: _edit_record(d, lambda b: b.pop("ledger_kid")),
+    "no password hash": lambda d: _edit_record(d, lambda b: b.pop("admin_password_scrypt")),
+    "not a scrypt hash": lambda d: _edit_record(d, lambda b: b.update(admin_password_scrypt="plain")),
+    "no totp verifier": lambda d: _edit_record(d, lambda b: b.pop("totp_verifier")),
+    "bad totp verifier": lambda d: _edit_record(d, lambda b: b.update(totp_verifier={"salt": 1})),
+    "no admin email": lambda d: _edit_record(d, lambda b: b.pop("admin_email")),
+    "settings not an object": lambda d: _edit_record(d, lambda b: b.update(config="x")),
+}
+
+
+@pytest.mark.parametrize("damage", sorted(DAMAGE))
+def test_check_fails_when_the_init_record_is_missing_damaged_or_not_this_setups(finished, capsys, damage):
+    from bpc.server import setup
+
+    d, _pw, _totp = finished
+    record = d / setup.INIT_RECORD_NAME
+    DAMAGE[damage](d)
+    before = listing(d)
+    try:
+        code, out = check(d, capsys)
+        after = listing(d)
+    finally:
+        if record.exists() and not record.is_symlink():
+            os.chmod(record, 0o600)  # so the tmp directory can be cleaned up
+    assert code == 1, out
+    assert "setup not complete" in out and "init record" in out and setup.INIT_RECORD_NAME in out
+    assert after == before  # --check wrote, renamed, created and removed nothing
+
+
+def test_check_passes_on_a_sound_record_and_writes_nothing(finished, capsys):
+    d, _pw, _totp = finished
+    before = listing(d)
+    code, out = check(d, capsys)
+    assert code == 0, out
+    assert listing(d) == before
