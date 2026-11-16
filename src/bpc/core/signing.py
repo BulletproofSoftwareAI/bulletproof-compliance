@@ -105,11 +105,12 @@ class FileSigner(_KeySigner):
 
     @classmethod
     def load(cls, path: Path | str) -> FileSigner:
-        """Load an existing key and never create one, through read_private_file (one descriptor, no
-        symlink, `mode & 0o027 == 0`, bounded). load_or_create, which `bpcd serve` uses, keeps its rule."""
+        """Load an existing key and never create one, through read_private_file: one descriptor, no symlink,
+        bounded, owner only (OWNER_ONLY_MODE: bpcd creates the key 0600 as its own uid). init, `init --check`
+        and serve (load_or_create) all load an existing key here, so they accept and refuse the same keys."""
         path = Path(path)
         try:
-            data = read_private_file(path, what="ledger key", max_size=MAX_KEY_FILE)
+            data = read_private_file(path, what="ledger key", max_size=MAX_KEY_FILE, forbidden_mode=OWNER_ONLY_MODE)
         except PrivateFileError as exc:
             raise KeyringError(f"{path} is missing" if exc.missing else str(exc)) from None
         try:
@@ -123,16 +124,8 @@ class FileSigner(_KeySigner):
     @classmethod
     def load_or_create(cls, path: Path | str) -> FileSigner:
         path = Path(path)
-        if path.exists():
-            mode = stat.S_IMODE(os.stat(path).st_mode)
-            if mode & 0o077:
-                raise KeyringError(
-                    f"refusing to use {path}: permissions {oct(mode)} allow group/other access; chmod 600 it"
-                )
-            key = serialization.load_pem_private_key(path.read_bytes(), password=None)
-            if not isinstance(key, Ed25519PrivateKey):
-                raise KeyringError(f"{path} does not hold an Ed25519 private key")
-            return cls(key)
+        if os.path.lexists(path):  # anything there, a symlink included, is loaded (and judged) by load
+            return cls.load(path)
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         key = Ed25519PrivateKey.generate()
         pem = key.private_bytes(
@@ -145,9 +138,19 @@ class FileSigner(_KeySigner):
 
 # ── private files ────────────────────────────────────────────────────────────
 
-# Others may have no access at all, and nobody but the owner may write. Group read is allowed: a container
-# platform's secrets are owned by another uid and shared with bpcd through a group (0440 in a 0750 directory).
-PRIVATE_FILE_FORBIDDEN_MODE = 0o027
+# The mode bits a private file may not have. Two rules, because the files come from two places:
+# - Files bpcd writes itself, in its own data directory, as its own uid (the ledger key, the seal key, the
+#   init record: all created 0600). Nobody else ever needs them: owner only, in init, `init --check` and
+#   serve alike, so a check never passes a file the server refuses.
+OWNER_ONLY_MODE = 0o077
+# - Secret files handed in from outside (password, TOTP secret, token files). A container platform owns them
+#   as another uid and shares them with bpcd through a group (0440 in a 0750 directory): group read is
+#   allowed, any access for others and any group write is not.
+SHARED_SECRET_MODE = 0o027
+_MODE_RULES = {
+    OWNER_ONLY_MODE: "only its owner may have any access (0600 or 0400; chmod 600 it)",
+    SHARED_SECRET_MODE: "others may not have any access and the group may not write (0600, 0640 or 0440 are fine)",
+}
 MAX_KEY_FILE = 65536
 
 
@@ -160,13 +163,15 @@ class PrivateFileError(ValueError):
         self.missing = missing
 
 
-def read_private_file(path: Path | str, *, what: str, max_size: int) -> bytes:
+def read_private_file(path: Path | str, *, what: str, max_size: int, forbidden_mode: int) -> bytes:
     """The bytes of a small private file, read so that what is checked is what is read.
 
     The path is opened once, without following a symbolic link at its last component and without blocking
     (a FIFO); that descriptor is checked with fstat (a regular file, at most `max_size` bytes, no mode bit in
-    PRIVATE_FILE_FORBIDDEN_MODE) and read. Ownership is not checked (see PRIVATE_FILE_FORBIDDEN_MODE).
+    `forbidden_mode`: OWNER_ONLY_MODE or SHARED_SECRET_MODE) and read. Ownership is not checked.
     """
+    if forbidden_mode not in _MODE_RULES:
+        raise ValueError(f"forbidden_mode must be OWNER_ONLY_MODE or SHARED_SECRET_MODE, not {oct(forbidden_mode)}")
     path = Path(path)
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
@@ -181,9 +186,8 @@ def read_private_file(path: Path | str, *, what: str, max_size: int) -> bytes:
         if not stat.S_ISREG(st.st_mode):
             raise PrivateFileError(f"the {what} file {path} is not a regular file")
         mode = stat.S_IMODE(st.st_mode)
-        if mode & PRIVATE_FILE_FORBIDDEN_MODE:
-            raise PrivateFileError(f"the {what} file {path} has permissions {oct(mode)}: others may not have any "
-                                   "access and the group may not write (0600, 0640 or 0440 are fine)")
+        if mode & forbidden_mode:
+            raise PrivateFileError(f"the {what} file {path} has permissions {oct(mode)}: {_MODE_RULES[forbidden_mode]}")
         if st.st_size > max_size:
             raise PrivateFileError(f"the {what} file {path} is over {max_size} bytes")
         chunks, size = [], 0

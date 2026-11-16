@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import datetime as dt
 import os
-import stat
 from pathlib import Path
 
 from cryptography import x509
@@ -18,7 +17,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from ..core.signing import MAX_KEY_FILE, PrivateFileError, read_private_file, write_new_file
+from ..core.signing import MAX_KEY_FILE, OWNER_ONLY_MODE, PrivateFileError, read_private_file, write_new_file
 
 SEAL_YEARS = 5
 
@@ -90,14 +89,20 @@ def _self_signed(key: ec.EllipticCurvePrivateKey, org_name: str) -> x509.Certifi
     )
 
 
-def load_seal_key(key_path: Path) -> ec.EllipticCurvePrivateKey:
-    """The seal key that `bpcd init` resumes with and `init --check` checks, read with read_private_file:
-    opened once without following a symlink, checked with fstat (a regular file, `mode & 0o027 == 0`,
-    bounded) and read from that descriptor. Signing a PDF (seal_pdf) keeps check_key_permissions."""
+def read_seal_key(key_path: Path) -> bytes:
+    """The seal key's bytes, read with read_private_file: opened once without following a symlink, checked
+    with fstat (a regular file, bounded, owner only: bpcd creates it 0600 as its own uid) and read from that
+    descriptor. `bpcd init`, `init --check` and serve's seal_pdf all read the key here, so they accept and
+    refuse the same keys with the same message."""
     try:
-        data = read_private_file(key_path, what="seal key", max_size=MAX_KEY_FILE)
+        return read_private_file(key_path, what="seal key", max_size=MAX_KEY_FILE, forbidden_mode=OWNER_ONLY_MODE)
     except PrivateFileError as exc:
         raise SealError(str(exc)) from None
+
+
+def load_seal_key(key_path: Path) -> ec.EllipticCurvePrivateKey:
+    """The seal key that `bpcd init` resumes with and `init --check` checks (see read_seal_key)."""
+    data = read_seal_key(key_path)
     try:
         key = serialization.load_pem_private_key(data, password=None)
     except (ValueError, TypeError):
@@ -108,9 +113,8 @@ def load_seal_key(key_path: Path) -> ec.EllipticCurvePrivateKey:
 
 
 def check_key_permissions(key_path: Path) -> None:
-    mode = stat.S_IMODE(os.stat(key_path).st_mode)
-    if mode & 0o077:
-        raise SealError(f"refusing to use {key_path}: permissions {oct(mode)} allow group/other access")
+    """Refuse a seal key that read_seal_key would refuse (same rule, same message)."""
+    read_seal_key(key_path)
 
 
 def load_certificate(cert_path: Path) -> x509.Certificate:

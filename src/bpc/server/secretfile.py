@@ -24,13 +24,13 @@ import base64
 import binascii
 from pathlib import Path
 
-from ..core.signing import (PRIVATE_FILE_FORBIDDEN_MODE, PrivateFileError, b64url_decode, read_private_file,
-                            write_new_file)
+from ..core.signing import SHARED_SECRET_MODE, PrivateFileError, b64url_decode, read_private_file, write_new_file
 from .auth import is_token, mint_token
 
 MAX_SECRET_FILE = 4096
-# Others may have no access at all, and nobody but the owner may write (group read is allowed).
-FORBIDDEN_MODE_BITS = PRIVATE_FILE_FORBIDDEN_MODE
+# Handed in from outside, often shared through a group: others may have no access at all, and nobody but the
+# owner may write (group read is allowed). bpcd's own keys and init record are owner only (OWNER_ONLY_MODE).
+FORBIDDEN_MODE_BITS = SHARED_SECRET_MODE
 MIN_TOTP_BYTES = 16  # RFC 4226 section 4: at least 128 bits
 MAX_TOTP_BYTES = 64
 TOTP_ENCODINGS = ("base32", "base64url")
@@ -43,7 +43,7 @@ class SecretFileError(ValueError):
 def _read_secret_bytes(path: Path, what: str) -> bytes:
     """One descriptor, no symlink, no blocking, bounded: see bpc.core.signing.read_private_file."""
     try:
-        return read_private_file(path, what=what, max_size=MAX_SECRET_FILE)
+        return read_private_file(path, what=what, max_size=MAX_SECRET_FILE, forbidden_mode=SHARED_SECRET_MODE)
     except PrivateFileError as exc:
         raise SecretFileError(str(exc)) from None
 

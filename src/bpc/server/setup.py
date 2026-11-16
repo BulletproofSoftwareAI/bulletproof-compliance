@@ -30,8 +30,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..core.signing import (FileSigner, KeyringError, PrivateFileError, read_private_file, replace_file,
-                            temporary_glob, write_new_file)
+from ..core.signing import (OWNER_ONLY_MODE, FileSigner, KeyringError, PrivateFileError, read_private_file,
+                            replace_file, temporary_glob, write_new_file)
 from ..docs.seal import SealError, ensure_seal, load_certificate, load_seal_key, seal_matches
 from .auth import check_password, hash_password
 from .config import CONFIG_NAME, ConfigError, ServerConfig
@@ -82,10 +82,11 @@ def recovery(data_dir: Path) -> str:
 def read_init_record(data_dir: Path) -> dict[str, Any] | None:
     """The init record, or None if nothing is at its path. Read with read_private_file: one descriptor,
     never through a symlink (a dangling one is refused, not taken for a missing record), a regular file
-    of at most MAX_INIT_RECORD bytes with `mode & 0o027 == 0`."""
+    of at most MAX_INIT_RECORD bytes, owner only (OWNER_ONLY_MODE). Owner only because bpcd itself always
+    writes it 0600 (write_new_file and replace_file in the steps below): reader and writer agree."""
     path = data_dir / INIT_RECORD_NAME
     try:
-        raw = read_private_file(path, what="init record", max_size=MAX_INIT_RECORD)
+        raw = read_private_file(path, what="init record", max_size=MAX_INIT_RECORD, forbidden_mode=OWNER_ONLY_MODE)
     except PrivateFileError as exc:
         if exc.missing:
             return None
@@ -251,7 +252,7 @@ def _step_settings(req: InitRequest) -> None:
 def _step_ledger_key(req: InitRequest) -> None:
     key = req.cfg.ledger_key
     # A key that is there (anything at its name: a symlink counts, and is refused) is read the way
-    # `init --check` and binding_problem read it (FileSigner.load: one descriptor, mode & 0o027 == 0).
+    # `init --check`, binding_problem and serve read it (FileSigner.load: one descriptor, owner only).
     # Only when nothing is there is one created; write_new_file never replaces one that appears meanwhile.
     signer = FileSigner.load(key) if os.path.lexists(key) else FileSigner.load_or_create(key)
     record = read_init_record(req.cfg.data_dir)
@@ -399,7 +400,7 @@ def _init_record_problems(cfg: ServerConfig) -> list[str]:
     and bound to this data directory's ledger key. Reads only."""
     path = cfg.data_dir / INIT_RECORD_NAME
     try:
-        record = read_init_record(cfg.data_dir)  # one descriptor, no symlink, mode & 0o027 == 0, well formed
+        record = read_init_record(cfg.data_dir)  # one descriptor, no symlink, owner only, well formed
     except SetupError as exc:
         return [f"init record: {exc}"]
     if record is None:
