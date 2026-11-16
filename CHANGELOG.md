@@ -54,9 +54,12 @@ deployment that uses none of the new flags or settings behaves as before.
   password changed later does not make the unchanged command fail.
 - **`bpcd init --check`** writes nothing and exits 0 only when the setup is finished: `bpcd.json`
   loads, the ledger key (loaded through one `O_NOFOLLOW` descriptor, never created) and the seal key
-  (read the same way) and certificate are present, private and match, an enabled admin exists, and
-  the init record is there, private, well formed and bound to this ledger key (without it the
-  unattended init cannot be repeated). It opens the store
+  (read the same way) and certificate are present, private and match, the summary token file and the
+  controls file (when set) load, the ledger database has this origin and key, the store is there, an
+  enabled admin exists, and the init record is there, private, well formed and bound to this ledger
+  key (without it the unattended init cannot be repeated). Everything but the admin and the init
+  record is the startup check `bpcd serve` itself runs before it listens, with the same loaders, so
+  --check passes exactly when serve can start. It opens the store
   `immutable`, so it creates no SQLite `-shm`/`-wal` file and works on a read-only data directory.
   Otherwise it lists what is missing and exits 1.
 - **`bpcd init --no-timestamping`** writes `tsa_url: ""` (which already turned RFC 3161 timestamps
@@ -104,6 +107,14 @@ deployment that uses none of the new flags or settings behaves as before.
   descriptor: a key reached through a symbolic link, or one that is not a regular file, is now
   refused (give the file itself). The mode rule is unchanged (owner only); the message now names the
   key, its mode and `chmod 600`, as init and `init --check` do.
+- `bpcd serve` checks its files before it listens and exits 1 naming every problem: an unreadable
+  summary token or controls file, a ledger database for another origin or key, or an unreadable
+  database now get that message instead of a traceback. On an initialised data directory, a
+  missing ledger key or store is refused instead of silently recreated: a new key would be one no
+  ledger trusts, and a new store would have no users. A broken seal key or certificate now stops
+  the server at start rather than at the first document.
+- A `/v1/summary` computation abandoned at its caller's deadline can no longer fill the cache when
+  it finishes late; the next request starts a new one.
 
 ### Development
 

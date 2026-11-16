@@ -89,9 +89,14 @@ bpcd --data-dir /data init --check        # exit 0: the setup is finished
   compared with the init record, not with the admin's current account, so a password changed later
   does not make the unchanged command fail (and the command never resets it).
 - **`init --check`** writes nothing, not even SQLite's `-shm` and `-wal` files, and works on a
-  read-only data directory. It also exits 1 when `bpcd.init.json` is missing, unreadable, a
-  symbolic link, readable by others, malformed or bound to another ledger key, because the same
-  init command could then not be repeated.
+  read-only data directory. It passes exactly when `bpcd serve` can start: both run the same
+  startup check, with the loaders serve uses, over `bpcd.json`, the summary token file, the
+  controls file, the ledger key, the seal key and certificate, the ledger database (its origin and
+  current key) and the store. `bpcd serve` refuses to start, exit 1 and the same list, on any of
+  them. On top of that, --check exits 1 when there is no enabled admin, or when `bpcd.init.json` is
+  missing, unreadable, a symbolic link, readable by anyone but its owner, malformed or bound to
+  another ledger key, because the same init command could then not be repeated. Serve does not
+  need either of these to start.
 - **Timestamping.** `--no-timestamping` writes `tsa_url: ""`, so bpcd makes no request to a TSA. Set
   it when the container has no internet access; otherwise each checkpoint run logs a failed request.
 - **The summary credential.** With `summary_token_file` set, `GET /v1/summary` with
