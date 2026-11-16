@@ -14,16 +14,18 @@ still in use, so the old behaviour fails these tests instead of crashing the tes
 """
 
 import logging
+import sqlite3
 import threading
 
 import pytest
+import uvicorn
 from fastapi.testclient import TestClient
 
 from bpc.core.ledger import Ledger
 from bpc.server import app as app_module
-from bpc.server.app import create_app
+from bpc.server.app import create_app, single_process_lock
 from bpc.server.cli import main
-from bpc.server.config import ServerConfig
+from bpc.server.config import ServerConfig, SingleProcessError
 
 from .conftest import PUBLIC_URL
 
@@ -142,6 +144,75 @@ def test_a_computation_still_running_after_the_bound_keeps_the_ledger_open(shutd
     assert work.finished.wait(30)
     assert work.errors == []  # it finished reading a ledger that was still open
     svc.ledger.close()  # what process exit would do
+
+
+def try_lock(cfg):  # type: ignore[no-untyped-def]
+    """A real second attempt to take the data directory's lock, as a second bpcd would. True if taken."""
+    try:
+        with single_process_lock(cfg.lock_file):
+            return True
+    except SingleProcessError as exc:
+        assert "another bpcd process holds" in str(exc), exc
+        return False
+
+
+def test_the_lock_is_kept_while_abandoned_work_runs_and_released_when_it_ends(shutdown, monkeypatch, capsys):
+    """Shutdown returns after SHUTDOWN_WAIT_S with a computation still running: the lock must stay held, so a
+    replacement bpcd cannot open the ledger beside it, and must be released once that work has ended."""
+    make, state, token = shutdown
+    monkeypatch.setattr(app_module, "SHUTDOWN_WAIT_S", 0.2, raising=False)
+    client, svc, work = abandoned_summary(make, state, token, monkeypatch)
+    client.__exit__(None, None, None)  # returns after the bound; the computation is still blocked
+    assert work.running
+    cfg = svc.cfg
+    assert not try_lock(cfg), "the lock was released while ledger work of the old server still runs"
+    # What an operator sees: a second `bpcd serve` refused, with the existing message.
+    def run(app, **_kw):  # type: ignore[no-untyped-def]
+        with TestClient(app, base_url=PUBLIC_URL):
+            pass
+
+    monkeypatch.setattr(uvicorn, "run", run)
+    capsys.readouterr()
+    assert main(["--data-dir", str(cfg.data_dir), "serve"]) == 1
+    err = capsys.readouterr().err
+    assert "another bpcd process holds" in err and "bpcd.lock" in err, err
+    assert work.running  # still refused for as long as the work runs
+    work.release.set()
+    assert work.finished.wait(30) and work.errors == []
+    assert client.app.state.process_lock.released.wait(30), "the lock was not released once the work ended"
+    assert try_lock(cfg)
+    svc.ledger.close()  # what process exit would do
+
+
+def test_a_failing_final_checkpoint_does_not_release_the_lock_under_running_work(shutdown, monkeypatch):
+    make, state, token = shutdown
+    monkeypatch.setattr(app_module, "SHUTDOWN_WAIT_S", 0.2, raising=False)
+    client, svc, work = abandoned_summary(make, state, token, monkeypatch)
+
+    def broken_checkpoint():  # type: ignore[no-untyped-def]
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(svc.ledger, "checkpoint", broken_checkpoint)
+    with pytest.raises(sqlite3.OperationalError):
+        client.__exit__(None, None, None)
+    assert work.running
+    assert not try_lock(svc.cfg), "a failing final checkpoint released the lock under running work"
+    assert state["closes"] == []
+    work.release.set()
+    assert work.finished.wait(30) and work.errors == []
+    assert client.app.state.process_lock.released.wait(30)
+    assert try_lock(svc.cfg)
+    svc.ledger.close()
+
+
+def test_with_no_work_running_the_lock_is_released_at_shutdown(shutdown):
+    make, _state, _token = shutdown
+    client = make()
+    cfg = client.app.state.svc.cfg
+    assert not try_lock(cfg)  # held while serving
+    client.__exit__(None, None, None)
+    assert client.app.state.process_lock.released.is_set()
+    assert try_lock(cfg)
 
 
 def test_shutdown_waits_for_a_periodic_job_running_in_a_worker(shutdown, monkeypatch):
