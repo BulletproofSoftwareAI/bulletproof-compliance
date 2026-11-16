@@ -7,8 +7,10 @@ the deployment fills from your secret manager).
 
 from __future__ import annotations
 
+import errno
 import json
 import os
+import stat
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
@@ -125,14 +127,42 @@ class ServerConfig:
     @classmethod
     def load(cls, data_dir: Path | str) -> ServerConfig:
         path = Path(data_dir) / CONFIG_NAME
-        if path.is_symlink():  # save() replaces the name: a link would make settings live in someone else's file
-            raise ConfigError(f"{path} is a symbolic link; give the file itself")
-        try:
-            body = json.loads(path.read_text())
-        except FileNotFoundError as exc:
-            raise ConfigError(f"no {CONFIG_NAME} in {data_dir}; run `bpcd init` first") from exc
+        body = json.loads(_read_settings(path, data_dir))
         known = {f.name for f in fields(cls)} - {"data_dir"}
         unknown = set(body) - known
         if unknown:
             raise ConfigError(f"unknown settings in {path}: {sorted(unknown)}")
         return cls(data_dir=Path(data_dir), **body)
+
+
+MAX_CONFIG = 1024 * 1024  # bpcd.json is about 1 KiB
+
+
+def _read_settings(path: Path, data_dir: Path | str) -> str:
+    """bpcd.json's text, read through one descriptor opened without following a link (save() replaces the
+    name: a link would make the settings live in someone else's file) and without blocking (a FIFO), and
+    only if that descriptor is a regular file: a directory, FIFO or socket there is refused, naming it."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except FileNotFoundError:
+        raise ConfigError(f"no {CONFIG_NAME} in {data_dir}; run `bpcd init` first") from None
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ConfigError(f"{path} is a symbolic link; give the file itself") from None
+        raise ConfigError(f"cannot read {path}: {exc.strerror or type(exc).__name__}") from None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ConfigError(f"{path} is not a regular file (a directory, FIFO or another entry); "
+                              f"restore {CONFIG_NAME} from a backup")
+        with os.fdopen(fd, "rb", closefd=False) as fh:
+            raw = fh.read(MAX_CONFIG + 1)
+    except OSError as exc:
+        raise ConfigError(f"cannot read {path}: {exc.strerror or type(exc).__name__}") from None
+    finally:
+        os.close(fd)
+    if len(raw) > MAX_CONFIG:
+        raise ConfigError(f"{path} is over {MAX_CONFIG} bytes")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ConfigError(f"{path} is not UTF-8 text") from None

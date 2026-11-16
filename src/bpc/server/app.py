@@ -462,50 +462,75 @@ def configured_controls(cfg: ServerConfig) -> ControlSet:
 MAX_DIRECTORY_PROBLEMS = 20  # a tree of bad directories is reported by its first few, then counted
 
 
-def _tree_problems(top: Path, depth: int, found: list[str]) -> None:
+def _tree_problems(top: Path, depth: int, found: list[str], *, files_below: bool) -> None:
     """The `depth` levels below `top` (a checked directory) are directory-only: every entry at them, whatever
     it is (a link, a regular file, a FIFO, a socket, a device), must pass directory_problem (lstat: nothing is
-    followed or opened), and only an accepted directory is descended into."""
+    followed or opened), and only an accepted directory is descended into. With `files_below`, the level
+    beneath those is file-only (blobs, document files): every entry there must be a regular file, judged by
+    its lstat type (from the directory listing; nothing is opened, so a FIFO cannot block the check)."""
     if depth <= 0:
+        if files_below:
+            _file_level_problems(top, found)
         return
     try:
         entries = sorted(os.scandir(top), key=lambda e: e.name)
     except FileNotFoundError:  # removed since it was checked: nothing beneath it to judge
         return
     except OSError as exc:
-        found.append(f"{top} cannot be listed ({exc.strerror or type(exc).__name__})")
+        found.append(f"directory: {top} cannot be listed ({exc.strerror or type(exc).__name__})")
         return
     for entry in entries:
         problem = directory_problem(entry.path)  # None: a sound directory, or nothing there any more
         if problem:
-            found.append(problem)
+            found.append(f"directory: {problem}")
         else:
-            _tree_problems(Path(entry.path), depth - 1, found)
+            _tree_problems(Path(entry.path), depth - 1, found, files_below=files_below)
+
+
+def _file_level_problems(directory: Path, found: list[str]) -> None:
+    try:
+        entries = sorted(os.scandir(directory), key=lambda e: e.name)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        found.append(f"directory: {directory} cannot be listed ({exc.strerror or type(exc).__name__})")
+        return
+    for entry in entries:
+        try:
+            regular = entry.is_file(follow_symlinks=False)
+        except FileNotFoundError:  # removed meanwhile
+            continue
+        if not regular:
+            found.append(f"file: {entry.path} is not a regular file (a symbolic link, a directory, a FIFO or "
+                         "another entry); bpcd keeps only regular files at this level: remove or restore it")
 
 
 def directory_problems(cfg: ServerConfig) -> list[str]:
-    """Every directory bpcd creates or uses beneath the data directory that it must refuse, or []. Reads only.
+    """Every entry bpcd must refuse in the directory tree beneath the data directory, or []. Reads only.
 
     The data directory (resolved once, in ServerConfig: it may be the operator's link), keys/, blobs/ and
     documents/ (when there), every entry in blobs/, and every entry at documents/<project>/<type>/<id>: each
     must be a real directory (checked without following a link), owned by bpcd's user, that the group and
     others cannot write (signing.directory_problem); a file, FIFO or socket at one of those names is refused
-    like a link. init, `init --check`, serve and every other command
-    run this one check. A missing keys/, blobs/ or documents/ is no problem here (the files in keys/ are
-    checked by their own loaders; serve and the first document create the others).
+    like a link. Beneath those, every entry in blobs/<project>/ and in documents/<p>/<type>/<id>/ (blobs and
+    document files) must be a regular file, judged by lstat type without opening it. init, `init --check`,
+    serve and every other command run this one check. A missing keys/, blobs/ or documents/ is no problem
+    here (the files in keys/ are checked by their own loaders; serve and the first document create the others).
     """
     root = cfg.data_dir
     problem = directory_problem(root) or (None if root.is_dir() else f"{root} is missing")
     if problem:
         return [f"directory: {problem}"]
     found: list[str] = []
-    for top, depth in ((cfg.keys_dir, 0), (cfg.blob_dir, 1), (cfg.docs_dir, 3)):
+    # keys/ holds only files its loaders judge; blobs/<project>/<ref> and documents/<p>/<type>/<id>/<file>
+    # are the file-only levels beneath the directory-only ones.
+    for top, depth, files_below in ((cfg.keys_dir, 0, False), (cfg.blob_dir, 1, True), (cfg.docs_dir, 3, True)):
         problem = directory_problem(top)
         if problem:
-            found.append(problem)
+            found.append(f"directory: {problem}")
         elif top.is_dir():
-            _tree_problems(top, depth, found)
-    shown = [f"directory: {p}" for p in found[:MAX_DIRECTORY_PROBLEMS]]
+            _tree_problems(top, depth, found, files_below=files_below)
+    shown = found[:MAX_DIRECTORY_PROBLEMS]  # each labelled "directory:" or "file:"
     if len(found) > MAX_DIRECTORY_PROBLEMS:
         shown.append(f"directory: and {len(found) - MAX_DIRECTORY_PROBLEMS} more like these")
     return shown
@@ -560,7 +585,8 @@ def startup_problems(cfg: ServerConfig) -> list[str]:
             problems.append(f"ledger: {problem}")
     try:
         key = load_seal_key(cfg.seal_key)  # one descriptor, never a symlink: what is checked is what is read
-        if not cfg.seal_cert.is_file():  # the certificate is public: only its presence and its key matter
+        # The certificate is public (a link to it is accepted): its kind, its presence and its key matter.
+        if not os.path.lexists(cfg.seal_cert):
             raise SealError(f"{cfg.seal_cert.name} is missing from {cfg.keys_dir}")
         if not seal_matches(key, load_certificate(cfg.seal_cert)):
             raise SealError(f"{cfg.seal_cert.name} does not certify {cfg.seal_key.name}")

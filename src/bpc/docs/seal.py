@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import os
+import stat
 from pathlib import Path
 
 from cryptography import x509
@@ -43,7 +44,8 @@ def ensure_seal(key_path: Path, cert_path: Path, *, org_name: str) -> None:
     with load_seal_key (one descriptor, never through a symlink).
     """
     key_there = os.path.lexists(key_path)  # a symlink counts as there, and is then refused by load_seal_key
-    if cert_path.exists() and not key_there:
+    cert_there = os.path.lexists(cert_path)  # anything there (a dangling link, a FIFO) is judged, never replaced
+    if cert_there and not key_there:
         raise SealError(f"refusing to use {cert_path}: its key {key_path.name} is missing")
     key_path.parent.parent.mkdir(parents=True, exist_ok=True)
     try:  # never write the seal through a linked or shared directory
@@ -52,7 +54,7 @@ def ensure_seal(key_path: Path, cert_path: Path, *, org_name: str) -> None:
         raise SealError(f"refusing to write the seal: {exc}") from None
     if key_there:
         key = load_seal_key(key_path)
-        if cert_path.exists():
+        if cert_there:
             if not seal_matches(key, load_certificate(cert_path)):
                 raise SealError(f"{cert_path} does not certify the key in {key_path.name}")
             return
@@ -123,4 +125,29 @@ def check_key_permissions(key_path: Path) -> None:
 
 
 def load_certificate(cert_path: Path) -> x509.Certificate:
-    return x509.load_pem_x509_certificate(cert_path.read_bytes())
+    """The seal certificate. It is public, so a symbolic link to it is followed (an organisation may link in
+    a CA-issued one); but it is opened without blocking and must be a regular file on that descriptor, so a
+    FIFO or a directory there is refused, naming it, in init, `init --check` and serve alike."""
+    try:
+        fd = os.open(cert_path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError as exc:
+        why = exc.strerror or type(exc).__name__
+        raise SealError(f"cannot read the seal certificate {cert_path}: {why}") from None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise SealError(f"the seal certificate {cert_path} is not a regular file (a directory, FIFO or another "
+                            "entry); restore it")
+        with os.fdopen(fd, "rb", closefd=False) as fh:
+            data = fh.read(MAX_KEY_FILE + 1)
+    except OSError as exc:
+        why = exc.strerror or type(exc).__name__
+        raise SealError(f"cannot read the seal certificate {cert_path}: {why}") from None
+    finally:
+        os.close(fd)
+    if len(data) > MAX_KEY_FILE:
+        raise SealError(f"the seal certificate {cert_path} is over {MAX_KEY_FILE} bytes")
+    try:
+        return x509.load_pem_x509_certificate(data)
+    except ValueError:
+        raise SealError(f"{cert_path} does not hold a PEM certificate") from None

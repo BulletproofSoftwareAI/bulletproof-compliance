@@ -22,7 +22,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
+import stat
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import cache
@@ -131,9 +133,23 @@ def default_controls() -> ControlSet:
     return load_controls(DEFAULT_CONTROLS)
 
 
+def _read_controls_file(path: Path | str) -> bytes:
+    """The controls file's bytes. It is public configuration the operator chose, so a symbolic link to it is
+    followed (as before); it is opened without blocking and must be a regular file on that descriptor, so a
+    FIFO or a directory is refused instead of hanging or failing later."""
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("not a regular file")
+        with os.fdopen(fd, "rb", closefd=False) as fh:
+            return fh.read()
+    finally:
+        os.close(fd)
+
+
 def load_controls(path: Path | str) -> ControlSet:
     try:
-        data = json.loads(Path(path).read_text())
+        data = json.loads(_read_controls_file(path))
     except (OSError, ValueError) as exc:
         raise ControlError(f"cannot read controls from {path}: {exc}") from exc
     try:

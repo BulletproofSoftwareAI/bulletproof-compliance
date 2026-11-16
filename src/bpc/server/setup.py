@@ -273,6 +273,11 @@ def _step_seal(req: InitRequest) -> None:
 
 def _step_admin(req: InitRequest) -> None:
     record = read_init_record(req.cfg.data_dir) or {}
+    # SQLite follows a link at the store's name (and puts its -wal/-shm next to the target) and fails on a
+    # directory or FIFO with a traceback: whatever an interrupted setup left there must be a regular file.
+    problem = database_link_problem(req.cfg.store_db)
+    if problem:
+        raise SetupError(f"refusing the store: {problem}")
     store = Store(req.cfg.store_db)
     row = store.user_auth_row(req.admin_email)
     if row is None:
