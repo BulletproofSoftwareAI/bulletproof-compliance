@@ -463,31 +463,34 @@ MAX_DIRECTORY_PROBLEMS = 20  # a tree of bad directories is reported by its firs
 
 
 def _tree_problems(top: Path, depth: int, found: list[str]) -> None:
-    """Every directory `depth` levels below `top` (a checked directory), by lstat: a link or a directory that
-    fails directory_problem is reported. Files are not opened or stat'ed; their readers judge them."""
+    """The `depth` levels below `top` (a checked directory) are directory-only: every entry at them, whatever
+    it is (a link, a regular file, a FIFO, a socket, a device), must pass directory_problem (lstat: nothing is
+    followed or opened), and only an accepted directory is descended into."""
     if depth <= 0:
         return
     try:
         entries = sorted(os.scandir(top), key=lambda e: e.name)
+    except FileNotFoundError:  # removed since it was checked: nothing beneath it to judge
+        return
     except OSError as exc:
         found.append(f"{top} cannot be listed ({exc.strerror or type(exc).__name__})")
         return
     for entry in entries:
-        if entry.is_symlink() or entry.is_dir(follow_symlinks=False):
-            problem = directory_problem(entry.path)
-            if problem:
-                found.append(problem)
-            else:
-                _tree_problems(Path(entry.path), depth - 1, found)
+        problem = directory_problem(entry.path)  # None: a sound directory, or nothing there any more
+        if problem:
+            found.append(problem)
+        else:
+            _tree_problems(Path(entry.path), depth - 1, found)
 
 
 def directory_problems(cfg: ServerConfig) -> list[str]:
     """Every directory bpcd creates or uses beneath the data directory that it must refuse, or []. Reads only.
 
     The data directory (resolved once, in ServerConfig: it may be the operator's link), keys/, blobs/ and
-    documents/ (when there), each project's directory in blobs/, and documents/<project>/<type>/<id>: each
+    documents/ (when there), every entry in blobs/, and every entry at documents/<project>/<type>/<id>: each
     must be a real directory (checked without following a link), owned by bpcd's user, that the group and
-    others cannot write (signing.directory_problem). init, `init --check`, serve and every other command
+    others cannot write (signing.directory_problem); a file, FIFO or socket at one of those names is refused
+    like a link. init, `init --check`, serve and every other command
     run this one check. A missing keys/, blobs/ or documents/ is no problem here (the files in keys/ are
     checked by their own loaders; serve and the first document create the others).
     """
