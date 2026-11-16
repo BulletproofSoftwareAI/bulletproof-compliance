@@ -201,6 +201,34 @@ def _link_project_blobs(root: Path) -> None:
     (blobs / "acme").symlink_to(elsewhere, target_is_directory=True)
 
 
+ENTRY_KINDS = ["a symlink", "a regular file", "a FIFO", "group-writable 0770"]  # where a directory belongs
+
+
+def _put(path: Path, kind: str) -> None:
+    """Replace whatever is at `path` with an entry of `kind`; missing parents become 0750 directories."""
+    for parent in reversed(path.parents):
+        if not parent.exists():
+            parent.mkdir(mode=0o750)
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    elif path.exists() or path.is_symlink():
+        path.unlink()
+    if kind == "a symlink":
+        elsewhere = path.with_name(path.name + ".elsewhere")
+        elsewhere.mkdir(mode=0o700)
+        path.symlink_to(elsewhere, target_is_directory=True)
+    elif kind == "a regular file":
+        path.write_bytes(b"not a directory\n")
+    elif kind == "a FIFO":
+        os.mkfifo(path, 0o600)
+    else:
+        _make_dir(path, 0o770)
+
+
+# documents/<project>/<type>/<id>/ (no document needs to be issued: the names are reserved for directories)
+DOC_LEVELS = {"a project's directory": "acme", "a document type's directory": "acme/overview",
+              "a document's directory": "acme/overview/doc-1"}
+
 BREAK = {
     # item: {breakage: (how, serve should refuse)}
     "data directory": {
@@ -212,16 +240,25 @@ BREAK = {
     "keys directory": {
         "symlink": (lambda r: _symlink(_cfg(r).keys_dir), True),
         "group-writable 0770": (lambda r: os.chmod(_cfg(r).keys_dir, 0o770), True),
+        "a regular file": (lambda r: _put(_cfg(r).keys_dir, "a regular file"), True),
+        "a FIFO": (lambda r: _put(_cfg(r).keys_dir, "a FIFO"), True),
     },
     "blobs directory": {
         "symlink": (lambda r: _symlink(_cfg(r).blob_dir), True),
         "group-writable 0770": (lambda r: os.chmod(_cfg(r).blob_dir, 0o770), True),
+        "a regular file": (lambda r: _put(_cfg(r).blob_dir, "a regular file"), True),
+        "a FIFO": (lambda r: _put(_cfg(r).blob_dir, "a FIFO"), True),
         "a project's blob directory a symlink": (_link_project_blobs, True),
+        **{f"a project's blob directory {kind}": (lambda r, kind=kind: _put(_cfg(r).blob_dir / "acme", kind), True)
+           for kind in ENTRY_KINDS[1:]},
     },
     "documents directory": {
         "symlink": (lambda r: (_make_dir(_cfg(r).docs_dir, 0o750), _symlink(_cfg(r).docs_dir)), True),
         "group-writable 0770": (lambda r: _make_dir(_cfg(r).docs_dir, 0o770), True),
         "not a directory": (lambda r: _cfg(r).docs_dir.write_text("a file"), True),
+        "a FIFO": (lambda r: _put(_cfg(r).docs_dir, "a FIFO"), True),
+        **{f"{level} {kind}": (lambda r, rel=rel, kind=kind: _put(_cfg(r).docs_dir / rel, kind), True)
+           for level, rel in DOC_LEVELS.items() for kind in ENTRY_KINDS},
     },
     "bpcd.json": {
         "missing": (lambda r: (r / "d" / "bpcd.json").unlink(), True),

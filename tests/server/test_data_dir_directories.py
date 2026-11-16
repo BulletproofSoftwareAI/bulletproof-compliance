@@ -173,6 +173,101 @@ def test_check_and_serve_refuse_a_directory_others_can_write(tmp_path, files, ca
     assert str(path) in out and str(path) in err and "0o770" in err
 
 
+# ── whatever is at a directory's name must be that directory ────────────────
+
+# Every level the directory rule covers beneath the data directory (docs/data-directory-file-operations.md):
+# keys/, blobs/, blobs/<project>/, documents/, documents/<project>/, documents/<project>/<type>/ and
+# documents/<project>/<type>/<id>/. The deeper levels need no issued document: the names are reserved.
+LEVELS = TOP + ["blobs/acme", "documents/acme", "documents/acme/overview", "documents/acme/overview/doc-1"]
+NOT_A_DIRECTORY = ["symbolic link", "regular file", "FIFO", "socket", "group-writable 0770"]
+
+
+def make_socket(path: Path) -> None:
+    import socket
+
+    cwd = os.getcwd()
+    os.chdir(path.parent)  # a socket's path is limited to about 104 bytes: bind the bare name
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.bind(path.name)
+    finally:
+        os.chdir(cwd)
+
+
+def plant_entry(d: Path, name: str, kind: str, victim: Path) -> None:
+    """Put an entry of `kind` at d/name (replacing what is there), its parents real 0700 directories."""
+    entry = d / name
+    for parent in reversed(entry.relative_to(d).parents[:-1]):
+        (d / parent).mkdir(mode=0o700, exist_ok=True)
+    if entry.is_dir() and not entry.is_symlink():
+        shutil.rmtree(entry)
+    if kind == "symbolic link":
+        entry.symlink_to(victim, target_is_directory=True)
+    elif kind == "regular file":
+        entry.write_bytes(b"not a directory\n")
+    elif kind == "FIFO":
+        os.mkfifo(entry, 0o600)
+    elif kind == "socket":
+        make_socket(entry)
+    else:
+        entry.mkdir(mode=0o700)
+        os.chmod(entry, 0o770)
+
+
+@pytest.fixture(scope="module")
+def finished_template(tmp_path_factory):
+    """One finished setup for the module; tests take a copy (finished_copy)."""
+    root = tmp_path_factory.mktemp("finished")
+    s = root / "secrets"
+    s.mkdir()
+    pw, totp = s / "pw", s / "totp"
+    pw.write_text(PASSWORD + "\n")
+    totp.write_text(base64.b32encode(bytes(range(1, 21))).decode() + "\n")
+    for f in (pw, totp):
+        os.chmod(f, 0o600)
+    return finished(root, pw, totp)
+
+
+@pytest.fixture
+def finished_copy(finished_template, tmp_path):
+    d = tmp_path / "d"
+    shutil.copytree(finished_template, d, symlinks=True)
+    return d
+
+
+@pytest.mark.parametrize("kind", NOT_A_DIRECTORY)
+@pytest.mark.parametrize("name", LEVELS)
+def test_check_and_serve_refuse_anything_but_a_sound_directory_at_every_directory_level(
+        finished_copy, victim, capsys, monkeypatch, name, kind):
+    """A file, FIFO or socket where a directory belongs used to be skipped: --check said complete and serve
+    started, and the first payload or document for that project then failed in ensure_directory."""
+    d = finished_copy
+    plant_entry(d, name, kind, victim)
+    before = snapshot(victim)
+    capsys.readouterr()
+    check_code = main(["--data-dir", str(d), "init", "--check"])
+    out = capsys.readouterr().out
+    serve_code = serve(d, monkeypatch)
+    err = capsys.readouterr().err
+    assert snapshot(victim) == before
+    assert (check_code, serve_code) == (1, 1), (out, err)
+    assert str(d / name) in out and str(d / name) in err
+
+
+@pytest.mark.parametrize("kind", ["regular file", "FIFO", "socket"])
+@pytest.mark.parametrize("name", TOP)
+def test_a_fresh_init_refuses_anything_but_a_directory_at_a_directory_name(tmp_path, files, victim, capsys,
+                                                                             name, kind):
+    pw, totp = files
+    d = tmp_path / "d"
+    d.mkdir(mode=0o700)
+    plant_entry(d, name, kind, victim)
+    capsys.readouterr()
+    assert main(init_args(d, pw, totp)) == 1
+    assert str(d / name) in capsys.readouterr().err
+    assert not (d / "bpcd.json").exists()
+
+
 def test_a_subdirectory_bpcd_creates_is_never_reached_through_a_link(tmp_path, files, victim):
     """The runtime writers check each directory they create files in: a blob for a project whose blob
     directory is a link is refused, and nothing reaches the victim."""
