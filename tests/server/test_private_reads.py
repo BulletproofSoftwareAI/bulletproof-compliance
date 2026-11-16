@@ -1,10 +1,13 @@
-"""How init and `init --check` read the keys and the init record: one descriptor, no symlink, bounded.
+"""How init, `init --check` and serve read the keys and the init record: one descriptor, no symlink, bounded.
 
-The rule for the secret files this branch reads (the ledger key when loaded without creating, the seal
-key a setup resumes or checks, the init record, the credential and token files): the file is opened
-once with O_NOFOLLOW, checked with fstat on that descriptor and read from it; others get no access and
-neither group nor others may write (`mode & 0o027 == 0`). Group read is allowed on purpose: a container
-platform shares a secret with bpcd through a group (0440 in a 0750 directory).
+Every private file is opened once with O_NOFOLLOW, checked with fstat on that descriptor and read from
+it. Two mode rules:
+
+- Files bpcd writes itself, in its own data directory, as its own uid: the ledger key, the seal key and
+  the init record (all created 0600). Owner only: `mode & 0o077` is refused (0600 and 0400 pass), in
+  init, `init --check` and serve alike, so `--check` never passes a key that serve refuses.
+- Secret files handed in from outside (password, TOTP secret, token files; see test_secret_files.py):
+  group read allowed, `mode & 0o027` refused, because a container platform shares them through a group.
 """
 
 import os
@@ -54,19 +57,77 @@ def check(d: Path, capsys) -> tuple[int, str]:
     return code, capsys.readouterr().out
 
 
-# ── final review finding 5: group-shared key mounts ─────────────────────────
+# ── one key rule for init, --check and serve (owner only) ──────────────────
 
 
-@pytest.mark.parametrize("mode", [0o600, 0o400, 0o640, 0o440])
-def test_check_accepts_a_ledger_key_the_group_may_read(finished, capsys, mode):
+def serve_problem(d: Path, which: str) -> str | None:
+    """What serve says about the key: None if it uses it. The ledger key is loaded when serve starts
+    (open_services); the seal key when serve seals a document (seal_pdf)."""
+    from bpc.docs.pdf import PdfError, seal_pdf
+    from bpc.docs.seal import SealError
+    from bpc.server.app import open_services
+
+    cfg = ServerConfig.load(d)
+    try:
+        if which == "ledger":
+            open_services(cfg).ledger.close()  # what `bpcd serve` runs when it starts
+        else:
+            seal_pdf(_blank_pdf(), key_path=cfg.seal_key, cert_path=cfg.seal_cert, reason="test",
+                     signer_name="Acme")
+    except (KeyringError, SealError, PdfError) as exc:
+        return str(exc)
+    return None
+
+
+_PDF: list[bytes] = []
+
+
+def _blank_pdf() -> bytes:
+    if not _PDF:
+        from bpc.docs.pdf import render_pdf
+
+        _PDF.append(render_pdf("<html><body><p>seal</p></body></html>"))
+    return _PDF[0]
+
+
+def key_path(d: Path, which: str) -> Path:
+    cfg = ServerConfig.load(d)
+    return cfg.ledger_key if which == "ledger" else cfg.seal_key
+
+
+AGREEMENT_MODES = [0o600, 0o400, 0o640, 0o440, 0o644, 0o660]
+
+
+@pytest.mark.parametrize("which", ["ledger", "seal"])
+@pytest.mark.parametrize("mode", AGREEMENT_MODES, ids=oct)
+def test_check_and_serve_agree_on_every_key_mode(finished, capsys, which, mode):
+    """The agreement table: for each key and mode, `init --check` passes exactly when serve uses the key,
+    and both follow the owner-only rule. Fails the moment the two diverge again."""
     d, _pw, _totp = finished
-    os.chmod(ServerConfig.load(d).ledger_key, mode)
+    os.chmod(key_path(d, which), mode)
     code, out = check(d, capsys)
-    assert code == 0, out
+    check_ok = code == 0
+    serve_ok = serve_problem(d, which) is None
+    assert check_ok == serve_ok, f"divergence for the {which} key at {oct(mode)}: --check {check_ok}, serve {serve_ok}"
+    assert check_ok == (mode & 0o077 == 0), out
 
 
-@pytest.mark.parametrize("mode", [0o644, 0o604, 0o601, 0o660, 0o620])
-def test_check_refuses_a_ledger_key_others_may_access_or_the_group_may_write(finished, capsys, mode):
+@pytest.mark.parametrize("which", ["ledger", "seal"])
+def test_init_check_and_serve_refuse_a_0640_key_with_the_same_message(finished, capsys, which):
+    d, pw, totp = finished
+    key = key_path(d, which)
+    os.chmod(key, 0o640)
+    message = serve_problem(d, which)
+    assert message is not None and str(key) in message and "0o640" in message
+    code, out = check(d, capsys)
+    assert code == 1 and message in out
+    capsys.readouterr()
+    assert main(init_args(d, pw, totp)) == 1  # the unattended rerun on the finished setup
+    assert message in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("mode", [0o644, 0o604, 0o601, 0o660, 0o620, 0o640, 0o440, 0o610])
+def test_check_refuses_a_ledger_key_anyone_but_the_owner_may_access(finished, capsys, mode):
     d, _pw, _totp = finished
     key = ServerConfig.load(d).ledger_key
     os.chmod(key, mode)
@@ -76,20 +137,15 @@ def test_check_refuses_a_ledger_key_others_may_access_or_the_group_may_write(fin
 
 
 @pytest.mark.parametrize("mode", [0o640, 0o440])
-def test_the_load_only_loader_takes_a_group_readable_key(tmp_path, mode):
-    path = tmp_path / "ledger.pem"
-    kid = FileSigner.load_or_create(path).kid
-    os.chmod(path, mode)
-    assert FileSigner.load(path).kid == kid
-
-
-def test_the_pre_existing_load_or_create_keeps_its_owner_only_rule(tmp_path):
-    """`bpcd serve` loads its key with load_or_create, which predates this branch: unchanged (0o077)."""
+def test_every_ledger_key_loader_refuses_a_group_readable_key_alike(tmp_path, mode):
     path = tmp_path / "ledger.pem"
     FileSigner.load_or_create(path)
-    os.chmod(path, 0o640)
-    with pytest.raises(KeyringError, match="permissions"):
+    os.chmod(path, mode)
+    with pytest.raises(KeyringError) as by_load:
+        FileSigner.load(path)
+    with pytest.raises(KeyringError) as by_load_or_create:  # what serve uses
         FileSigner.load_or_create(path)
+    assert str(by_load.value) == str(by_load_or_create.value) and oct(mode) in str(by_load.value)
 
 
 def test_the_ledger_key_is_read_through_one_descriptor_and_a_symlink_is_refused(tmp_path, monkeypatch):
@@ -138,21 +194,18 @@ def test_a_resumed_setup_refuses_a_seal_key_reached_through_a_symlink(tmp_path):
 
 
 @pytest.mark.parametrize("mode", [0o640, 0o440])
-def test_check_and_resume_take_a_group_readable_seal_key(finished, capsys, tmp_path, mode):
-    from bpc.docs.seal import create_seal, ensure_seal
+def test_a_resume_refuses_a_group_readable_seal_key_as_check_and_serve_do(tmp_path, mode):
+    from bpc.docs.seal import SealError, create_seal, ensure_seal
 
-    d, _pw, _totp = finished
-    os.chmod(ServerConfig.load(d).seal_key, mode)
-    code, out = check(d, capsys)
-    assert code == 0, out
     key, cert = tmp_path / "k" / "seal-key", tmp_path / "k" / "seal-cert"
     create_seal(key, cert, org_name="Acme")
     os.chmod(key, mode)
-    ensure_seal(key, cert, org_name="Acme")
+    with pytest.raises(SealError, match=oct(mode)):
+        ensure_seal(key, cert, org_name="Acme")
 
 
-@pytest.mark.parametrize("mode", [0o644, 0o604, 0o660])
-def test_check_refuses_a_seal_key_others_may_access_or_the_group_may_write(finished, capsys, mode):
+@pytest.mark.parametrize("mode", [0o644, 0o604, 0o660, 0o640, 0o440])
+def test_check_refuses_a_seal_key_anyone_but_the_owner_may_access(finished, capsys, mode):
     d, _pw, _totp = finished
     os.chmod(ServerConfig.load(d).seal_key, mode)
     code, out = check(d, capsys)
@@ -225,8 +278,9 @@ def test_a_dangling_init_record_symlink_is_not_taken_for_a_missing_record(tmp_pa
         setup.read_init_record(d)
 
 
-@pytest.mark.parametrize("mode", [0o644, 0o604, 0o660, 0o620])
-def test_an_init_record_others_may_access_or_the_group_may_write_is_refused(finished, capsys, mode):
+@pytest.mark.parametrize("mode", [0o644, 0o604, 0o660, 0o620, 0o640, 0o440])
+def test_an_init_record_anyone_but_the_owner_may_access_is_refused(finished, capsys, mode):
+    """bpcd always writes the record 0600 itself (write_new_file / replace_file), so the reader wants owner only."""
     from bpc.server import setup
 
     d, pw, totp = finished
@@ -237,8 +291,8 @@ def test_an_init_record_others_may_access_or_the_group_may_write_is_refused(fini
     assert code == 1 and setup.INIT_RECORD_NAME in err and oct(mode) in err
 
 
-@pytest.mark.parametrize("mode", [0o600, 0o400, 0o640, 0o440])
-def test_an_init_record_the_group_may_read_is_accepted(finished, capsys, mode):
+@pytest.mark.parametrize("mode", [0o600, 0o400])
+def test_an_init_record_only_the_owner_may_read_is_accepted(finished, capsys, mode):
     from bpc.server import setup
 
     d, pw, totp = finished
