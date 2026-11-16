@@ -65,9 +65,12 @@ bpcd --data-dir /data init --check        # exit 0: the setup is finished
   others no access and the group no write: `mode & 0o027` must be 0. So 0600, 0400, 0640 and 0440 are
   accepted, and 0644 is refused. Ownership is not checked, because a platform's secrets usually belong
   to another uid and reach bpcd through a group (0440 in a 0750 directory). `bpcd token generate`
-  writes 0600, and `--if-missing` applies the same rule to a file it would keep. Init and
-  `init --check` read the init record, an existing ledger key and the seal key the same way.
-  `bpcd serve` still wants both keys with no group or other access at all (0600 or 0400), as before.
+  writes 0600, and `--if-missing` applies the same rule to a file it would keep.
+- **bpcd's own files.** The ledger key, the seal key and `bpcd.init.json` are created by bpcd itself,
+  0600, in its data directory as its own uid, and are never shared through a group. They are read the
+  same way (one descriptor, never a symbolic link) but owner only: `mode & 0o077` must be 0, so 0600
+  and 0400 pass and 0640 or 0440 are refused. Init, `init --check` and `bpcd serve` apply this one
+  rule with the same message, so `--check` passes exactly the keys the server will use.
 - **The init record.** `bpcd.init.json` (0600, in the data directory) is written by the first step
   and kept: the settings, the admin email, the admin password's scrypt hash and a salted HMAC of the
   TOTP secret, never a secret itself, and from the ledger-key step on the ledger key's id. Reruns

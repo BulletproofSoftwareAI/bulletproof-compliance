@@ -21,11 +21,12 @@ deployment that uses none of the new flags or settings behaves as before.
   (a symbolic link is refused), checked on that descriptor (a regular file, at most 4096 bytes) and
   refused if its mode gives others any access or the group write (`mode & 0o027`); 0600, 0400, 0640
   and 0440 are accepted. Ownership is not checked: a container platform's secrets belong to another
-  uid and are shared through a group. Init and `init --check` read the files they resume from or
-  check the same way, through one reader: the init record (at most 64 KiB), the ledger key when it
-  already exists, and the seal key. `bpcd serve` loads the ledger key and signs PDFs with the seal key
-  as before (no group or other access at all, `mode & 0o077`), so a group-readable key that init
-  accepts is still refused by the server.
+  uid and are shared through a group. The files bpcd writes itself, in its own data directory as its
+  own uid (the ledger key, the seal key and the init record, all created 0600), go through the same
+  one-descriptor reader with the stricter rule they always had: owner only, `mode & 0o077` refused
+  (0600 and 0400 pass). Nobody shares them through a group, so nothing needs group read. Init,
+  `init --check` and `bpcd serve` (loading the ledger key, sealing a PDF) apply that one rule with the
+  same message, so `--check` never passes a key the server then refuses.
 - **`bpcd init` finishes an interrupted setup.** Init runs in steps (settings, ledger key, seal,
   admin, finish); a rerun after a kill at any point completes the setup. Keys, the seal certificate,
   the init record and `bpcd.json` are written to a new temporary file with an unpredictable name
@@ -99,6 +100,10 @@ deployment that uses none of the new flags or settings behaves as before.
   settings. An older bpcd refuses a `bpcd.json` that has them (unknown settings).
 - The ledger key and the seal are created through a temporary file and a hard link, so the data
   directory must be on a file system that supports hard links (any local one, and Docker volumes).
+- `bpcd serve` reads the ledger key at start, and the seal key when it seals a PDF, through one
+  descriptor: a key reached through a symbolic link, or one that is not a regular file, is now
+  refused (give the file itself). The mode rule is unchanged (owner only); the message now names the
+  key, its mode and `chmod 600`, as init and `init --check` do.
 
 ### Development
 
