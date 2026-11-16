@@ -97,6 +97,11 @@ deployment that uses none of the new flags or settings behaves as before.
 
 ### Changes to existing behaviour
 
+- **Every command refuses a database name that is not a plain file.** `bpcd project add`, `user add`,
+  `token mint` and the other ordinary commands used to open `server.sqlite` after the directory check
+  alone; a link planted at that name was followed, and SQLite created and filled its target. The check
+  is now inside the store and the ledger themselves and also covers a `-journal` entry.
+
 - `bpcd init` without the files no longer asks for a password and an authenticator code before
   saying that the data directory is already initialised; it says so first.
 - `bpcd.json` is written atomically, and has the new `summary_token_file` and `summary_cache_seconds`
