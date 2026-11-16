@@ -279,9 +279,15 @@ BREAK = {
     # item: {breakage: (how, serve should refuse)}
     "data directory": {
         "the operator's symlink": (_link_data_dir, False),  # resolved once; the target is the root
+        "owner only 0700": (lambda r: os.chmod(r / "d", 0o700), False),
         "group-writable 0770": (lambda r: os.chmod(r / "d", 0o770), True),
         "others can write 0703": (lambda r: os.chmod(r / "d", 0o703), True),
-        "group-readable 0750": (lambda r: os.chmod(r / "d", 0o750), False),  # nobody else can write
+        # It holds the credential store (password hashes, TOTP seeds) and the keys: no group or other bit at
+        # all, so nobody else can even traverse it to a database file SQLite created 0644.
+        **{f"group or others can enter {oct(mode)[2:].zfill(4)}": (lambda r, mode=mode: os.chmod(r / "d", mode), True)
+           for mode in (0o750, 0o755, 0o710, 0o701)},
+        "the operator's symlink to a 0755 target": (lambda r: (_link_data_dir(r), os.chmod(r / "d.real", 0o755)),
+                                                    True),
     },
     "keys directory": {
         "symlink": (lambda r: _symlink(_cfg(r).keys_dir), True),
@@ -392,6 +398,8 @@ def test_check_fails_if_and_only_if_serve_refuses_to_start(setup_copy, monkeypat
         f"check/serve divergence for {item} ({how}): --check {'refused' if check_refused else 'passed'}, "
         f"serve {'refused' if serve_refused else 'started'}\n--check said: {out.out}\nserve said: {serve_err}")
     assert serve_refused == serve_should_refuse, serve_err
+    if item == "data directory" and serve_refused:  # both name the fix
+        assert "chmod 700 " in out.out and "chmod 700 " in serve_err, (out.out, serve_err)
 
 
 def test_an_intact_setup_passes_check_and_starts(setup_copy, monkeypatch):

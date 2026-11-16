@@ -11,6 +11,7 @@ import base64
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -171,6 +172,81 @@ def test_check_and_serve_refuse_a_directory_others_can_write(tmp_path, files, ca
     err = capsys.readouterr().err
     assert (check_code, serve_code) == (1, 1), (out, err)
     assert str(path) in out and str(path) in err and "0o770" in err
+
+
+# ── the data directory itself: owner only ────────────────────────────────────
+
+# The data directory holds server.sqlite (password hashes, raw TOTP seeds) and the keys. A group or other
+# bit on it, even read or traverse only, lets another local user reach a database file SQLite created
+# 0644 (an install from before the files were created 0600). Refused by the one check every command runs.
+ROOT_MODES_REFUSED = [0o750, 0o755, 0o710, 0o701, 0o704, 0o740]
+
+
+@pytest.mark.parametrize("mode", ROOT_MODES_REFUSED, ids=[oct(m) for m in ROOT_MODES_REFUSED])
+def test_every_command_refuses_a_data_directory_group_or_others_can_enter(finished_copy, capsys, monkeypatch,
+                                                                         mode):
+    d = finished_copy
+    os.chmod(d, mode)
+    fix = f"chmod 700 {d}"
+    capsys.readouterr()
+    check_code = main(["--data-dir", str(d), "init", "--check"])
+    out = capsys.readouterr().out
+    serve_code = serve(d, monkeypatch)
+    serve_err = capsys.readouterr().err
+    project_code = main(["--data-dir", str(d), "project", "add", "web", "--name", "Web"])
+    project_err = capsys.readouterr().err
+    assert (check_code, serve_code, project_code) == (1, 1, 1), (out, serve_err, project_err)
+    for said in (out, serve_err, project_err):
+        assert fix in said and oct(mode) in said, said
+    assert stat.S_IMODE(os.stat(d).st_mode) == mode  # nothing but init changes the mode
+
+
+def test_the_rule_applies_to_the_target_of_the_operators_link(tmp_path, files, capsys, monkeypatch):
+    pw, totp = files
+    real = finished(tmp_path, pw, totp, name="real")
+    link = tmp_path / "data"
+    link.symlink_to(real, target_is_directory=True)
+    os.chmod(real, 0o755)
+    capsys.readouterr()
+    check_code = main(["--data-dir", str(link), "init", "--check"])
+    out = capsys.readouterr().out
+    serve_code = serve(link, monkeypatch)
+    err = capsys.readouterr().err
+    assert (check_code, serve_code) == (1, 1), (out, err)
+    assert f"chmod 700 {real.resolve()}" in out and f"chmod 700 {real.resolve()}" in err
+    os.chmod(real, 0o700)
+    assert main(["--data-dir", str(link), "init", "--check"]) == 0
+    assert serve(link, monkeypatch) == 0
+
+
+def test_an_owner_only_data_directory_passes(finished_copy, monkeypatch):
+    os.chmod(finished_copy, 0o700)
+    assert main(["--data-dir", str(finished_copy), "init", "--check"]) == 0
+    assert serve(finished_copy, monkeypatch) == 0
+
+
+@pytest.mark.parametrize("mode", [0o755, 0o750, 0o711])
+def test_init_makes_the_data_directory_it_sets_up_owner_only(tmp_path, files, mode):
+    """init is the one command that sets the data directory's mode: an empty directory the operator made
+    (mkdir under umask 022 gives 0755) becomes 0700, so the rule never refuses an untouched install."""
+    pw, totp = files
+    d = tmp_path / "d"
+    d.mkdir()
+    os.chmod(d, mode)
+    assert main(init_args(d, pw, totp)) == 0
+    assert stat.S_IMODE(os.stat(d).st_mode) == 0o700
+    assert main(["--data-dir", str(d), "init", "--check"]) == 0
+
+
+def test_a_resumed_init_makes_a_loosened_data_directory_owner_only(tmp_path, files, monkeypatch):
+    pw, totp = files
+    d = tmp_path / "d"
+    with monkeypatch.context() as m:
+        m.setattr(setup, "INIT_STEPS", setup.INIT_STEPS[:2])  # settings and ledger key, then "killed"
+        assert main(init_args(d, pw, totp)) == 0
+    os.chmod(d, 0o755)
+    assert main(init_args(d, pw, totp)) == 0
+    assert stat.S_IMODE(os.stat(d).st_mode) == 0o700
 
 
 # ── whatever is at a directory's name must be that directory ────────────────
