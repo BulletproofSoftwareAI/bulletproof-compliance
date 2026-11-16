@@ -102,3 +102,94 @@ def test_the_ledger_key_is_read_through_one_descriptor_and_a_symlink_is_refused(
     monkeypatch.setattr(os, "stat", lambda *a, **k: pytest.fail("stat() by path"))
     monkeypatch.setattr(Path, "read_bytes", lambda self: pytest.fail("read by path"))
     assert FileSigner.load(path).kid == kid
+
+
+# ── final review finding 1: the seal key ────────────────────────────────────
+
+
+def _symlink_in_place(path: Path) -> Path:
+    """Move the file aside (still 0600) and leave a symlink to it at its name."""
+    real = path.with_name(path.name + ".real")
+    os.rename(path, real)
+    path.symlink_to(real)
+    return real
+
+
+def test_check_refuses_a_seal_key_reached_through_a_symlink(finished, capsys):
+    d, _pw, _totp = finished
+    _symlink_in_place(ServerConfig.load(d).seal_key)
+    code, out = check(d, capsys)
+    assert code == 1
+    assert "seal" in out and "symbolic link" in out
+
+
+def test_a_resumed_setup_refuses_a_seal_key_reached_through_a_symlink(tmp_path):
+    from bpc.docs.seal import SealError, create_seal, ensure_seal
+
+    key, cert = tmp_path / "keys" / "seal-key", tmp_path / "keys" / "seal-cert"
+    create_seal(key, cert, org_name="Acme")
+    _symlink_in_place(key)
+    with pytest.raises(SealError, match="symbolic link"):
+        ensure_seal(key, cert, org_name="Acme")
+    cert.unlink()  # a killed run left the key only: the certificate is not made for a linked key either
+    with pytest.raises(SealError, match="symbolic link"):
+        ensure_seal(key, cert, org_name="Acme")
+    assert not cert.exists()
+
+
+@pytest.mark.parametrize("mode", [0o640, 0o440])
+def test_check_and_resume_take_a_group_readable_seal_key(finished, capsys, tmp_path, mode):
+    from bpc.docs.seal import create_seal, ensure_seal
+
+    d, _pw, _totp = finished
+    os.chmod(ServerConfig.load(d).seal_key, mode)
+    code, out = check(d, capsys)
+    assert code == 0, out
+    key, cert = tmp_path / "k" / "seal-key", tmp_path / "k" / "seal-cert"
+    create_seal(key, cert, org_name="Acme")
+    os.chmod(key, mode)
+    ensure_seal(key, cert, org_name="Acme")
+
+
+@pytest.mark.parametrize("mode", [0o644, 0o604, 0o660])
+def test_check_refuses_a_seal_key_others_may_access_or_the_group_may_write(finished, capsys, mode):
+    d, _pw, _totp = finished
+    os.chmod(ServerConfig.load(d).seal_key, mode)
+    code, out = check(d, capsys)
+    assert code == 1
+    assert "seal" in out and oct(mode) in out
+
+
+def test_the_seal_key_is_checked_and_read_through_one_descriptor(finished, capsys, monkeypatch, tmp_path):
+    """No stat() or read by path that a swap between the check and the read could split."""
+    from bpc.docs.seal import create_seal, ensure_seal
+
+    d, _pw, _totp = finished
+    other_key, other_cert = tmp_path / "k" / "seal-key", tmp_path / "k" / "seal-cert"
+    create_seal(other_key, other_cert, org_name="Acme")
+    keys = {str(ServerConfig.load(d).seal_key), str(other_key)}
+    real_stat, real_read, real_open = os.stat, Path.read_bytes, os.open
+    opened = []
+
+    def spy_open(p, flags, *a, **k):
+        if os.fspath(p) in keys:
+            opened.append(flags)
+        return real_open(p, flags, *a, **k)
+
+    def no_stat(p, *a, **k):
+        if os.fspath(p) in keys:
+            pytest.fail(f"stat() by path on {p}")
+        return real_stat(p, *a, **k)
+
+    def no_read(self):
+        if str(self) in keys:
+            pytest.fail(f"read by path: {self}")
+        return real_read(self)
+
+    monkeypatch.setattr(os, "stat", no_stat)
+    monkeypatch.setattr(os, "open", spy_open)
+    monkeypatch.setattr(Path, "read_bytes", no_read)
+    code, out = check(d, capsys)
+    assert code == 0, out
+    ensure_seal(other_key, other_cert, org_name="Acme")
+    assert len(opened) == 2 and all(f & os.O_NOFOLLOW and f & os.O_CLOEXEC for f in opened)
