@@ -135,6 +135,32 @@ def checkpoint_job(svc: Services) -> None:
         log.exception("timestamping the global checkpoint failed; it stays unstamped and is retried")
 
 
+class ProcessLock:
+    """The held lock on bpcd.lock, as single_process_lock yields it. Leaving the `with` releases it, unless
+    keep_until was called: then it is released when the callback it registered runs, or by the OS when the
+    process exits, whichever comes first. `released` is set once the descriptor is closed."""
+
+    def __init__(self, fd: int) -> None:
+        self._fd: int | None = fd
+        self._mutex = threading.Lock()
+        self.kept = False
+        self.released = threading.Event()
+
+    def release(self) -> None:
+        """Close the descriptor (which releases the flock). Safe to call from any thread, more than once."""
+        with self._mutex:
+            if self._fd is None:
+                return
+            fd, self._fd = self._fd, None
+            os.close(fd)
+            self.released.set()
+
+    def keep_until(self, register) -> None:  # type: ignore[no-untyped-def]
+        """Keep the lock past the end of the `with`: `register(self.release)` arranges the release."""
+        self.kept = True
+        register(self.release)
+
+
 @contextlib.contextmanager
 def single_process_lock(path: Path):  # type: ignore[no-untyped-def]
     if int(os.environ.get("WEB_CONCURRENCY", "1")) > 1:
@@ -150,6 +176,7 @@ def single_process_lock(path: Path):  # type: ignore[no-untyped-def]
     except OSError as exc:
         what = "a symbolic link" if exc.errno == errno.ELOOP else (exc.strerror or type(exc).__name__)
         raise SingleProcessError(f"refusing the lock file {path}: {what}; remove it") from None
+    lock = ProcessLock(fd)
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_nlink != 1 \
@@ -162,9 +189,10 @@ def single_process_lock(path: Path):  # type: ignore[no-untyped-def]
             raise SingleProcessError(f"another bpcd process holds {path}; bpcd runs as exactly one worker") from exc
         os.ftruncate(fd, 0)
         os.write(fd, str(os.getpid()).encode())
-        yield
+        yield lock
     finally:
-        os.close(fd)
+        if not lock.kept:  # kept: work of this process still uses the data directory (see ProcessLock)
+            lock.release()
 
 
 # ── background jobs ──────────────────────────────────────────────────────────
@@ -211,20 +239,64 @@ class WorkerThreads:
     """Work that runs in a worker thread and can outlive whoever awaited it: a summary computation
     abandoned after its deadline, a periodic job whose task is cancelled at shutdown. Cancelling the
     awaiting task does not stop the thread, so the lifespan waits for these before it closes the ledger.
-    Runs on the event loop, so the set needs no lock."""
+
+    Two records of the same work: the futures (on the event loop, which the lifespan awaits) and a count of
+    calls handed to a worker that have not returned yet, kept under a lock and decremented by the worker
+    thread itself. The count does not need the event loop, so it stays true after the loop has stopped:
+    `idle()` and `when_idle()` read it, and the lifespan uses them to decide when the process lock may go.
+    A call counts from the moment it is handed over, so work that has not started yet is never missed."""
 
     def __init__(self) -> None:
         self._running: set[asyncio.Future] = set()  # type: ignore[type-arg]
+        self._mutex = threading.Lock()
+        self._active = 0
+        self._on_idle: list[Any] = []
 
     async def run(self, fn):  # type: ignore[no-untyped-def]
         """run_in_threadpool(fn), tracked until the thread returns even if this await is cancelled."""
-        fut = asyncio.ensure_future(run_in_threadpool(fn))
+        def tracked():  # type: ignore[no-untyped-def]
+            try:
+                return fn()
+            finally:
+                self._returned()
+
+        with self._mutex:
+            self._active += 1
+        try:
+            fut = asyncio.ensure_future(run_in_threadpool(tracked))
+        except BaseException:
+            self._returned()
+            raise
         self._running.add(fut)
         fut.add_done_callback(self._running.discard)
         return await asyncio.shield(fut)
 
+    def _returned(self) -> None:
+        with self._mutex:
+            self._active -= 1
+            callbacks, self._on_idle = (self._on_idle, []) if self._active == 0 else ([], self._on_idle)
+        for callback in callbacks:
+            try:
+                callback()
+            except Exception:  # a failing callback must not turn the work's own result into an error
+                log.exception("a callback for idle worker threads failed")
+
     def running(self) -> list[asyncio.Future]:  # type: ignore[type-arg]
         return list(self._running)
+
+    def idle(self) -> bool:
+        """True if every call handed to a worker thread has returned."""
+        with self._mutex:
+            return self._active == 0
+
+    def when_idle(self, callback) -> None:  # type: ignore[no-untyped-def]
+        """Call `callback` once every call handed to a worker has returned: now, or in the thread of the last
+        one to return. Called once."""
+        with self._mutex:
+            if self._active:
+                self._on_idle.append(callback)
+                return
+        callback()
 
 
 async def _wait_for_workers(pending, timeout: float) -> bool:  # type: ignore[no-untyped-def]
@@ -632,7 +704,8 @@ def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_clie
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
-        with single_process_lock(cfg.lock_file):
+        with single_process_lock(cfg.lock_file) as lock:
+            app.state.process_lock = lock
             svc = open_services(cfg, oidc=oidc, github_client_factory=github_client_factory,
                                 tsa_stamper=tsa_stamper)
             app.state.svc = svc
@@ -652,14 +725,22 @@ def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_clie
             finally:
                 for t in tasks:
                     t.cancel()  # stops the loops; a job body already in a thread runs on and is waited for
-                idle = await _wait_for_workers(workers.running(), SHUTDOWN_WAIT_S)
-                # Safe beside a reader still running: it is what the periodic checkpoint does beside requests.
-                svc.ledger.checkpoint()
-                if idle:
-                    svc.ledger.close()
-                else:  # closing the connection under a thread still using it can crash the process
-                    log.warning("shutdown: ledger work still running in a worker thread after %s s; the ledger "
-                                "connection is left open for process exit, not closed under it", SHUTDOWN_WAIT_S)
+                try:
+                    await _wait_for_workers(workers.running(), SHUTDOWN_WAIT_S)
+                    # Safe beside a reader still running: it is what the periodic checkpoint does beside requests.
+                    svc.ledger.checkpoint()
+                finally:  # also when the checkpoint fails or the wait is cancelled: decided by what still runs
+                    if workers.idle():
+                        svc.ledger.close()
+                    else:
+                        # Closing the connection under a thread still using it can crash the process, and
+                        # releasing the lock would let a second bpcd open the ledger beside that thread. Both
+                        # are kept: the lock until the last such thread returns (or the process exits).
+                        log.warning("shutdown: ledger work still running in a worker thread after %s s; the "
+                                    "ledger connection is left open for process exit, not closed under it, and "
+                                    "the lock on %s is kept until that work ends (another bpcd is refused until "
+                                    "then)", SHUTDOWN_WAIT_S, cfg.lock_file)
+                        lock.keep_until(workers.when_idle)
 
     app = FastAPI(title="bpcd", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(SecurityHeadersMiddleware)

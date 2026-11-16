@@ -166,13 +166,23 @@ def test_the_lock_is_kept_while_abandoned_work_runs_and_released_when_it_ends(sh
     assert work.running
     cfg = svc.cfg
     assert not try_lock(cfg), "the lock was released while ledger work of the old server still runs"
-    # What an operator sees: a second `bpcd serve` refused, with the existing message.
+    # What an operator sees: a second `bpcd serve` refused. The old process's connections are still open, so
+    # its write-ahead logs usually hold changes and the startup check refuses first ("bpcd is running").
     def run(app, **_kw):  # type: ignore[no-untyped-def]
         with TestClient(app, base_url=PUBLIC_URL):
             pass
 
     monkeypatch.setattr(uvicorn, "run", run)
     capsys.readouterr()
+    assert main(["--data-dir", str(cfg.data_dir), "serve"]) == 1
+    err = capsys.readouterr().err
+    assert "bpcd is running" in err or "another bpcd process holds" in err, err
+    # With the logs settled that check passes, and the lock is what refuses: the guarantee that does not
+    # depend on what is in the logs.
+    for db in (cfg.store_db, cfg.ledger_db):
+        con = sqlite3.connect(db)
+        assert con.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0  # not busy: fully settled
+        con.close()
     assert main(["--data-dir", str(cfg.data_dir), "serve"]) == 1
     err = capsys.readouterr().err
     assert "another bpcd process holds" in err and "bpcd.lock" in err, err
