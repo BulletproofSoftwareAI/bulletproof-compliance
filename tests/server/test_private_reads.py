@@ -193,3 +193,95 @@ def test_the_seal_key_is_checked_and_read_through_one_descriptor(finished, capsy
     assert code == 0, out
     ensure_seal(other_key, other_cert, org_name="Acme")
     assert len(opened) == 2 and all(f & os.O_NOFOLLOW and f & os.O_CLOEXEC for f in opened)
+
+
+# ── final review finding 2: the init record ─────────────────────────────────
+
+
+def rerun(d, pw, totp, capsys) -> tuple[int, str]:
+    capsys.readouterr()
+    code = main(init_args(d, pw, totp))
+    return code, capsys.readouterr().err
+
+
+def test_a_symlinked_init_record_is_refused(finished, capsys):
+    from bpc.server import setup
+
+    d, pw, totp = finished
+    _symlink_in_place(d / setup.INIT_RECORD_NAME)
+    with pytest.raises(setup.SetupError, match="symbolic link"):
+        setup.read_init_record(d)
+    code, err = rerun(d, pw, totp, capsys)
+    assert code == 1 and setup.INIT_RECORD_NAME in err and "symbolic link" in err
+
+
+def test_a_dangling_init_record_symlink_is_not_taken_for_a_missing_record(tmp_path):
+    from bpc.server import setup
+
+    d = tmp_path / "d"
+    d.mkdir()
+    (d / setup.INIT_RECORD_NAME).symlink_to(tmp_path / "elsewhere.json")
+    with pytest.raises(setup.SetupError, match="symbolic link"):
+        setup.read_init_record(d)
+
+
+@pytest.mark.parametrize("mode", [0o644, 0o604, 0o660, 0o620])
+def test_an_init_record_others_may_access_or_the_group_may_write_is_refused(finished, capsys, mode):
+    from bpc.server import setup
+
+    d, pw, totp = finished
+    os.chmod(d / setup.INIT_RECORD_NAME, mode)
+    with pytest.raises(setup.SetupError, match=oct(mode)):
+        setup.read_init_record(d)
+    code, err = rerun(d, pw, totp, capsys)
+    assert code == 1 and setup.INIT_RECORD_NAME in err and oct(mode) in err
+
+
+@pytest.mark.parametrize("mode", [0o600, 0o400, 0o640, 0o440])
+def test_an_init_record_the_group_may_read_is_accepted(finished, capsys, mode):
+    from bpc.server import setup
+
+    d, pw, totp = finished
+    os.chmod(d / setup.INIT_RECORD_NAME, mode)
+    code, err = rerun(d, pw, totp, capsys)
+    assert code == 0, err
+
+
+def test_an_oversized_init_record_is_refused_without_reading_it_all(finished, monkeypatch):
+    from bpc.server import setup
+
+    d, _pw, _totp = finished
+    path = d / setup.INIT_RECORD_NAME
+    with open(path, "ab") as fh:
+        fh.write(b" " * (setup.MAX_INIT_RECORD + 1))
+    reads = []
+    real_read = os.read
+    monkeypatch.setattr(os, "read", lambda fd, n: reads.append(n) or real_read(fd, n))
+    with pytest.raises(setup.SetupError, match="over"):
+        setup.read_init_record(d)
+    assert sum(reads) <= setup.MAX_INIT_RECORD + 1
+
+
+def test_the_init_record_is_read_through_one_descriptor(finished, monkeypatch):
+    from bpc.server import setup
+
+    d, _pw, _totp = finished
+    record = str(d / setup.INIT_RECORD_NAME)
+    real_stat, real_open = os.stat, os.open
+    opened = []
+
+    def spy_open(p, flags, *a, **k):
+        if os.fspath(p) == record:
+            opened.append(flags)
+        return real_open(p, flags, *a, **k)
+
+    def no_stat(p, *a, **k):
+        if os.fspath(p) == record:
+            pytest.fail("stat() by path on the init record")
+        return real_stat(p, *a, **k)
+
+    monkeypatch.setattr(os, "stat", no_stat)
+    monkeypatch.setattr(os, "open", spy_open)
+    monkeypatch.setattr(Path, "read_text", lambda self, *a, **k: pytest.fail(f"read_text: {self}"))
+    assert setup.read_init_record(d)["admin_email"] == "admin@acme.test"
+    assert len(opened) == 1 and opened[0] & os.O_NOFOLLOW and opened[0] & os.O_CLOEXEC
