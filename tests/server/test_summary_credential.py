@@ -281,6 +281,34 @@ def test_a_computation_that_never_returns_is_bounded_and_then_replaced(summary, 
     assert calls[1:] == ["api", "web"]
 
 
+@pytest.mark.parametrize("ttl", [30, 0])
+def test_a_result_that_arrives_after_its_deadline_is_discarded(monkeypatch, ttl):
+    """Re-review LOW: the computation outlives SUMMARY_COMPUTE_TIMEOUT_S (its caller gets 503), then
+    returns before the next request. That request must not be served the late result: it was abandoned."""
+    import asyncio
+    import time
+
+    monkeypatch.setattr(app_module, "SUMMARY_COMPUTE_TIMEOUT_S", 0.2)
+    cache = app_module.SummaryCache(ttl)
+
+    def late():
+        time.sleep(0.5)  # past the deadline
+        return {"which": "late"}
+
+    def fresh():
+        return {"which": "fresh"}
+
+    async def scenario():
+        with pytest.raises(app_module.ApiError) as timed_out:
+            await cache.get(late)
+        assert timed_out.value.status == 503
+        await asyncio.sleep(0.6)  # the late computation has returned; no request came in meanwhile
+        return await cache.get(fresh)
+
+    out = asyncio.run(scenario())
+    assert out == {"which": "fresh", "stale": False}
+
+
 @pytest.mark.parametrize("summary", [0], indirect=True)
 def test_with_no_cache_a_call_during_a_computation_gets_503_and_the_next_one_computes(summary, monkeypatch):
     """summary_cache_seconds 0, as documented: nothing cached, nothing old served, 503 while one runs."""
