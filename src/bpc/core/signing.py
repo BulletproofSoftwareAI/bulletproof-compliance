@@ -280,14 +280,25 @@ def sync_directory(directory: Path) -> None:
 # (so nobody else can put a link, or anything, into it). Checked with lstat, never following the last
 # component; checking each directory from the data directory down means no other user can swap one later.
 DIRECTORY_FORBIDDEN_MODE = 0o022
+# The data directory itself is stricter: no group or other bit at all, read and traverse included. It holds
+# the credential store (password hashes, raw TOTP seeds) and the keys, and an install from before bpcd created
+# its databases 0600 has them at SQLite's 0644: only an owner-only directory keeps another user from them.
+DATA_DIRECTORY_FORBIDDEN_MODE = 0o077
 
 
 class UnsafeDirectoryError(ValueError):
     """A directory bpcd would use is a link, not a directory, another user's, or writable by others."""
 
 
-def directory_problem(path: Path | str) -> str | None:
-    """Why `path` cannot be one of bpcd's directories, or None (also when nothing is there)."""
+def data_directory_problem(path: Path | str) -> str | None:
+    """Why `path` cannot be bpcd's data directory (the resolved target, when the operator's setting is a
+    link), or None (also when nothing is there): directory_problem, and no group or other bit at all."""
+    return directory_problem(path, data_directory=True)
+
+
+def directory_problem(path: Path | str, *, data_directory: bool = False) -> str | None:
+    """Why `path` cannot be one of bpcd's directories, or None (also when nothing is there).
+    With `data_directory`, the rule for the data directory itself (data_directory_problem)."""
     path = Path(path)
     try:
         st = os.lstat(path)
@@ -301,6 +312,9 @@ def directory_problem(path: Path | str) -> str | None:
     if st.st_uid != os.geteuid():
         return f"{path} belongs to uid {st.st_uid}, not to bpcd's user (uid {os.geteuid()}); chown it"
     mode = stat.S_IMODE(st.st_mode)
+    if data_directory and mode & DATA_DIRECTORY_FORBIDDEN_MODE:
+        return (f"{path} has permissions {oct(mode)}: the data directory holds the credential store and the keys, "
+                f"so only its owner may have any access (chmod 700 {path})")
     if mode & DIRECTORY_FORBIDDEN_MODE:
         return f"{path} has permissions {oct(mode)}: only its owner may write to it (chmod go-w it)"
     return None

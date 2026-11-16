@@ -33,7 +33,7 @@ from starlette.concurrency import run_in_threadpool
 from ..controls.engine import ControlSet, default_controls, evaluate, load_controls, requirement_status
 from ..controls.frameworks import FRAMEWORKS
 from ..core.ledger import IdempotencyConflict, Ledger, LedgerError
-from ..core.signing import FileSigner, Signer, directory_problem, public_jwk
+from ..core.signing import FileSigner, Signer, data_directory_problem, directory_problem, public_jwk
 from ..core.merkle import consistency_proof
 from ..docs.issue import Seal, issued_documents, stored_output
 from ..core.timefmt import utc_now
@@ -166,7 +166,7 @@ def single_process_lock(path: Path):  # type: ignore[no-untyped-def]
     if int(os.environ.get("WEB_CONCURRENCY", "1")) > 1:
         raise SingleProcessError("bpcd runs as exactly one worker; unset WEB_CONCURRENCY or set it to 1")
     # The data directory is never created here (init makes it): it must be there, real, ours, ours to write.
-    problem = directory_problem(path.parent) or (None if path.parent.is_dir() else f"{path.parent} is missing")
+    problem = data_directory_problem(path.parent) or (None if path.parent.is_dir() else f"{path.parent} is missing")
     if problem:
         raise SingleProcessError(f"refusing the lock file {path}: {problem}")
     # Never through a symlink, never blocking on a FIFO; then the descriptor itself is judged before anything
@@ -511,14 +511,16 @@ def directory_problems(cfg: ServerConfig) -> list[str]:
     The data directory (resolved once, in ServerConfig: it may be the operator's link), keys/, blobs/ and
     documents/ (when there), every entry in blobs/, and every entry at documents/<project>/<type>/<id>: each
     must be a real directory (checked without following a link), owned by bpcd's user, that the group and
-    others cannot write (signing.directory_problem); a file, FIFO or socket at one of those names is refused
+    others cannot write (signing.directory_problem), and the data directory itself must give the group and
+    others no access at all (signing.data_directory_problem: it holds the credential store and the keys,
+    whatever mode SQLite gave an older database); a file, FIFO or socket at one of those names is refused
     like a link. Beneath those, every entry in blobs/<project>/ and in documents/<p>/<type>/<id>/ (blobs and
     document files) must be a regular file, judged by lstat type without opening it. init, `init --check`,
     serve and every other command run this one check. A missing keys/, blobs/ or documents/ is no problem
     here (the files in keys/ are checked by their own loaders; serve and the first document create the others).
     """
     root = cfg.data_dir
-    problem = directory_problem(root) or (None if root.is_dir() else f"{root} is missing")
+    problem = data_directory_problem(root) or (None if root.is_dir() else f"{root} is missing")
     if problem:
         return [f"directory: {problem}"]
     found: list[str] = []

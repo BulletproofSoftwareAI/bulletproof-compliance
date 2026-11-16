@@ -31,8 +31,8 @@ from pathlib import Path
 from typing import Any
 
 from ..core.signing import (OWNER_ONLY_MODE, FileSigner, KeyringError, PrivateFileError, UnsafeDirectoryError,
-                            directory_problem, ensure_directory, read_private_file, replace_file, temporary_glob,
-                            write_new_file)
+                            data_directory_problem, directory_problem, ensure_directory, read_private_file, replace_file,
+                            temporary_glob, write_new_file)
 from ..docs.seal import ensure_seal
 from .auth import check_password, hash_password
 from .config import CONFIG_NAME, ConfigError, ServerConfig
@@ -326,7 +326,7 @@ def _make_root(root: Path) -> None:
     try:
         fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     except OSError as exc:
-        raise SetupError(f"refusing the data directory: {directory_problem(root) or exc.strerror}") from None
+        raise SetupError(f"refusing the data directory: {data_directory_problem(root) or exc.strerror}") from None
     try:
         st = os.fstat(fd)
         if st.st_uid != os.geteuid():
@@ -384,7 +384,7 @@ def interrupted_admin_exists(cfg: ServerConfig, email: str) -> bool:
     """
     # Never through a link or into a directory the check refuses: SQLite would put its -shm next to the
     # target. Such a setup is refused by run_init, which this only precedes.
-    if directory_problem(cfg.data_dir) or database_link_problem(cfg.store_db) or not cfg.store_db.is_file():
+    if data_directory_problem(cfg.data_dir) or database_link_problem(cfg.store_db) or not cfg.store_db.is_file():
         return False
     con = sqlite3.connect(f"file:{cfg.store_db}?mode=ro", uri=True)
     try:
