@@ -113,6 +113,15 @@ deployment that uses none of the new flags or settings behaves as before.
   missing ledger key or store is refused instead of silently recreated: a new key would be one no
   ledger trusts, and a new store would have no users. A broken seal key or certificate now stops
   the server at start rather than at the first document.
+- The process lock `bpcd.lock` (serve, and now init) is opened without following a symbolic link and
+  must be a private regular file of bpcd's user with one name before anything is written to it; a
+  symlink, hard link, FIFO or foreign file there is refused naming it. Before, a symlink there made
+  bpcd truncate and overwrite its target. A symlinked `bpcd.json`, `server.sqlite` or `ledger.sqlite`
+  (or its `-wal`/`-shm`) is refused too.
+- `init --check` and serve's startup check refuse a store or ledger database whose `-wal` file is not
+  empty: those changes cannot be read without writing, so --check will not judge the older database
+  file. Stop bpcd serve (it checkpoints on exit) and check again. The unattended init on a finished
+  setup settles the log itself, under the lock, so a restart after a crash still works.
 - A `/v1/summary` computation abandoned at its caller's deadline can no longer fill the cache when
   it finishes late; the next request starts a new one.
 
