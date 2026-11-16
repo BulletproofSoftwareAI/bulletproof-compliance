@@ -30,7 +30,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..core.signing import FileSigner, KeyringError, replace_file, temporary_glob, write_new_file
+from ..core.signing import (FileSigner, KeyringError, PrivateFileError, read_private_file, replace_file,
+                            temporary_glob, write_new_file)
 from ..docs.seal import SealError, ensure_seal, load_certificate, load_seal_key, seal_matches
 from .auth import check_password, hash_password
 from .config import CONFIG_NAME, ConfigError, ServerConfig
@@ -38,6 +39,7 @@ from .store import Store
 
 MIN_PASSWORD = 12
 INIT_RECORD_NAME = "bpcd.init.json"
+MAX_INIT_RECORD = 65536  # a record is about 1 KiB: settings, an email, a scrypt hash, a verifier, a key id
 
 
 class SetupError(ValueError):
@@ -78,12 +80,19 @@ def recovery(data_dir: Path) -> str:
 
 
 def read_init_record(data_dir: Path) -> dict[str, Any] | None:
+    """The init record, or None if nothing is at its path. Read with read_private_file: one descriptor,
+    never through a symlink (a dangling one is refused, not taken for a missing record), a regular file
+    of at most MAX_INIT_RECORD bytes with `mode & 0o027 == 0`."""
     path = data_dir / INIT_RECORD_NAME
     try:
-        body = json.loads(path.read_text())
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError):
+        raw = read_private_file(path, what="init record", max_size=MAX_INIT_RECORD)
+    except PrivateFileError as exc:
+        if exc.missing:
+            return None
+        raise SetupError(f"{exc}; {recovery(data_dir)}") from None
+    try:
+        body = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
         raise SetupError(f"the init record {path} cannot be read; {recovery(data_dir)}") from None
     if not isinstance(body, dict):
         raise SetupError(f"the init record {path} is not an init record; {recovery(data_dir)}")
