@@ -155,10 +155,12 @@ def _edit_config(root: Path, **change) -> None:
 
 
 def _other_ledger_origin(root: Path) -> None:
-    con = sqlite3.connect(_cfg(root).ledger_db)
-    con.execute("UPDATE meta SET value = 'other.test/x' WHERE key = 'origin'")
-    con.commit()
-    con.close()
+    """A real ledger, with this setup's key, made for another origin (meta is append-only: no edit)."""
+    from bpc.core.ledger import Ledger
+
+    cfg = _cfg(root)
+    _remove_db(cfg.ledger_db)
+    Ledger(cfg.ledger_db, root / "other-blobs", signer=FileSigner.load(cfg.ledger_key), origin="other.test/x").close()
 
 
 def _other_ledger_key(root: Path) -> None:
