@@ -421,6 +421,10 @@ class SummaryCache:
             value = await asyncio.wait_for(asyncio.shield(started), SUMMARY_COMPUTE_TIMEOUT_S)
         except TimeoutError:
             value = None
+            if self._task is started:  # abandon it now: its late result must never reach the cache
+                self._generation += 1
+                self._task = None
+                log.warning("summary: a computation ran past %s s and was abandoned", SUMMARY_COMPUTE_TIMEOUT_S)
         if value is None:
             raise busy
         return {**value, "stale": False}
