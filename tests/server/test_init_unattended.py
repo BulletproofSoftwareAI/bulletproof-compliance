@@ -637,3 +637,107 @@ def test_the_key_files_are_not_world_readable_while_being_written(tmp_path, file
     assert partial, "the killed run left its temporary key file"
     for p in partial:
         assert stat.S_IMODE(os.stat(p).st_mode) == 0o600
+
+
+# ── final review finding 4: killed after the admin row commits, before the WAL checkpoint ──
+
+CHECKPOINT_KILLER = textwrap.dedent("""
+    import os, signal, sys
+
+    from bpc.server.store import Store
+
+    def killed(self):
+        os.kill(os.getpid(), signal.SIGKILL)  # the admin row is committed, but only in the write-ahead log
+
+    Store.checkpoint_wal = killed
+
+    from bpc.server.cli import main
+
+    sys.exit(main(sys.argv[2:]))
+""")
+
+
+def kill_after_the_admin_commit(tmp_path, d, pw, totp):
+    run_killed(tmp_path, CHECKPOINT_KILLER, "checkpoint", init_args(d, pw, totp))
+    assert not (d / "bpcd.json").exists()
+    db = ServerConfig(data_dir=d, origin="x.test/acme", org_name="Acme", public_url="https://x.test").store_db
+    wal = db.with_name(db.name + "-wal")
+    assert wal.is_file() and wal.stat().st_size > 0, "the kill did not land between the commit and the checkpoint"
+    con = sqlite3.connect(f"file:{db}?mode=ro&immutable=1", uri=True)  # the database file alone, without the WAL
+    try:
+        in_file = con.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+    except sqlite3.Error:
+        in_file = 0  # not even the table reached the file
+    finally:
+        con.close()
+    assert in_file == 0, "the admin row already reached the database file"
+
+
+def test_an_interactive_rerun_finishes_a_setup_killed_before_the_admin_row_reached_the_database_file(
+        tmp_path, files, monkeypatch, capsys):
+    """The admin exists (in the WAL): the rerun must see it, ask only for its password, keep the recorded
+    credentials and finish. It must not enrol again, replace the record and then refuse at the admin step."""
+    from bpc.server import cli
+
+    pw, totp = files
+    d = tmp_path / "d"
+    kill_after_the_admin_commit(tmp_path, d, pw, totp)
+    record_before = (d / setup.INIT_RECORD_NAME).read_bytes()
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt="": PASSWORD)
+    asked = []
+    seen = []
+    real_uri = cli.totp_uri
+    monkeypatch.setattr(cli, "totp_uri", lambda secret, **kw: (seen.append(secret), real_uri(secret, **kw))[1])
+    import time
+
+    monkeypatch.setattr("builtins.input", lambda prompt="": asked.append(prompt) or totp_at(seen[-1], int(time.time())))
+    capsys.readouterr()
+    code = main(["--data-dir", str(d), "init", "--origin", "x.test/acme", "--org", "Acme", "--public-url",
+                 "https://x.test", "--admin-email", "admin@acme.test"])
+    out = capsys.readouterr()
+    assert code == 0, out.err
+    assert asked == [] and seen == []  # no new enrolment: the admin and their authenticator exist
+    assert "interrupted" in out.out
+    assert (d / setup.INIT_RECORD_NAME).read_bytes() == record_before  # the recorded credentials are kept
+    row = admin_row(d)
+    assert check_password(PASSWORD, row["password_hash"]) and bytes(row["totp_secret"]) == SECRET
+    assert main(["--data-dir", str(d), "init", "--check"]) == 0
+    assert main(init_args(d, pw, totp)) == 0  # and the unattended command still confirms it
+
+
+def test_an_unattended_rerun_finishes_a_setup_killed_before_the_admin_row_reached_the_database_file(
+        tmp_path, files, monkeypatch):
+    no_terminal(monkeypatch)
+    pw, totp = files
+    d = tmp_path / "d"
+    kill_after_the_admin_commit(tmp_path, d, pw, totp)
+    init_in_subprocess(init_args(d, pw, totp))  # the rerun is its own process, as on a platform
+    # --check reads the database file without its WAL (it writes nothing): the row must be in the file.
+    assert main(["--data-dir", str(d), "init", "--check"]) == 0
+    assert_finished(d)
+
+
+def test_a_resume_killed_again_after_its_last_step_leaves_the_admin_in_the_database_file(tmp_path, files):
+    """The resume finds the admin row (in the WAL) and is itself killed once bpcd.json is written: no
+    connection closes, so nothing checkpoints at exit. --check and the finished-setup rerun read the
+    database file without its WAL; they must still find the admin."""
+    pw, totp = files
+    d = tmp_path / "d"
+    kill_after_the_admin_commit(tmp_path, d, pw, totp)
+    run_killed(tmp_path, KILLER, "after:finish", init_args(d, pw, totp))
+    assert (d / "bpcd.json").exists()
+    assert main(["--data-dir", str(d), "init", "--check"]) == 0
+    assert main(init_args(d, pw, totp)) == 0
+
+
+def test_the_resume_probe_writes_nothing_to_the_database(tmp_path, files):
+    pw, totp = files
+    d = tmp_path / "d"
+    kill_after_the_admin_commit(tmp_path, d, pw, totp)
+    cfg = ServerConfig(data_dir=d, origin="x.test/acme", org_name="Acme", public_url="https://x.test")
+    db = cfg.store_db
+    before = {p.name: p.read_bytes() for p in d.iterdir() if p.name.startswith(db.name)}
+    assert setup.interrupted_admin_exists(cfg, "admin@acme.test")
+    assert not setup.interrupted_admin_exists(cfg, "someone@acme.test")
+    after = {p.name: p.read_bytes() for p in d.iterdir() if p.name.startswith(db.name)}
+    assert after[db.name] == before[db.name] and after[db.name + "-wal"] == before[db.name + "-wal"]
