@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import binascii
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -104,24 +105,13 @@ class FileSigner(_KeySigner):
 
     @classmethod
     def load(cls, path: Path | str) -> FileSigner:
-        """Load an existing key and never create one: one descriptor, no symlink, private, bounded read."""
+        """Load an existing key and never create one, through read_private_file (one descriptor, no
+        symlink, `mode & 0o027 == 0`, bounded). load_or_create, which `bpcd serve` uses, keeps its rule."""
         path = Path(path)
         try:
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
-        except FileNotFoundError:
-            raise KeyringError(f"{path} is missing") from None
-        except OSError as exc:
-            raise KeyringError(f"cannot open {path}: {exc.strerror or type(exc).__name__}") from None
-        try:
-            st = os.fstat(fd)
-            if not stat.S_ISREG(st.st_mode):
-                raise KeyringError(f"{path} is not a regular file")
-            if stat.S_IMODE(st.st_mode) & 0o077:
-                raise KeyringError(f"refusing to use {path}: permissions {oct(stat.S_IMODE(st.st_mode))} allow "
-                                   "group/other access; chmod 600 it")
-            data = os.read(fd, 65536)
-        finally:
-            os.close(fd)
+            data = read_private_file(path, what="ledger key", max_size=MAX_KEY_FILE)
+        except PrivateFileError as exc:
+            raise KeyringError(f"{path} is missing" if exc.missing else str(exc)) from None
         try:
             key = serialization.load_pem_private_key(data, password=None)
         except ValueError:
@@ -151,6 +141,65 @@ class FileSigner(_KeySigner):
         # Never overwrite a key that appeared between the check and the write, and never leave half a key.
         write_new_file(path, pem, mode=0o600)
         return cls(key)
+
+
+# ── private files ────────────────────────────────────────────────────────────
+
+# Others may have no access at all, and nobody but the owner may write. Group read is allowed: a container
+# platform's secrets are owned by another uid and shared with bpcd through a group (0440 in a 0750 directory).
+PRIVATE_FILE_FORBIDDEN_MODE = 0o027
+MAX_KEY_FILE = 65536
+
+
+class PrivateFileError(ValueError):
+    """A private file that cannot be used. The message names the file and the problem, never any content.
+    `missing` is True when nothing at all is at the path."""
+
+    def __init__(self, message: str, *, missing: bool = False) -> None:
+        super().__init__(message)
+        self.missing = missing
+
+
+def read_private_file(path: Path | str, *, what: str, max_size: int) -> bytes:
+    """The bytes of a small private file, read so that what is checked is what is read.
+
+    The path is opened once, without following a symbolic link at its last component and without blocking
+    (a FIFO); that descriptor is checked with fstat (a regular file, at most `max_size` bytes, no mode bit in
+    PRIVATE_FILE_FORBIDDEN_MODE) and read. Ownership is not checked (see PRIVATE_FILE_FORBIDDEN_MODE).
+    """
+    path = Path(path)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise PrivateFileError(f"the {what} file {path} is a symbolic link; give the file itself") from None
+        if exc.errno == errno.ENOENT:
+            raise PrivateFileError(f"the {what} file {path} is missing", missing=True) from None
+        raise PrivateFileError(f"cannot read the {what} file {path}: {exc.strerror or type(exc).__name__}") from None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise PrivateFileError(f"the {what} file {path} is not a regular file")
+        mode = stat.S_IMODE(st.st_mode)
+        if mode & PRIVATE_FILE_FORBIDDEN_MODE:
+            raise PrivateFileError(f"the {what} file {path} has permissions {oct(mode)}: others may not have any "
+                                   "access and the group may not write (0600, 0640 or 0440 are fine)")
+        if st.st_size > max_size:
+            raise PrivateFileError(f"the {what} file {path} is over {max_size} bytes")
+        chunks, size = [], 0
+        while size <= max_size:
+            chunk = os.read(fd, max_size + 1 - size)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+    except OSError as exc:
+        raise PrivateFileError(f"cannot read the {what} file {path}: {exc.strerror or type(exc).__name__}") from None
+    finally:
+        os.close(fd)
+    if size > max_size:  # it grew after fstat
+        raise PrivateFileError(f"the {what} file {path} is over {max_size} bytes")
+    return b"".join(chunks)
 
 
 def temporary_glob(path: Path) -> str:

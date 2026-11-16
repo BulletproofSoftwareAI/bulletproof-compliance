@@ -22,18 +22,15 @@ from __future__ import annotations
 
 import base64
 import binascii
-import errno
-import os
-import stat
 from pathlib import Path
 
-from ..core.signing import b64url_decode, write_new_file
+from ..core.signing import (PRIVATE_FILE_FORBIDDEN_MODE, PrivateFileError, b64url_decode, read_private_file,
+                            write_new_file)
 from .auth import is_token, mint_token
 
 MAX_SECRET_FILE = 4096
-# Others may have no access at all, and nobody but the owner may write. Group read is allowed: a container
-# platform's secrets are owned by another uid and shared through a group (0440 in a 0750 directory).
-FORBIDDEN_MODE_BITS = 0o007 | 0o020
+# Others may have no access at all, and nobody but the owner may write (group read is allowed).
+FORBIDDEN_MODE_BITS = PRIVATE_FILE_FORBIDDEN_MODE
 MIN_TOTP_BYTES = 16  # RFC 4226 section 4: at least 128 bits
 MAX_TOTP_BYTES = 64
 TOTP_ENCODINGS = ("base32", "base64url")
@@ -44,38 +41,11 @@ class SecretFileError(ValueError):
 
 
 def _read_secret_bytes(path: Path, what: str) -> bytes:
-    """Open the path once, without following a symlink and without blocking (a FIFO), then check and read
-    that same descriptor: what is checked is what is read."""
+    """One descriptor, no symlink, no blocking, bounded: see bpc.core.signing.read_private_file."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
-    except OSError as exc:
-        if exc.errno == errno.ELOOP:
-            raise SecretFileError(f"the {what} file {path} is a symbolic link; give the file itself") from None
-        raise SecretFileError(f"cannot read the {what} file {path}: {exc.strerror or type(exc).__name__}") from None
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            raise SecretFileError(f"the {what} file {path} is not a regular file")
-        mode = stat.S_IMODE(st.st_mode)
-        if mode & FORBIDDEN_MODE_BITS:
-            raise SecretFileError(f"the {what} file {path} has permissions {oct(mode)}: others may not have any "
-                                  "access and the group may not write (0600, 0640 or 0440 are fine)")
-        if st.st_size > MAX_SECRET_FILE:
-            raise SecretFileError(f"the {what} file {path} is over {MAX_SECRET_FILE} bytes")
-        chunks, size = [], 0
-        while size <= MAX_SECRET_FILE:
-            chunk = os.read(fd, MAX_SECRET_FILE + 1 - size)
-            if not chunk:
-                break
-            chunks.append(chunk)
-            size += len(chunk)
-    except OSError as exc:
-        raise SecretFileError(f"cannot read the {what} file {path}: {exc.strerror or type(exc).__name__}") from None
-    finally:
-        os.close(fd)
-    if size > MAX_SECRET_FILE:  # it grew after fstat
-        raise SecretFileError(f"the {what} file {path} is over {MAX_SECRET_FILE} bytes")
-    return b"".join(chunks)
+        return read_private_file(path, what=what, max_size=MAX_SECRET_FILE)
+    except PrivateFileError as exc:
+        raise SecretFileError(str(exc)) from None
 
 
 def read_secret_line(path: Path | str, *, what: str) -> str:

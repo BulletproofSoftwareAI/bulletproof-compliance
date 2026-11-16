@@ -45,8 +45,8 @@ def test_the_file_is_opened_once_without_following_links_and_never_by_path_again
             stats.append(p)
         return real_stat(p, *a, **k)
 
-    monkeypatch.setattr(secretfile.os, "open", spy_open)
-    monkeypatch.setattr(secretfile.os, "stat", spy_stat)
+    monkeypatch.setattr(os, "open", spy_open)  # the shared reader in bpc.core.signing opens it
+    monkeypatch.setattr(os, "stat", spy_stat)
     monkeypatch.setattr(type(path), "read_bytes", lambda self: pytest.fail("read the path a second time"))
     assert read_secret_line(path, what="password") == "a long admin password"
     assert len(opens) == 1 and stats == []
