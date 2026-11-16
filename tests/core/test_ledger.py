@@ -55,7 +55,7 @@ def test_payload_is_salted_and_stored_outside_the_chain(ledger):
     assert b"bob" not in json.dumps(rec).encode()
     assert ledger.read_payload("proj-a", 1) == b"bob"
     path = ledger.blob_path("proj-a", rec["payload_ref"])
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o444
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o400  # read only, and owner only: a payload is evidence
 
 
 def test_identical_payloads_get_different_commitments(ledger):
