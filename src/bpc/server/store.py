@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.record import PROJECT_RE, matches
+from ..core.signing import create_private_database
 from ..core.timefmt import utc_now
 from .auth import INGEST_TOKEN_PREFIX, hash_token, is_token, mint_token
 
@@ -129,6 +130,9 @@ class User:
 
 class Store:
     def __init__(self, path: Path | str) -> None:
+        # It holds password hashes and TOTP secrets: a new store is created 0600 whatever the umask, and
+        # SQLite gives its -wal, -shm and -journal the same mode whenever it creates them.
+        create_private_database(path)
         self._con = sqlite3.connect(path, isolation_level=None, check_same_thread=False, timeout=30)
         self._con.row_factory = sqlite3.Row
         self._con.execute("PRAGMA journal_mode=WAL")

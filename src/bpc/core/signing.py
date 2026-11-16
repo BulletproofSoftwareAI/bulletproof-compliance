@@ -264,6 +264,38 @@ def replace_file(path: Path | str, data: bytes, *, mode: int = 0o644) -> None:
     sync_directory(path.parent)
 
 
+def create_private_database(path: Path | str) -> bool:
+    """Create an empty database file at `path`, mode 0600 whatever the umask, unless something is at its
+    name (O_EXCL: a link, even a dangling one, is never followed). True if it was created.
+
+    SQLite creates a database file 0644 (less the umask) and gives each -wal, -shm and -journal it creates
+    beside it, at any time and from any connection, the mode of the database file. So a database created
+    here keeps every sidecar 0600 too. An empty file is an empty SQLite database."""
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
+    except FileExistsError:
+        return False
+    try:
+        os.fchmod(fd, 0o600)
+    finally:
+        os.close(fd)
+    return True
+
+
+def open_private_output(path: Path | str) -> int:
+    """A descriptor for writing `path`, a file bpcd writes where the operator tells it (an auditor bundle, a
+    population), mode 0600 whatever the umask. An existing file is made 0600 before it is truncated, so a
+    file whose mode cannot be changed is refused untouched. The operator's path is followed as given."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        os.ftruncate(fd, 0)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
 def sync_directory(directory: Path) -> None:
     """fsync a directory, so a file just linked or renamed into it survives a power loss."""
     fd = os.open(directory, os.O_RDONLY)
@@ -320,12 +352,28 @@ def directory_problem(path: Path | str, *, data_directory: bool = False) -> str 
     return None
 
 
+def _set_new_directory_mode(path: Path, mode: int) -> None:
+    """Give a directory bpcd has just created exactly `mode`, through a descriptor opened without following a
+    link (os.mkdir applied the umask). Whatever is there otherwise is left for directory_problem to judge."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError:
+        return
+    try:
+        if os.fstat(fd).st_uid == os.geteuid():
+            os.fchmod(fd, mode)
+    finally:
+        os.close(fd)
+
+
 def ensure_directory(path: Path | str, *, mode: int = 0o700) -> Path:
     """Create the directory `path` (its parent must exist) unless something is at its name, then require
-    it to pass directory_problem. os.mkdir never follows a link at `path`; mode is the umask-reduced mode."""
+    it to pass directory_problem. os.mkdir never follows a link at `path`; a directory it creates gets exactly
+    `mode`, whatever the umask. One that was there keeps its mode."""
     path = Path(path)
     with contextlib.suppress(FileExistsError):
         os.mkdir(path, mode)
+        _set_new_directory_mode(path, mode)
     problem = directory_problem(path)
     if problem is None and not os.path.isdir(path):  # removed in between
         problem = f"{path} disappeared while bpcd created it"

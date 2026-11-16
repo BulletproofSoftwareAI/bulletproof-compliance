@@ -514,7 +514,10 @@ def _sampling(svc, args: argparse.Namespace) -> None:  # type: ignore[no-untyped
         body = json.dumps({"project": args.project, "control": control.id, "period_start": args.start,
                            "period_end": args.end, "items": items}, indent=2, sort_keys=True) + "\n"
         if args.out:
-            Path(args.out).write_text(body)
+            from ..core.signing import open_private_output
+
+            with os.fdopen(open_private_output(args.out), "w", encoding="utf-8") as fh:  # 0600: it lists records
+                fh.write(body)
             print(f"{len(items)} items written to {args.out}")
         else:
             print(body, end="")

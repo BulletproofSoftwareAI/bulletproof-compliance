@@ -58,6 +58,7 @@ from .signing import (
     UnsafeDirectoryError,
     b64url,
     b64url_decode,
+    create_private_database,
     dsse_sign,
     kid_for,
     directory_problem,
@@ -167,6 +168,7 @@ class Ledger:
             ensure_directory(self.blob_dir, mode=0o700)
         except UnsafeDirectoryError as exc:
             raise LedgerError(f"refusing the blob directory: {exc}") from None
+        create_private_database(self.db_path)  # 0600 whatever the umask; SQLite gives its sidecars that mode
         self._con = sqlite3.connect(self.db_path, isolation_level=None, check_same_thread=False, timeout=30)
         self._con.execute("PRAGMA journal_mode=WAL")
         self._con.execute("PRAGMA synchronous=FULL")
@@ -457,7 +459,7 @@ class Ledger:
                 fh.write(data)
                 fh.flush()
                 os.fsync(fh.fileno())
-                os.fchmod(fh.fileno(), 0o444)  # on what was written, never by name
+                os.fchmod(fh.fileno(), 0o400)  # read only and owner only, on what was written, never by name
         except BaseException:
             _unlink(path)
             raise
