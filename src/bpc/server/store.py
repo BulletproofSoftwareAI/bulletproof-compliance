@@ -9,7 +9,9 @@ it.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+import stat
 import threading
 import uuid
 from dataclasses import dataclass
@@ -62,11 +64,37 @@ class StoreError(ValueError):
     pass
 
 
+def database_entry_problem(path: Path | str) -> str | None:
+    """Why a database file (or its -wal/-shm) cannot be read safely without writing, or None.
+
+    SQLite writes through a symbolic link and onto whatever the name holds, so a link or a non-regular
+    entry at the database name or its -wal/-shm is refused. A non-empty -wal holds committed changes that
+    are not in the database file yet: no connection can read them without writing (a read-only connection
+    updates the -shm index), so a reader that must write nothing refuses rather than judge stale data.
+    Stopping bpcd serve (it checkpoints on exit) or rerunning the unattended init settles it."""
+    path = Path(path)
+    for entry in (path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")):
+        try:
+            st = os.lstat(entry)
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            return f"{entry} is not a regular file (a symbolic link or another entry); remove or restore it"
+    wal = path.with_name(path.name + "-wal")
+    if wal.exists() and wal.stat().st_size > 0:
+        return (f"{wal} holds changes not yet in {path.name} (bpcd is running, or stopped without a "
+                "checkpoint); stop bpcd serve, or rerun the unattended init, and check again")
+    return None
+
+
 def store_file_problem(path: Path | str) -> str | None:
     """Why an initialised data directory's store cannot be opened, or None. Read only (`immutable`: no
     -wal/-shm file is created). `bpcd init` creates the store with the first admin, so a missing store on
     an initialised data directory means every user, token and gate is gone: refused, not recreated."""
     path = Path(path)
+    problem = database_entry_problem(path)
+    if problem:
+        return problem
     if not path.exists():
         return f"{path} is missing (bpcd init creates it with the first admin); restore it from a backup"
     con = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)

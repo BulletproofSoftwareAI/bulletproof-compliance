@@ -11,6 +11,7 @@ import asyncio
 import base64
 import binascii
 import contextlib
+import errno
 import fcntl
 import hashlib
 import hmac
@@ -18,6 +19,7 @@ import json
 import logging
 import os
 import sqlite3
+import stat
 import threading
 import time
 from dataclasses import dataclass, field
@@ -138,8 +140,19 @@ def single_process_lock(path: Path):  # type: ignore[no-untyped-def]
     if int(os.environ.get("WEB_CONCURRENCY", "1")) > 1:
         raise SingleProcessError("bpcd runs as exactly one worker; unset WEB_CONCURRENCY or set it to 1")
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    # Never through a symlink, never blocking on a FIFO; then the descriptor itself is judged before anything
+    # is written: a regular file of ours, with one name, owner only. Nothing is truncated before the lock.
     try:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, 0o600)
+    except OSError as exc:
+        what = "a symbolic link" if exc.errno == errno.ELOOP else (exc.strerror or type(exc).__name__)
+        raise SingleProcessError(f"refusing the lock file {path}: {what}; remove it") from None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_nlink != 1 \
+                or stat.S_IMODE(st.st_mode) & 0o077:
+            raise SingleProcessError(f"refusing the lock file {path}: not a private regular file of this user "
+                                     "with one name; remove it")
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
@@ -354,9 +367,17 @@ def startup_problems(cfg: ServerConfig) -> list[str]:
     from ..controls.engine import ControlError
     from ..core.ledger import ledger_file_problem
     from ..core.signing import KeyringError
-    from .store import store_file_problem
+    from .store import database_entry_problem, store_file_problem
 
     problems = []
+    try:  # what single_process_lock refuses, judged without opening it (that would create or lock it)
+        st = os.lstat(cfg.lock_file)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_nlink != 1 \
+                or stat.S_IMODE(st.st_mode) & 0o077:
+            problems.append(f"lock: refusing the lock file {cfg.lock_file}: not a private regular file of this "
+                            "user with one name; remove it")
+    except FileNotFoundError:
+        pass
     try:
         summary_token_digest(cfg)
     except ConfigError as exc:
@@ -370,7 +391,10 @@ def startup_problems(cfg: ServerConfig) -> list[str]:
         signer_kid = FileSigner.load(cfg.ledger_key).kid
     except KeyringError as exc:
         problems.append(f"ledger key: {exc}")
-    if cfg.ledger_db.exists():  # a ledger that is not there yet is created by the first start
+    problem = database_entry_problem(cfg.ledger_db)  # no link, no unreadable WAL: SQLite would write there
+    if problem:
+        problems.append(f"ledger: {problem}")
+    elif cfg.ledger_db.exists():  # a ledger that is not there yet is created by the first start
         problem = ledger_file_problem(cfg.ledger_db, origin=cfg.origin, signer_kid=signer_kid)
         if problem:
             problems.append(f"ledger: {problem}")

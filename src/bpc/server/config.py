@@ -123,6 +123,8 @@ class ServerConfig:
     @classmethod
     def load(cls, data_dir: Path | str) -> ServerConfig:
         path = Path(data_dir) / CONFIG_NAME
+        if path.is_symlink():  # save() replaces the name: a link would make settings live in someone else's file
+            raise ConfigError(f"{path} is a symbolic link; give the file itself")
         try:
             body = json.loads(path.read_text())
         except FileNotFoundError as exc:

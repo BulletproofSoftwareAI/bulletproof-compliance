@@ -56,7 +56,7 @@ from .secretfile import (TOTP_ENCODINGS, read_password_file, read_token_file, re
                          write_token_file)
 from .setup import (INIT_RECORD_NAME, MIN_PASSWORD, InitRequest, SetupError, binding_problem, credential_differences,
                     finished_setup_differences, interrupted_admin_exists, read_init_record, remove_leftovers,
-                    run_init, setup_problems)
+                    run_init, settle_databases, setup_problems)
 from .store import ROLES, Store, StoreError
 PDF_COMMANDS = frozenset({"serve", "issue", "report"})
 TOKEN_KINDS = {"ingest": INGEST_TOKEN_PREFIX, "summary": SUMMARY_TOKEN_PREFIX}
@@ -312,6 +312,7 @@ def _init(ap: argparse.ArgumentParser, args: argparse.Namespace, data_dir: Path)
 def _init_finished_already(cfg: ServerConfig, args: argparse.Namespace, password: str, secret: bytes) -> int:
     """An unattended init on a finished setup: a no-op if it asks for what is there, an error naming what differs."""
     # Only what the command sets is compared: a setting edited in bpcd.json since is not a difference.
+    settle_databases(cfg)  # a server killed before its checkpoint left committed changes in the WAL
     names = ["origin", "org_name", "public_url"] + (["tsa_url"] if args.no_timestamping else []) \
         + (["summary_token_file"] if args.summary_token_file else [])
     differ = finished_setup_differences(cfg, names, args.admin_email)

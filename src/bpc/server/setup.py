@@ -407,6 +407,24 @@ def _init_record_problems(cfg: ServerConfig) -> list[str]:
     return []
 
 
+def settle_databases(cfg: ServerConfig) -> None:
+    """Move committed write-ahead-log changes into the store and ledger files, under the process lock (so
+    never while bpcd serves). Only the unattended rerun does this; `init --check` writes nothing and refuses
+    a database whose WAL is not empty. Entries that are not regular files are left for the check to refuse."""
+    from .app import single_process_lock
+
+    with single_process_lock(cfg.lock_file):
+        for db in (cfg.store_db, cfg.ledger_db):
+            entries = (db, db.with_name(db.name + "-wal"), db.with_name(db.name + "-shm"))
+            if not db.exists() or any(e.is_symlink() or (e.exists() and not e.is_file()) for e in entries):
+                continue
+            con = sqlite3.connect(db)
+            try:
+                con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            finally:
+                con.close()
+
+
 def finished_setup_differences(requested: ServerConfig, names: list[str], admin_email: str) -> list[str]:
     """The settings, among `names`, in which a finished setup differs from the requested one."""
     current = ServerConfig.load(requested.data_dir).settings()
