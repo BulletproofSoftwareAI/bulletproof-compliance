@@ -283,6 +283,10 @@ def _step_admin(req: InitRequest) -> None:
             or not same_secret:
         raise SetupError(f"user {req.admin_email} already exists with another password, authenticator secret or "
                          "roles; refusing to finish the setup with it")
+    # A run killed between the commit and the checkpoint above left the row in the WAL only: move it into the
+    # file now, before bpcd.json marks the setup finished, so a kill after this step loses nothing for the
+    # readers that see the file alone (`init --check`, the finished-setup rerun).
+    store.checkpoint_wal()
 
 
 def _step_finish(req: InitRequest) -> None:
@@ -332,10 +336,17 @@ def _read_only_store(path: Path) -> sqlite3.Connection | None:
 
 
 def interrupted_admin_exists(cfg: ServerConfig, email: str) -> bool:
-    """Whether an interrupted setup already created this admin (read-only; creates nothing)."""
-    con = _read_only_store(cfg.store_db)
-    if con is None:
+    """Whether an interrupted setup already created this admin. Writes nothing to the database.
+
+    A setup killed after the admin row committed and before the admin step's checkpoint has the row in
+    the write-ahead log only, which the immutable reader (`_read_only_store`) does not see. So this reads
+    through a read-only connection that does read the WAL (`mode=ro`: no page is written, and a read-only
+    connection never checkpoints or removes the WAL; SQLite may create or update the -shm index). Only an
+    interactive init asks this, and it writes to the data directory anyway.
+    """
+    if not cfg.store_db.is_file():
         return False
+    con = sqlite3.connect(f"file:{cfg.store_db}?mode=ro", uri=True)
     try:
         return con.execute("SELECT 1 FROM users WHERE email = ? AND disabled_ts IS NULL",
                            (email.lower(),)).fetchone() is not None

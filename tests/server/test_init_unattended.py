@@ -730,6 +730,33 @@ def test_a_resume_killed_again_after_its_last_step_leaves_the_admin_in_the_datab
     assert main(init_args(d, pw, totp)) == 0
 
 
+@pytest.mark.parametrize("point", [p for p in kill_points() if p != "after:finish"] + ["checkpoint"])
+def test_an_interactive_rerun_finishes_a_setup_killed_at_any_point(tmp_path, files, monkeypatch, point):
+    """Before the admin row exists the person enrols again (and that replaces the record); from the commit
+    on, the existing admin and authenticator are kept and only the password is asked."""
+    import time
+
+    from bpc.server import cli
+
+    pw, totp = files
+    d = tmp_path / "d"
+    if point == "checkpoint":
+        kill_after_the_admin_commit(tmp_path, d, pw, totp)
+    else:
+        run_killed(tmp_path, KILLER, point, init_args(d, pw, totp))
+    admin_committed = point in ("checkpoint", "after:admin")
+    seen = []
+    real_uri = cli.totp_uri
+    monkeypatch.setattr(cli, "totp_uri", lambda secret, **kw: (seen.append(secret), real_uri(secret, **kw))[1])
+    monkeypatch.setattr("builtins.input", lambda prompt="": totp_at(seen[-1], int(time.time())))
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt="": PASSWORD)
+    assert main(["--data-dir", str(d), "init", "--origin", "x.test/acme", "--org", "Acme", "--public-url",
+                 "https://x.test", "--admin-email", "admin@acme.test"]) == 0
+    assert (seen == []) == admin_committed
+    assert bytes(admin_row(d)["totp_secret"]) == (SECRET if admin_committed else seen[-1])
+    assert main(["--data-dir", str(d), "init", "--check"]) == 0
+
+
 def test_the_resume_probe_writes_nothing_to_the_database(tmp_path, files):
     pw, totp = files
     d = tmp_path / "d"
