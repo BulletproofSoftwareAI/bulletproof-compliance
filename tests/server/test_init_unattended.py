@@ -757,6 +757,36 @@ def test_an_interactive_rerun_finishes_a_setup_killed_at_any_point(tmp_path, fil
     assert main(["--data-dir", str(d), "init", "--check"]) == 0
 
 
+# ── the same reader everywhere: a resumed ledger-key step ────────────────────
+
+
+def test_a_resume_takes_a_group_readable_ledger_key_like_check_does(tmp_path, files):
+    pw, totp = files
+    d = tmp_path / "d"
+    run_killed(tmp_path, KILLER, "after:ledger-key", init_args(d, pw, totp))
+    key = d / "keys" / ServerConfig(data_dir=d, origin="o", org_name="o", public_url="https://o").ledger_key.name
+    os.chmod(key, 0o640)
+    assert main(init_args(d, pw, totp)) == 0
+    assert main(["--data-dir", str(d), "init", "--check"]) == 0
+
+
+def test_a_resume_never_binds_the_record_to_a_symlinked_ledger_key(tmp_path, files, capsys):
+    """Killed before the ledger-key step: a key planted at its name through a symlink is refused."""
+    import json
+
+    pw, totp = files
+    d = tmp_path / "d"
+    run_killed(tmp_path, KILLER, "after:settings", init_args(d, pw, totp))
+    key = ServerConfig(data_dir=d, origin="o", org_name="o", public_url="https://o").ledger_key
+    elsewhere = tmp_path / "elsewhere.pem"
+    FileSigner.load_or_create(elsewhere)
+    key.symlink_to(elsewhere)
+    capsys.readouterr()
+    assert main(init_args(d, pw, totp)) == 1
+    assert "symbolic link" in capsys.readouterr().err
+    assert "ledger_kid" not in json.loads((d / setup.INIT_RECORD_NAME).read_text())
+
+
 def test_the_resume_probe_writes_nothing_to_the_database(tmp_path, files):
     pw, totp = files
     d = tmp_path / "d"
