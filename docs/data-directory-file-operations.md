@@ -2,7 +2,8 @@
 
 Every file-system operation that `bpcd init`, `bpcd init --check` or `bpcd serve` can reach on the data
 directory or on a file named in its settings, with what it follows and what it can change. Line numbers
-are for the commit that added this table; the function names stay valid after later edits.
+are for the commit that added this table, or for the later commit named in a row that was changed; the
+function names stay valid after later edits.
 
 ## The rules
 
@@ -17,13 +18,29 @@ are for the commit that added this table; the function names stay valid after la
   `documents/` and each `documents/<project>/<type>/<id>/`. Each must be a directory (checked with
   `lstat`, so a symbolic link is refused, never followed), owned by the uid bpcd runs as, with no group or
   other write bit (`mode & 0o022` is 0: 0700, 0750 and 0755 pass, 0770 and 0775 are refused). Group or
-  other read is allowed. One check (`app.directory_problems`) runs in init (after it creates the data
-  directory and `keys/`), in `init --check` (which writes nothing), in serve before it listens, and
-  before every other command. `--check` and serve report the same list. The code that creates these
-  directories checks each one as it creates it.
+  other read is allowed. Whatever is at one of those names must be that directory: a regular file, a
+  FIFO, a socket or a device there is refused like a link (74768f0; before, only links and directories
+  were judged beneath `blobs/` and `documents/`, so a file at `blobs/<project>` passed and the first
+  payload for that project failed). One check (`app.directory_problems`) runs in init (after it
+  creates the data directory and `keys/`), in `init --check` (which writes nothing), in serve before
+  it listens, and before every other command. `--check` and serve report the same list. The code that
+  creates these directories checks each one as it creates it.
+- **Names reserved for regular files hold regular files.** `bpcd.json`, the init record, the lock, the
+  ledger key, the seal key, `seal.crt`, both databases and their `-wal` and `-shm`, every blob
+  (`blobs/<project>/<ref>`) and every document file (`documents/<project>/<type>/<id>/<file>`): a
+  directory, FIFO, socket or link there is refused, naming it, by init (fresh and resumed), `init
+  --check` and serve alike (9082b30). Blobs and document files are judged by `directory_problems`
+  from the directory listing's `lstat` type, so every command refuses them too. Two public files may
+  be links, as before: `seal.crt` and the controls file named in the settings; the link must lead to a
+  regular file.
+- **No check blocks.** Nothing at a fixed name is opened for reading without `O_NONBLOCK` or an
+  `lstat` first, so a FIFO is refused instead of hanging the command (before 9082b30, a FIFO at
+  `bpcd.json` hung init, `--check` and serve, at the controls file `--check` and serve, and at
+  `seal.crt` a resumed init).
 - **Fixed names in the data directory are never followed.** The lock, the databases (and their `-wal`
   and `-shm`), the keys, the init record, blobs and document files are opened without following a
   link at the last component, or checked with `lstat` first.
+- **The lock lasts as long as the ledger work.** See "The process lock at shutdown" below.
 - **Threat model.** These rules stop entries that bpcd did not make from redirecting it: a link
   restored from a backup, another user or container on a shared volume, or an operator's mistake.
   Once every directory passes the rule, only bpcd's own user (or root) can change a name in it. So a
@@ -31,7 +48,29 @@ are for the commit that added this table; the function names stay valid after la
   already change every file. Those rows are marked "own user only".
 
 To fix a refused directory: `chown <bpcd user> DIR` and `chmod go-w DIR`, or replace the link with the
-directory it points to.
+directory it points to. To fix a refused file: remove the entry and restore the file from a backup.
+
+## The process lock at shutdown
+
+`bpcd serve` holds an exclusive `flock` on `bpcd.lock` while it runs, so a second bpcd (serve, init or
+any command that opens the ledger) is refused. At shutdown it waits up to 10 s (`SHUTDOWN_WAIT_S`) for
+ledger work still running in a worker thread: a `/v1/summary` computation abandoned at its deadline, or
+a checkpoint, GitHub sync or retention job whose task was cancelled while its body ran. If that work
+has ended, it closes the ledger and releases the lock as before. If not, it keeps both (390fd04): the
+ledger connection until the process exits, and the lock until the last such thread returns, when that
+thread releases it, or until the process exits, when the OS does. Before, the lock was released as
+the lifespan returned, so a replacement bpcd could open the ledger beside the old worker. The decision
+is made in a `finally`, so a final checkpoint that fails, or a cancelled wait, does not release the
+lock under running work either. `bpcd init`, the unattended rerun's `settle_databases` and the other
+commands hold the lock around synchronous work only, so it is released only when their work is done.
+
+What you see: bpcd logs `shutdown: ledger work still running in a worker thread after 10 s; ... the
+lock on .../bpcd.lock is kept until that work ends (another bpcd is refused until then)`. A second
+`bpcd serve` started meanwhile exits 1. Usually the startup check refuses it first, because the old
+process's open connections leave their write-ahead logs non-empty (`.../server.sqlite-wal holds
+changes not yet in server.sqlite (bpcd is running, or stopped without a checkpoint)`); with the logs
+settled, the lock refuses it (`another bpcd process holds .../bpcd.lock; bpcd runs as exactly one
+worker`). Start it again once the old process has exited.
 
 ## The table
 
@@ -45,7 +84,7 @@ above, so none of them is a link.
 | 2 | setup.py:318 | data dir's parents | `Path.mkdir(parents=True)` | yes | yes | C | umask | Pre-existing, left: the operator's path; init always created them |
 | 3 | setup.py:320 | data dir | `os.mkdir(0o700)` | no | resolved | C | 0700 | Fixed now (abcafb0) |
 | 4 | setup.py:322-330 | data dir | `open(O_DIRECTORY\|O_NOFOLLOW)`, fstat uid, `fchmod` | no | resolved | mode | 0700 | Fixed now (abcafb0). Was `chmod` by name; another user's directory gave a traceback |
-| 5 | app.py:361-404 | root, keys/, blobs/, blobs/\*, documents/\*/\*/\* | `lstat`, `scandir` (the directory rule) | no | no | - | checks `0o022`, uid | Fixed now (abcafb0): new; init, --check, serve, every command |
+| 5 | app.py:465-531 (9082b30) | root, keys/, blobs/, blobs/\*, documents/\*/\*/\* | `lstat`, `scandir` (the directory rule) on every entry at those levels | no | no | - | checks `0o022`, uid | Fixed now (abcafb0): new; init, --check, serve, every command. 74768f0: a file, FIFO or socket at a directory-only level was skipped; now refused like a link |
 | 6 | setup.py:346 | keys/ | `ensure_directory` | no | rule | C | 0700 | Fixed now (abcafb0). Was `mkdir(exist_ok=True)`, which took a link |
 | 7 | signing.py:129-131 | keys/ (new ledger key) | `ensure_directory` | no | rule | C | 0700 | Fixed now (abcafb0) |
 | 8 | seal.py:48-50 | keys/ (seal) | `ensure_directory` | no | rule | C | 0700 | Fixed now (abcafb0). A resumed init wrote the seal through a linked keys/ |
@@ -54,9 +93,9 @@ above, so none of them is a link.
 | 11 | issue.py:194-196 | documents/ ... /\<id\>/ | `ensure_directory` at each level | no | rule | C | 0750 | Fixed now (abcafb0). Was `mkdir(parents=True)`: followed a link at any level, and the levels above \<id\> got the umask mode |
 | 12 | app.py:143 | lock's directory | `directory_problem` | no | - | - | rule | Fixed now (abcafb0). Was `mkdir(parents=True)` |
 | 13 | config.py:120 | data dir | `mkdir(parents, exist_ok)` in `save()` | yes | yes | C | 0700 | Safe: only the finish step calls it, after init made and checked the directory |
-| 14 | app.py:149-164 | bpcd.lock | `open(O_CREAT\|O_NOFOLLOW\|O_NONBLOCK)`, fstat, `flock`, then `ftruncate`, `write` | no | rule | C, T | 0600 | Safe (85e2536): regular, own uid, one link, owner only, before anything is written |
+| 14 | app.py:165-200 | bpcd.lock | `open(O_CREAT\|O_NOFOLLOW\|O_NONBLOCK)`, fstat, `flock`, then `ftruncate`, `write` | no | rule | C, T | 0600 | Safe (85e2536): regular, own uid, one link, owner only, before anything is written. Released by `ProcessLock.release` (row 50) |
 | 15 | app.py:427 | bpcd.lock | `lstat` (startup check) | no | rule | - | - | Safe: read only |
-| 16 | config.py:128-131 | bpcd.json | `is_symlink`, then `read_text` | no (own user only) | rule | - | - | Safe: public settings, link refused |
+| 16 | config.py:128-170 (9082b30) | bpcd.json | `_read_settings`: `open(O_NOFOLLOW\|O_NONBLOCK)`, fstat regular, bounded read | no | rule | - | - | Fixed now (9082b30). Was `is_symlink`, then `read_text`: a FIFO hung init, --check and serve; a directory gave serve and init a traceback |
 | 17 | config.py:122, signing.py:259 | bpcd.json | `replace_file`: temporary + `os.replace` | no | rule | O | 0644 | Safe: the name is replaced, never its target |
 | 18 | signing.py:224-233 | `.<name>.<random>.partial` | `mkstemp` (O_EXCL), `fchmod`, write, fsync; unlink on error | no | rule | C, D | as asked | Safe (d8cf999): unpredictable name, exclusive create |
 | 19 | signing.py:247-250 | keys, cert, init record | `write_new_file`: `os.link`, unlink the temporary | no | rule | C | 0600 / 0644 | Safe: `link` never follows or replaces (EEXIST) |
@@ -64,14 +103,14 @@ above, so none of them is a link.
 | 21 | signing.py:181 | init record, ledger key, seal key | `read_private_file`: `open(O_NOFOLLOW\|O_NONBLOCK)`, fstat | no | rule | - | owner only | Safe (24c0178, 6f50bf1, 2e7104b) |
 | 22 | signing.py:139, seal.py:61-63 | ledger key, seal key, seal.crt | `write_new_file` | no | rule | C | 0600, 0600, 0644 | Safe: never overwrites |
 | 23 | setup.py:230, 245, 265 | bpcd.init.json | `write_new_file`; `replace_file` | no | rule | C, O | 0600 | Safe: as rows 17 and 19 |
-| 24 | seal.py:126, pdf.py:87, 122 | seal.crt | `read_bytes`; pyhanko `load_cert_from_pemder` | yes | rule | - | - | Pre-existing, left: a public certificate, accepted as a link (pinned in the parity test); it must certify the seal key |
-| 25 | seal.py:32, 46, 55; app.py:456 | seal.crt | `exists`, `is_file` probes | yes | rule | - | - | Safe: read only |
+| 24 | seal.py:127-153 (9082b30); pdf.py:87, 122 | seal.crt | `load_certificate`: `open(O_NONBLOCK)`, fstat regular, bounded read; pyhanko `load_cert_from_pemder` when sealing | yes | rule | - | - | Fixed now (9082b30): was `read_bytes`, which blocked a resumed init on a FIFO and gave a traceback for a directory. Still a public certificate, accepted as a link to a regular file (pinned in the parity test); it must certify the seal key. pdf.py reads it again only after the startup check (own user only) |
+| 25 | seal.py:33, 47; app.py:589 (9082b30) | seal.crt | `exists` (create_seal), `lexists` probes | no | rule | - | - | Safe: read only. 9082b30: `lexists` instead of `exists`/`is_file`, so a FIFO, directory or dangling link is judged by row 24 instead of taken for missing |
 | 26 | setup.py:146, 159-168 | data dir, keys/ | `listdir`, `lstat` (empty-directory test) | no | rule | - | - | Safe: read only; keys/ listed only if it is a real directory |
 | 27 | setup.py:175, 257 | ledger key | `exists`, `lexists` probes | - | rule | - | - | Safe: what is there is loaded by row 21 |
 | 28 | setup.py:484-489 | data dir, keys/ | `glob` own temporaries, `lstat`, `unlink` | no | rule | D | - | Fixed now (abcafb0): skips a directory that fails the rule. Before, a linked keys/ was listed |
 | 29 | store.py:67-78, 94 | \*.sqlite, -wal, -shm | `lstat`; `stat` of the -wal | no | rule | - | - | Safe: read only (85e2536) |
 | 30 | store.py:110 | server.sqlite | SQLite `mode=ro&immutable=1` | (checked first) | rule | - | - | Safe: links refused first; creates nothing |
-| 31 | store.py:132 | server.sqlite, -wal, -shm | SQLite read-write (WAL) | yes (SQLite) | rule | C, O | SQLite's | Safe: serve opens it only after the startup check refused links; init only after the empty-directory and record checks. Pre-existing, left: file modes are SQLite's (0644 under umask 022), protected by the 0700 data directory |
+| 31 | store.py:132; setup.py:278 (9082b30) | server.sqlite, -wal, -shm | SQLite read-write (WAL) | yes (SQLite) | rule | C, O | SQLite's | Safe: serve opens it only after the startup check refused links and non-regular entries; init's admin step only after `database_link_problem` (9082b30: a resumed init with a link at server.sqlite wrote the whole store into the link's target; a directory or FIFO gave a traceback). Pre-existing, left: file modes are SQLite's (0644 under umask 022), protected by the 0700 data directory |
 | 32 | ledger.py:170 | ledger.sqlite, -wal, -shm | SQLite read-write (WAL) | yes (SQLite) | rule | C, O | SQLite's | Same as 31 |
 | 33 | ledger.py:761 | ledger.sqlite | SQLite `immutable=1` (startup check) | (checked first) | rule | - | - | Safe: links refused first (row 29); read only |
 | 34 | setup.py:366-368 | server.sqlite | `_read_only_store` (immutable) | no | rule | - | - | Fixed now (0ad62ff). Read a linked store's target |
@@ -89,7 +128,9 @@ above, so none of them is a link.
 | 46 | issue.py:87-101; app.py:748-751; portal.py:427-430 | documents/ ... files | `stored_output`: each directory checked, file `lstat` regular; then `read_bytes` / `FileResponse` | no (own user only) | rule | - | - | Fixed now (0ad62ff). Was `is_file()`: a link's target was served (200) |
 | 47 | app.py:347, cli.py:283 | summary token file (setting) | `read_private_file` | no | yes (operator's path) | - | no other access, no group write | Safe (6ca94fb, 581f6a2). The path is resolved when init records it |
 | 48 | cli.py:289-290 | password, TOTP files (init flags) | `read_private_file` | no | yes (operator's path) | - | as 47 | Safe |
-| 49 | app.py:355, engine.py:136 | controls file (setting) | `read_text` | yes | yes | - | - | Pre-existing, left: public configuration you chose, accepted as a link (pinned in the parity test) |
+| 49 | app.py:459, engine.py:136-154 (9082b30) | controls file (setting) | `_read_controls_file`: `open(O_NONBLOCK)`, fstat regular | yes | yes | - | - | Fixed now (9082b30): was `read_text`, which hung --check and serve on a FIFO. Still public configuration you chose, accepted as a link to a regular file (pinned in the parity test) |
+| 50 | app.py:138-162, 755-772 (390fd04) | bpcd.lock | `ProcessLock.release` (`close`) at shutdown, or `keep_until(WorkerThreads.when_idle)` | - | - | - | - | Fixed now (390fd04): kept while a worker thread still uses the ledger after the 10 s wait, released by the last such thread or at process exit; before, released as the lifespan returned, so a second bpcd could start beside the old worker |
+| 51 | app.py:490-505 (9082b30) | blobs/\<p\>/\*, documents/\<p\>/\<t\>/\<id\>/\* | `scandir` entry type (`is_file(follow_symlinks=False)`) | no | rule | - | - | Fixed now (9082b30): new; a link, directory or FIFO at a blob or document file is refused by every command, nothing is opened |
 
 Not reachable from init, `--check` or serve, so not listed: `bpcd controls export DIR`, `population
 --out`, `bpcd export DIR` (they write where you tell them), `bpcd token generate` (`write_new_file`,

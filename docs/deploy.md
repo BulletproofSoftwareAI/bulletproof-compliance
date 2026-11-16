@@ -75,9 +75,11 @@ bpcd --data-dir /data init --check        # exit 0: the setup is finished
   one init has yet to create). bpcd resolves it once at start and uses the target. Nothing beneath it
   may be a link: the data directory itself, `keys/`, `blobs/` and `documents/`, and every directory
   bpcd creates inside them, must be a real directory owned by bpcd's user that the group and others
-  cannot write (0700, 0750 and 0755 pass; 0770 and 0775 are refused). Init, `init --check`, serve
-  and every other command refuse, naming the directory. Fix it with `chown` and `chmod go-w`, or by
-  replacing the link with the directory it points to. Every file operation bpcd performs on the
+  cannot write (0700, 0750 and 0755 pass; 0770 and 0775 are refused). A file, FIFO or socket where
+  a directory belongs is refused like a link, and the names bpcd keeps files at (settings, keys,
+  databases, blobs, document files) must hold regular files. Init, `init --check`, serve and every
+  other command refuse, naming the entry. Fix it with `chown` and `chmod go-w`, or by replacing the
+  entry with the directory or file it should be. Every file operation bpcd performs on the
   data directory, and what it follows, is listed in
   [data-directory-file-operations.md](data-directory-file-operations.md).
 - **The init record.** `bpcd.init.json` (0600, in the data directory) is written by the first step

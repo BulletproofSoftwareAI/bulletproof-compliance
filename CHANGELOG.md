@@ -132,6 +132,16 @@ deployment that uses none of the new flags or settings behaves as before.
   connection: bpcd logs a warning and leaves it to the process exit instead of closing it. The ledger's
   `-wal` may then stay non-empty, as after a crash, and the next `bpcd serve` refuses to start until
   the unattended init is rerun to settle it.
+- **The process lock lasts as long as that work.** Leaving the lock's `with` used to release
+  `bpcd.lock` even when work was still running after the 10 s, so a replacement bpcd could start and
+  open the ledger beside the old worker. Now the lock is kept too, until the last such worker thread
+  returns (it releases the lock then) or the process exits (the OS releases it). The same holds when
+  the final checkpoint fails. The warning says so: `... the lock on .../bpcd.lock is kept until that
+  work ends (another bpcd is refused until then)`. What you see: a second `bpcd serve` started
+  meanwhile exits 1, usually with the startup check's `.../server.sqlite-wal holds changes not yet in
+  server.sqlite (bpcd is running, or stopped without a checkpoint)`, and once the logs are settled
+  with the existing `another bpcd process holds .../bpcd.lock; bpcd runs as exactly one worker`.
+  Start it again once the old process has exited. With no work running, nothing changes.
 - **The data directory may be a link; nothing beneath it may be.** bpcd resolves the data directory
   once at start (`realpath`) and uses the target as the root, so a link to a volume path works, even
   a dangling one that init then creates (before, that crashed init with a traceback). Every directory
@@ -146,7 +156,22 @@ deployment that uses none of the new flags or settings behaves as before.
   runs as, is now refused. So are `documents/` levels created group-writable under a umask of 002 (they
   used to get the umask's mode). Fix with `chmod go-w` or `chown`. Init still makes the data
   directory 0700, now through a descriptor opened with `O_NOFOLLOW`. New document directories are
-  0750 at every level. The process lock no longer creates a missing data directory.
+  0750 at every level. The process lock no longer creates a missing data directory. Whatever is at
+  one of those names must be the directory: a regular file, FIFO, socket or device at
+  `blobs/<project>` or at any `documents/` level is refused like a link. Before, it was skipped, so
+  `init --check` said complete and serve started, and the first payload or document for that project
+  failed.
+- **Names reserved for regular files refuse anything else, without blocking.** `bpcd.json`, the init
+  record, the lock, the ledger key, the seal key, `seal.crt`, both databases and their `-wal`/`-shm`,
+  every blob and every issued document's file must be regular files: a directory, FIFO, socket or link
+  there is refused, naming it, by init (fresh and resumed), `init --check` and serve alike (blobs and
+  document files by every command). Nothing there is read without `O_NONBLOCK` or an `lstat` first.
+  Before, a FIFO at `bpcd.json` hung init, `--check` and serve, a FIFO as the controls file hung
+  `--check` and serve, and a FIFO at `seal.crt` hung a resumed init; a directory at `bpcd.json` or
+  `seal.crt` gave a traceback; and a resumed init wrote the whole store through a link planted at
+  `server.sqlite`. `seal.crt` and the controls file may still be links (they are public), to a
+  regular file. **Existing installs:** a stray directory, link or FIFO inside `blobs/<project>/` or a
+  document's directory (bpcd never makes one) now stops serve; remove it.
 - Blobs and issued documents' files are never read through a symbolic link. A blob is opened once
   with `O_NOFOLLOW` and must be a regular file. Before, a linked blob's target went into the auditor
   bundle (`bpcd export`, the portal's export). A document file must be a regular file in directories
