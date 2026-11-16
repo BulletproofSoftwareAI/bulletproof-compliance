@@ -182,8 +182,47 @@ def _ingest_token_as_summary(root: Path) -> None:
     assert main(["token", "generate", "--kind", "ingest", "--out", path]) == 0
 
 
+def _link_data_dir(root: Path) -> None:
+    """The operator's own link: the data directory is a symlink to the real one (a common deployment)."""
+    d = root / "d"
+    os.rename(d, root / "d.real")
+    d.symlink_to(root / "d.real", target_is_directory=True)
+
+
+def _make_dir(path: Path, mode: int) -> None:
+    path.mkdir(mode=0o700, exist_ok=True)
+    os.chmod(path, mode)
+
+
+def _link_project_blobs(root: Path) -> None:
+    blobs = _cfg(root).blob_dir
+    elsewhere = root / "elsewhere-blobs"
+    elsewhere.mkdir(mode=0o700)
+    (blobs / "acme").symlink_to(elsewhere, target_is_directory=True)
+
+
 BREAK = {
     # item: {breakage: (how, serve should refuse)}
+    "data directory": {
+        "the operator's symlink": (_link_data_dir, False),  # resolved once; the target is the root
+        "group-writable 0770": (lambda r: os.chmod(r / "d", 0o770), True),
+        "others can write 0703": (lambda r: os.chmod(r / "d", 0o703), True),
+        "group-readable 0750": (lambda r: os.chmod(r / "d", 0o750), False),  # nobody else can write
+    },
+    "keys directory": {
+        "symlink": (lambda r: _symlink(_cfg(r).keys_dir), True),
+        "group-writable 0770": (lambda r: os.chmod(_cfg(r).keys_dir, 0o770), True),
+    },
+    "blobs directory": {
+        "symlink": (lambda r: _symlink(_cfg(r).blob_dir), True),
+        "group-writable 0770": (lambda r: os.chmod(_cfg(r).blob_dir, 0o770), True),
+        "a project's blob directory a symlink": (_link_project_blobs, True),
+    },
+    "documents directory": {
+        "symlink": (lambda r: (_make_dir(_cfg(r).docs_dir, 0o750), _symlink(_cfg(r).docs_dir)), True),
+        "group-writable 0770": (lambda r: _make_dir(_cfg(r).docs_dir, 0o770), True),
+        "not a directory": (lambda r: _cfg(r).docs_dir.write_text("a file"), True),
+    },
     "bpcd.json": {
         "missing": (lambda r: (r / "d" / "bpcd.json").unlink(), True),
         "not JSON": (lambda r: (r / "d" / "bpcd.json").write_text("{not json"), True),
