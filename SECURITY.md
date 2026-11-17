@@ -39,3 +39,26 @@ against researchers acting in good faith under this policy.
 - Vulnerabilities in third-party dependencies with an existing public CVE are
   tracked through the normal dependency-update workflow.
 - Findings that require physical access to the host are out of scope.
+
+## Known limitations
+
+Accepted for now, each with the file it lives in and why.
+
+- **A ledger rolled back to an older copy of itself is not detected at start**
+  (`src/bpc/core/ledger.py`, `src/bpc/server/store.py`). The store remembers which ledger
+  a data directory established (its anchor key and creation time), so a missing, empty or
+  different ledger is refused. An older copy of the same ledger has the same identity and
+  is accepted, and so is a ledger replaced together with its `server.sqlite`. Accepted:
+  only a record kept outside the data directory can show this; the witness checkpoints
+  are that record.
+- **Missing `blobs/` or `documents/` directories are created again**
+  (`src/bpc/server/setup.py`). The ledger entries still name what was in them, so the loss
+  shows when an entry's evidence is opened, not at start. Accepted: the ledger, not the
+  directories, is the audit record, and refusing to start would not bring the files back.
+- **A ledger file that is not an SQLite database gives a traceback in the ordinary
+  commands** (`src/bpc/server/cli.py`). `serve` and `init --check` refuse it with a plain
+  message. Accepted: nothing is written or replaced; only the wording is poor.
+- **A missing ledger signing key is created again by the commands other than `serve`**
+  (`src/bpc/core/signing.py`, `FileSigner.load_or_create`). The new key is then refused
+  as not the ledger's current key, so no entry is signed with it. Accepted: not silent,
+  and nothing is appended.
