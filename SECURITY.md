@@ -62,3 +62,7 @@ Accepted for now, each with the file it lives in and why.
   (`src/bpc/core/signing.py`, `FileSigner.load_or_create`). The new key is then refused
   as not the ledger's current key, so no entry is signed with it. Accepted: not silent,
   and nothing is appended.
+- **The store connection is not closed when the ledger is then refused, nor when the app
+  shuts down** (`src/bpc/server/app.py`, `open_services`). It stays open, with its
+  `server.sqlite-wal` and `server.sqlite-shm` files, until the process ends. Accepted:
+  `bpcd` exits right after either event, and the next start settles the files.
