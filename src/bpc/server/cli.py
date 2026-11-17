@@ -56,7 +56,7 @@ from .secretfile import (TOTP_ENCODINGS, read_password_file, read_token_file, re
                          write_token_file)
 from .setup import (INIT_RECORD_NAME, MIN_PASSWORD, InitRequest, SetupError, binding_problem, credential_differences,
                     finished_setup_differences, interrupted_admin_exists, read_init_record, remove_leftovers,
-                    run_init, settle_databases, setup_problems)
+                    remember_established_ledger, run_init, settle_databases, setup_problems)
 from .store import ROLES, Store, StoreError
 PDF_COMMANDS = frozenset({"serve", "issue", "report"})
 TOKEN_KINDS = {"ingest": INGEST_TOKEN_PREFIX, "summary": SUMMARY_TOKEN_PREFIX}
@@ -338,6 +338,7 @@ def _init_finished_already(cfg: ServerConfig, args: argparse.Namespace, password
     problems = setup_problems(cfg.data_dir)
     if problems:
         raise CliError(f"{cfg.data_dir} has a bpcd.json but the setup is damaged: " + "; ".join(problems))
+    remember_established_ledger(cfg)  # an install from before the store remembered its ledger
     remove_leftovers(cfg)
     print(f"{cfg.data_dir} is already initialised with these settings; nothing to do.")
     return 0
@@ -384,6 +385,11 @@ def _run(cfg: ServerConfig, args: argparse.Namespace) -> int:
     if args.cmd == "controls" and args.sub == "export":
         _export_controls(cfg, Path(args.directory))
         return 0
+    if not os.path.lexists(cfg.store_db):
+        # init made the store with the first admin, so on an initialised data directory a missing store is a
+        # lost one (users, tokens, the ledger it remembers): refused as serve refuses it, never recreated.
+        raise CliError(f"{cfg.store_db} is missing (bpcd init creates it with the first admin); restore it "
+                       "from a backup")
     store = Store(cfg.store_db)
     if args.cmd == "project" and args.sub == "ci-policy":
         _ci_policy(store, args)

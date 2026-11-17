@@ -155,7 +155,11 @@ class CheckpointResult:
 
 
 class Ledger:
-    def __init__(self, db_path: Path | str, blob_dir: Path | str, *, signer: Signer, origin: str) -> None:
+    def __init__(self, db_path: Path | str, blob_dir: Path | str, *, signer: Signer, origin: str,
+                 established: dict[str, str] | None = None) -> None:
+        """`established` is the identity (ledger_identity) of the ledger this place is known to have had
+        already, or None when none is known. With it, only that ledger is opened: a missing or empty
+        database is refused instead of initialised, and so is another ledger (_established_problem)."""
         if not origin or any(c.isspace() for c in origin):
             raise LedgerError("origin must be a non-empty string without whitespace")
         self.db_path = Path(db_path)
@@ -172,8 +176,18 @@ class Ledger:
         problem = database_link_problem(self.db_path)  # every command comes through here
         if problem:
             raise LedgerError(f"refusing the ledger: {problem}")
+        if established is not None and not self.db_path.exists():  # refused before anything is created
+            raise LedgerError(_established_problem(self.db_path, None, established))
         create_private_database(self.db_path)  # 0600 whatever the umask; SQLite gives its sidecars that mode
         self._con = sqlite3.connect(self.db_path, isolation_level=None, check_same_thread=False, timeout=30)
+        if established is not None:
+            # Before anything is written (switching an empty file to WAL writes its first page). Read through
+            # this connection, not `immutable`: a ledger still in its write-ahead log is there.
+            has_meta = self._con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").fetchall()
+            problem = _established_problem(self.db_path, self.meta() if has_meta else None, established)
+            if problem:
+                self._con.close()  # the refused database is left as it was found
+                raise LedgerError(problem)
         self._con.execute("PRAGMA journal_mode=WAL")
         self._con.execute("PRAGMA synchronous=FULL")
         self._con.execute("PRAGMA busy_timeout=30000")
@@ -224,6 +238,9 @@ class Ledger:
 
     def meta(self) -> dict[str, str]:
         return dict(self._con.execute("SELECT key, value FROM meta").fetchall())
+
+    def identity(self) -> dict[str, str]:
+        return ledger_identity(self.meta())
 
     def current_kid(self) -> str:
         return _current_kid(self.meta(), self.key_events())
@@ -759,20 +776,73 @@ def _current_kid(meta: dict[str, str], key_events: list[dict[str, Any]]) -> str:
     return current
 
 
-def ledger_file_problem(db_path: Path | str, *, origin: str, signer_kid: str | None) -> str | None:
-    """What Ledger(db_path, ..., origin=origin) would refuse in an existing ledger database, or None. Read
-    only: opened `immutable` (no -wal/-shm file is created). The origin and current-key checks are the ones
-    Ledger runs when it opens (_origin_problem, _signer_problem); a database without tables is one Ledger
-    initialises, so nothing is wrong with it. `signer_kid` None skips the key check (no key to compare)."""
+# What tells one ledger from another made for the same origin with the same key: the anchor key and the
+# moment the ledger was created (to the microsecond), both written once into the append-only meta table.
+# A backup of the same ledger, of any age, has the same identity.
+IDENTITY_KEYS = ("anchor_public_key", "anchor_not_before")
+
+
+def ledger_identity(meta: dict[str, str]) -> dict[str, str]:
+    return {key: meta[key] for key in IDENTITY_KEYS}
+
+
+def _established_problem(db_path: Path | str, meta: dict[str, str] | None,
+                         established: dict[str, str] | None) -> str | None:
+    """Why the ledger at `db_path` (its meta rows; None or empty when it is missing or has none) is not
+    the one `established` names, or None. With nothing established, nothing is wrong: the first open
+    creates the ledger. Ledger and ledger_file_problem both use this, with these fixed messages."""
+    if established is None:
+        return None
+    path = Path(db_path)
+    since = established.get("anchor_not_before")
+    way_out = (f"restore {path.name} from a backup, or, to start over on purpose with no history, remove the "
+               f"whole data directory {path.parent} and run bpcd init again")
+    if not meta:
+        return (f"{path} is missing or empty, but this data directory has had a ledger since {since}: bpcd "
+                f"does not start a new ledger in its place; {way_out}")
+    if any(meta.get(key) != established.get(key) for key in IDENTITY_KEYS):
+        return (f"{path} is not the ledger this data directory established ({since}): it was created "
+                f"{meta.get('anchor_not_before')}; {way_out}")
+    return None
+
+
+def stored_ledger_identity(db_path: Path | str) -> dict[str, str] | None:
+    """The identity of the ledger in the database file, or None if there is no file or no ledger in it. Read
+    only (`immutable`), like ledger_file_problem, which the caller has run: links and a write-ahead log
+    with changes were refused there."""
+    if not Path(db_path).is_file():
+        return None
+    con = sqlite3.connect(f"file:{db_path}?mode=ro&immutable=1", uri=True)
+    try:
+        if not con.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'meta'").fetchall():
+            return None
+        meta = dict(con.execute("SELECT key, value FROM meta").fetchall())
+        return ledger_identity(meta) if meta else None
+    except (sqlite3.Error, KeyError):
+        return None
+    finally:
+        con.close()
+
+
+def ledger_file_problem(db_path: Path | str, *, origin: str, signer_kid: str | None,
+                        established: dict[str, str] | None = None) -> str | None:
+    """What Ledger(db_path, ..., origin=origin, established=established) would refuse in the ledger
+    database, or None. Read only: opened `immutable` (no -wal/-shm file is created). The established-ledger,
+    origin and current-key checks are the ones Ledger runs when it opens (_established_problem,
+    _origin_problem, _signer_problem). A database that is missing or has no tables is one Ledger
+    initialises, so nothing is wrong with it unless a ledger was established here already. `signer_kid`
+    None skips the key check (no key to compare)."""
+    if not Path(db_path).exists():
+        return _established_problem(db_path, None, established)
     con = sqlite3.connect(f"file:{db_path}?mode=ro&immutable=1", uri=True)
     try:
         if not con.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall():
-            return None
+            return _established_problem(db_path, None, established)
         meta = dict(con.execute("SELECT key, value FROM meta").fetchall())
         events = [json.loads(r[0]) for r in con.execute("SELECT envelope FROM key_events ORDER BY id")]
         if not meta:
-            return None
-        problem = _origin_problem(meta, origin)
+            return _established_problem(db_path, None, established)
+        problem = _established_problem(db_path, meta, established) or _origin_problem(meta, origin)
         if problem is None and signer_kid is not None:
             problem = _signer_problem(_current_kid(meta, events), signer_kid)
         return problem

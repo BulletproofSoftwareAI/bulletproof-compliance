@@ -36,7 +36,7 @@ from ..core.signing import (OWNER_ONLY_MODE, FileSigner, KeyringError, PrivateFi
 from ..docs.seal import ensure_seal
 from .auth import check_password, hash_password
 from .config import CONFIG_NAME, ConfigError, ServerConfig
-from .store import Store, database_link_problem
+from .store import Store, database_link_problem, established_ledger_recorded
 
 MIN_PASSWORD = 12
 INIT_RECORD_NAME = "bpcd.init.json"
@@ -460,6 +460,27 @@ def settle_databases(cfg: ServerConfig) -> None:
                 con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             finally:
                 con.close()
+
+
+def remember_established_ledger(cfg: ServerConfig) -> None:
+    """Record, in the store, the ledger a sound finished setup has, if the store remembers none: an install
+    from before bpcd remembered its ledger gets the row from the unattended rerun, as it would from its next
+    start (app.open_services). Under the process lock, after the setup check passed (so both databases are
+    plain files with settled write-ahead logs). A setup that was never started has no ledger: nothing is
+    recorded, and nothing is opened for writing. `init --check` never comes here."""
+    from ..core.ledger import stored_ledger_identity
+    from .app import single_process_lock
+
+    with single_process_lock(cfg.lock_file):
+        identity = stored_ledger_identity(cfg.ledger_db)
+        if identity is None or established_ledger_recorded(cfg.store_db) is not None:
+            return
+        store = Store(cfg.store_db)
+        try:
+            store.establish_ledger(identity)
+            store.checkpoint_wal()  # into the database file, where `init --check` and serve read it
+        finally:
+            store.close()
 
 
 def finished_setup_differences(requested: ServerConfig, names: list[str], admin_email: str) -> list[str]:

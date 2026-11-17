@@ -93,10 +93,20 @@ class Services:
 def open_services(cfg: ServerConfig, *, oidc: GitHubOidc | None = None,
                   github_client_factory: Any = None, tsa_stamper: Any = None) -> Services:
     signer = FileSigner.load_or_create(cfg.ledger_key)
+    # The store remembers the ledger this data directory established. With one remembered, Ledger opens
+    # that ledger only: a missing, empty or other ledger is refused, never replaced by a new one. The
+    # ledger first, the row second: a kill between the two leaves a ledger and no row, which the next open
+    # records, never a row without a ledger. The row goes into the database file at once, where the
+    # startup check (startup_problems) reads it without writing.
+    store = Store(cfg.store_db)
+    ledger = Ledger(cfg.ledger_db, cfg.blob_dir, signer=signer, origin=cfg.origin,
+                    established=store.established_ledger())
+    if store.establish_ledger(ledger.identity()):
+        store.checkpoint_wal()
     return Services(
         cfg=cfg,
-        ledger=Ledger(cfg.ledger_db, cfg.blob_dir, signer=signer, origin=cfg.origin),
-        store=Store(cfg.store_db),
+        ledger=ledger,
+        store=store,
         signer=signer,
         seal=Seal(cfg.seal_key, cfg.seal_cert),
         oidc=oidc or GitHubOidc(cfg.oidc_audience),
@@ -546,15 +556,16 @@ def startup_problems(cfg: ServerConfig) -> list[str]:
     each item with the loader serve itself uses: the summary token
     (summary_token_digest, as create_app), the controls (configured_controls, as open_services), the ledger
     key (FileSigner.load, which load_or_create uses for an existing key; on an initialised data directory a
-    missing key is refused, never replaced), the ledger database (the origin and current-key checks Ledger
-    runs when it opens), the seal key and certificate (the reader seal_pdf uses, so a broken seal stops the
+    missing key is refused, never replaced), the ledger database (the established-ledger, origin and
+    current-key checks Ledger runs when it opens: once the store remembers a ledger, a missing, empty or
+    other one is refused), the seal key and certificate (the reader seal_pdf uses, so a broken seal stops the
     server at start rather than at the first document) and the store (store_file_problem).
     """
     from ..docs.seal import SealError, load_certificate, load_seal_key, seal_matches
     from ..controls.engine import ControlError
     from ..core.ledger import ledger_file_problem
     from ..core.signing import KeyringError
-    from .store import database_entry_problem, store_file_problem
+    from .store import database_entry_problem, established_ledger_recorded, store_file_problem
 
     problems = directory_problems(cfg)  # first: the files below are only meaningful in sound directories
     try:  # what single_process_lock refuses, judged without opening it (that would create or lock it)
@@ -578,11 +589,19 @@ def startup_problems(cfg: ServerConfig) -> list[str]:
         signer_kid = FileSigner.load(cfg.ledger_key).kid
     except KeyringError as exc:
         problems.append(f"ledger key: {exc}")
+    store_problem = store_file_problem(cfg.store_db)
+    established = None  # the ledger the store remembers; a store that cannot be read is reported below
+    if store_problem is None:
+        try:
+            established = established_ledger_recorded(cfg.store_db)
+        except sqlite3.Error as exc:
+            store_problem = f"{cfg.store_db} is not a readable SQLite database ({exc})"
     problem = database_entry_problem(cfg.ledger_db)  # no link, no unreadable WAL: SQLite would write there
     if problem:
         problems.append(f"ledger: {problem}")
-    elif cfg.ledger_db.exists():  # a ledger that is not there yet is created by the first start
-        problem = ledger_file_problem(cfg.ledger_db, origin=cfg.origin, signer_kid=signer_kid)
+    else:  # a ledger that is not there yet is created by the first start; one lost after it is refused
+        problem = ledger_file_problem(cfg.ledger_db, origin=cfg.origin, signer_kid=signer_kid,
+                                      established=established)
         if problem:
             problems.append(f"ledger: {problem}")
     try:
@@ -594,9 +613,8 @@ def startup_problems(cfg: ServerConfig) -> list[str]:
             raise SealError(f"{cfg.seal_cert.name} does not certify {cfg.seal_key.name}")
     except (SealError, OSError, ValueError) as exc:
         problems.append(f"seal: {exc}")
-    problem = store_file_problem(cfg.store_db)
-    if problem:
-        problems.append(f"store: {problem}")
+    if store_problem:
+        problems.append(f"store: {store_problem}")
     return problems
 
 

@@ -58,6 +58,13 @@ _SCHEMA = [
         size INTEGER PRIMARY KEY, root TEXT NOT NULL, token BLOB NOT NULL, gen_time TEXT NOT NULL,
         tsa TEXT NOT NULL, stored_ts TEXT NOT NULL
     )""",
+    # The ledger this data directory established (ledger.ledger_identity), one row, written once, right
+    # after that ledger exists. With it, a missing, empty or other ledger is refused, never replaced by a
+    # new one. It is kept here, not beside the ledger: whoever removes ledger.sqlite does not remove this.
+    """CREATE TABLE IF NOT EXISTS ledger_established (
+        id INTEGER PRIMARY KEY CHECK (id = 1), anchor_public_key TEXT NOT NULL, anchor_not_before TEXT NOT NULL,
+        recorded_ts TEXT NOT NULL
+    )""",
 ]
 
 
@@ -104,6 +111,21 @@ def store_file_problem(path: Path | str) -> str | None:
     return None
 
 
+def established_ledger_recorded(path: Path | str) -> dict[str, str] | None:
+    """The ledger the store remembers this data directory established (Store.established_ledger), or None.
+    Read only (`immutable`), for the startup check, which has run store_file_problem first: a store from
+    before the table existed remembers none."""
+    con = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
+    try:
+        if not con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ledger_established'"
+                           ).fetchall():
+            return None
+        row = con.execute("SELECT anchor_public_key, anchor_not_before FROM ledger_established").fetchone()
+    finally:
+        con.close()
+    return None if row is None else {"anchor_public_key": row[0], "anchor_not_before": row[1]}
+
+
 @dataclass(frozen=True)
 class User:
     id: str
@@ -137,6 +159,24 @@ class Store:
         """Move everything in the write-ahead log into the database file (for readers that cannot use it)."""
         with self._lock:
             self._con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+    def close(self) -> None:
+        self._con.close()
+
+    # ── the ledger this data directory established ──────────────────────────
+
+    def established_ledger(self) -> dict[str, str] | None:
+        rows = self._q("SELECT anchor_public_key, anchor_not_before FROM ledger_established")
+        return {"anchor_public_key": rows[0][0], "anchor_not_before": rows[0][1]} if rows else None
+
+    def establish_ledger(self, identity: dict[str, str]) -> bool:
+        """Remember the ledger, once: True if this call recorded it, False if one is remembered already
+        (it is never replaced). Call it only after that ledger exists."""
+        with self._lock:
+            cur = self._con.execute(
+                "INSERT OR IGNORE INTO ledger_established (id, anchor_public_key, anchor_not_before, recorded_ts) "
+                "VALUES (1, ?, ?, ?)", (identity["anchor_public_key"], identity["anchor_not_before"], utc_now()))
+            return cur.rowcount == 1
 
     def _q(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
         with self._lock:
