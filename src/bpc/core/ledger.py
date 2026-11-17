@@ -183,8 +183,8 @@ class Ledger:
         if established is not None:
             # Before anything is written (switching an empty file to WAL writes its first page). Read through
             # this connection, not `immutable`: a ledger still in its write-ahead log is there.
-            has_meta = self._con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").fetchall()
-            problem = _established_problem(self.db_path, self.meta() if has_meta else None, established)
+            tables = self._con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'")
+            problem = _established_problem(self.db_path, self.meta() if tables.fetchall() else None, established)
             if problem:
                 self._con.close()  # the refused database is left as it was found
                 raise LedgerError(problem)
@@ -808,9 +808,9 @@ def _established_problem(db_path: Path | str, meta: dict[str, str] | None,
 
 def stored_ledger_identity(db_path: Path | str) -> dict[str, str] | None:
     """The identity of the ledger in the database file, or None if there is no file or no ledger in it. Read
-    only (`immutable`), like ledger_file_problem, which the caller has run: links and a write-ahead log
-    with changes were refused there."""
-    if not Path(db_path).is_file():
+    only (`immutable`), like ledger_file_problem, which the caller has run: a write-ahead log with changes
+    was refused there. A database whose name or sidecar is not a plain file is not opened."""
+    if database_link_problem(db_path) or not Path(db_path).is_file():
         return None
     con = sqlite3.connect(f"file:{db_path}?mode=ro&immutable=1", uri=True)
     try:

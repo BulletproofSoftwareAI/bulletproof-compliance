@@ -114,7 +114,11 @@ def store_file_problem(path: Path | str) -> str | None:
 def established_ledger_recorded(path: Path | str) -> dict[str, str] | None:
     """The ledger the store remembers this data directory established (Store.established_ledger), or None.
     Read only (`immutable`), for the startup check, which has run store_file_problem first: a store from
-    before the table existed remembers none."""
+    before the table existed remembers none. A store whose name or sidecar is not a plain file is not
+    opened (StoreError, as Store itself)."""
+    problem = database_link_problem(path)
+    if problem:
+        raise StoreError(f"refusing the store: {problem}")
     con = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
     try:
         if not con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ledger_established'"
