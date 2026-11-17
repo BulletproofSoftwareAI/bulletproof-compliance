@@ -32,7 +32,7 @@ from ..docs.overview import issue_overview
 from ..docs.poam import issue_poam
 from ..docs.sbom import issue_sbom_bundle
 from ..docs.issue import (document_holder, issue_ai_provenance, issue_change_pack, issue_conformance,
-                          issued_documents, output_path)
+                          issued_documents, stored_output)
 from ..docs.pdf import PdfError, renderer_problem
 from .auth import check_password, hash_password, verify_totp
 from .integrity import checkpoint_signature_ok
@@ -424,8 +424,8 @@ def mount_portal(app: FastAPI) -> None:
         rec = find_doc(svc, project, doc_id)
         if rec is None or (name != "manifest" and name not in rec["attrs"].get("outputs", {})):
             return forbidden(request, "No such document file.", 404)
-        path = output_path(svc.cfg.docs_dir, project, rec["attrs"], name)
-        if not path.is_file():
+        path = stored_output(svc.cfg.docs_dir, project, rec["attrs"], name)  # never a link, in sound directories
+        if path is None:
             return forbidden(request, "Document file is missing from storage.", 410)
         return FileResponse(path, media_type=DOC_FILES.get(name, "application/octet-stream"), filename=path.name)
 

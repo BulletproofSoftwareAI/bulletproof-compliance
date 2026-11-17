@@ -1,10 +1,16 @@
 """bpcd: set up and run the central compliance server.
 
     bpcd init --data-dir DIR --origin ORIGIN --org NAME --public-url URL --admin-email EMAIL
-    bpcd project add ID --name NAME [--repo owner/name ...]
+              [--admin-password-file FILE --totp-secret-file FILE [--totp-secret-encoding base32|base64url]]
+              [--no-timestamping] [--summary-token-file FILE]
+    bpcd init --data-dir DIR --check   exit 0 only if the setup is finished
+    bpcd project add ID --name NAME [--repo owner/name ...] [--exist-ok]
     bpcd project ci-policy ID [--ref PATTERN ...] [--workflow PATTERN ...] [--forget-repository-ids]
                                    show or set which refs and workflows may send ci_verified evidence
     bpcd token mint PROJECT --label LABEL
+    bpcd token register PROJECT --label LABEL --token-file FILE   register a bpci_ token from a file
+    bpcd token generate --out FILE [--kind ingest|summary] [--if-missing]
+                                   write a new token to a new 0600 file (no --data-dir)
     bpcd user add EMAIL --role ROLE [--role ROLE ...]
     bpcd sync                      run the GitHub sync once
     bpcd issue PROJECT REPO PR     issue an AI provenance record
@@ -21,7 +27,7 @@
     bpcd export DEST.tar [--project P ...] [--with-documents] [--no-payloads]   auditor bundle for `bpc verify`
     bpcd serve [--host H] [--port P]
 
-Passwords are read from the terminal, never from arguments. Every command
+Passwords are read from the terminal or from a file, never from arguments. Every command
 takes --data-dir (default $BPCD_DATA_DIR).
 """
 
@@ -35,7 +41,6 @@ import time
 from pathlib import Path
 
 from ..core.ledger import LedgerError
-from ..core.signing import FileSigner
 from ..docs.base import DocumentError
 from ..docs.agents import issue_agent_inventory
 from ..docs.aibom import issue_ai_bom
@@ -44,14 +49,17 @@ from ..docs.overview import issue_overview
 from ..docs.poam import issue_poam
 from ..docs.sbom import issue_sbom_bundle
 from ..docs.pdf import macos_library_env, renderer_problem
-from ..docs.seal import create_seal
-from .auth import hash_password, new_totp_secret, totp_uri, verify_totp
-from .config import ConfigError, ServerConfig, SingleProcessError
+from .auth import INGEST_TOKEN_PREFIX, SUMMARY_TOKEN_PREFIX, hash_password, new_totp_secret, totp_uri, verify_totp
+from .config import CONFIG_NAME, ConfigError, ServerConfig, SingleProcessError
 from .retention import run_retention
+from .secretfile import (TOTP_ENCODINGS, read_password_file, read_token_file, read_totp_secret_file,
+                         write_token_file)
+from .setup import (INIT_RECORD_NAME, MIN_PASSWORD, InitRequest, SetupError, binding_problem, credential_differences,
+                    finished_setup_differences, interrupted_admin_exists, read_init_record, remove_leftovers,
+                    remember_established_ledger, run_init, settle_databases, setup_problems)
 from .store import ROLES, Store, StoreError
-
-MIN_PASSWORD = 12
 PDF_COMMANDS = frozenset({"serve", "issue", "report"})
+TOKEN_KINDS = {"ingest": INGEST_TOKEN_PREFIX, "summary": SUMMARY_TOKEN_PREFIX}
 _REEXEC_GUARD = "BPCD_REEXECED"
 
 
@@ -59,19 +67,14 @@ class CliError(Exception):
     pass
 
 
-def init_server(cfg: ServerConfig, *, admin_email: str, password: str, totp_secret: bytes) -> None:
-    """Create the data directory, keys, seal and first admin. Refuses to touch an existing setup."""
-    if (cfg.data_dir / "bpcd.json").exists():
-        raise CliError(f"{cfg.data_dir} is already initialised")
-    if len(password) < MIN_PASSWORD:
-        raise CliError(f"password must be at least {MIN_PASSWORD} characters")
-    cfg.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(cfg.data_dir, 0o700)
-    cfg.keys_dir.mkdir(exist_ok=True, mode=0o700)
-    FileSigner.load_or_create(cfg.ledger_key)
-    create_seal(cfg.seal_key, cfg.seal_cert, org_name=cfg.org_name)
-    Store(cfg.store_db).add_user(admin_email, hash_password(password), totp_secret, {"admin"})
-    cfg.save()
+def init_server(cfg: ServerConfig, *, admin_email: str, password: str, totp_secret: bytes | None,
+                renew_credentials: bool = False) -> None:
+    """Create the data directory, keys, seal and first admin, or finish a setup that was interrupted
+    (see bpc.server.setup). Refuses to touch a finished setup."""
+    try:
+        run_init(InitRequest(cfg, admin_email, password, totp_secret, renew_credentials))
+    except SetupError as exc:
+        raise CliError(str(exc)) from None
 
 
 def _password(prompt: str = "Password") -> str:
@@ -98,17 +101,34 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--data-dir", default=os.environ.get("BPCD_DATA_DIR"), help="data directory")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p = sub.add_parser("init", help="create a new server")
-    p.add_argument("--origin", required=True, help="ledger origin, e.g. compliance.acme.com/acme")
-    p.add_argument("--org", required=True, help="organisation name shown on documents")
-    p.add_argument("--public-url", required=True, help="https URL the server is reached at")
-    p.add_argument("--admin-email", required=True)
+    p = sub.add_parser("init", help="create a new server, or finish one whose setup was interrupted")
+    p.add_argument("--origin", help="ledger origin, e.g. compliance.acme.com/acme (required unless --check)")
+    p.add_argument("--org", help="organisation name shown on documents (required unless --check)")
+    p.add_argument("--public-url", help="https URL the server is reached at (required unless --check)")
+    p.add_argument("--admin-email", help="the first admin's email (required unless --check)")
+    p.add_argument("--admin-password-file", metavar="FILE",
+                   help="read the admin password from FILE instead of the terminal (UTF-8, one line); "
+                        "needs --totp-secret-file. A rerun on a finished setup then exits 0 without changes")
+    p.add_argument("--totp-secret-file", metavar="FILE",
+                   help="read the admin's authenticator secret from FILE instead of enrolling one at the terminal")
+    p.add_argument("--totp-secret-encoding", choices=TOTP_ENCODINGS, default="base32",
+                   help="how --totp-secret-file is encoded (default base32, as in an otpauth:// URI)")
+    p.add_argument("--no-timestamping", action="store_true",
+                   help="write tsa_url \"\" to bpcd.json: no RFC 3161 timestamps, so no outbound TSA requests "
+                        "(for a server without internet access)")
+    p.add_argument("--summary-token-file", metavar="FILE",
+                   help="write summary_token_file to bpcd.json: the bpcr_ token in FILE may read GET /v1/summary "
+                        "and nothing else (see `token generate --kind summary`)")
+    p.add_argument("--check", action="store_true",
+                   help="change nothing; exit 0 if the setup in --data-dir is finished, 1 if not")
 
     proj = sub.add_parser("project", help="manage projects").add_subparsers(dest="sub", required=True)
     pa = proj.add_parser("add")
     pa.add_argument("id")
     pa.add_argument("--name", required=True)
     pa.add_argument("--repo", action="append", default=[], help="GitHub owner/name (repeatable)")
+    pa.add_argument("--exist-ok", action="store_true",
+                    help="exit 0 if the project exists with this name and these repositories (for setups that rerun)")
     pc = proj.add_parser("ci-policy", help="show or set which refs and workflows may send ci_verified evidence")
     pc.add_argument("id")
     pc.add_argument("--ref", action="append", help="trusted ref pattern, e.g. refs/heads/main or refs/tags/v* "
@@ -126,6 +146,16 @@ def main(argv: list[str] | None = None) -> int:
     tm = tok.add_parser("mint")
     tm.add_argument("project")
     tm.add_argument("--label", required=True)
+    tr = tok.add_parser("register", help="register an ingest token from a file for a project (only its hash is kept)")
+    tr.add_argument("project")
+    tr.add_argument("--label", required=True)
+    tr.add_argument("--token-file", required=True, metavar="FILE", help="file holding one bpci_ token")
+    tg = tok.add_parser("generate", help="write a new token to a new 0600 file, without registering it "
+                                         "(needs no --data-dir)")
+    tg.add_argument("--out", required=True, metavar="FILE")
+    tg.add_argument("--kind", choices=sorted(TOKEN_KINDS), default="ingest",
+                    help="ingest (bpci_, for `token register`) or summary (bpcr_, for --summary-token-file)")
+    tg.add_argument("--if-missing", action="store_true", help="exit 0 and keep FILE if it already holds a valid token")
 
     usr = sub.add_parser("user", help="manage portal users").add_subparsers(dest="sub", required=True)
     ua = usr.add_parser("add")
@@ -206,18 +236,18 @@ def main(argv: list[str] | None = None) -> int:
                          "(repeatable; without it forwarded headers are ignored)")
 
     args = ap.parse_args(argv)
+    if args.cmd == "token" and args.sub == "generate":
+        try:
+            return _token_generate(args)
+        except ValueError as exc:
+            print(f"bpcd: {exc}", file=sys.stderr)
+            return 1
     if not args.data_dir:
         ap.error("--data-dir is required (or set BPCD_DATA_DIR)")
     data_dir = Path(args.data_dir)
     try:
         if args.cmd == "init":
-            cfg = ServerConfig(data_dir=data_dir, origin=args.origin, org_name=args.org,
-                               public_url=args.public_url.rstrip("/"))
-            password = _password()
-            secret = _enrol_totp(args.admin_email, args.org)
-            init_server(cfg, admin_email=args.admin_email, password=password, totp_secret=secret)
-            print(f"Initialised {data_dir}. Back up {cfg.keys_dir}: it holds the ledger and seal keys.")
-            return 0
+            return _init(ap, args, data_dir)
         cfg = ServerConfig.load(data_dir)
         if args.cmd in PDF_COMMANDS:
             _ensure_pdf_renderer(reexec=argv is None)
@@ -225,6 +255,93 @@ def main(argv: list[str] | None = None) -> int:
     except (CliError, ConfigError, StoreError, SingleProcessError, LedgerError, ValueError) as exc:
         print(f"bpcd: {exc}", file=sys.stderr)
         return 1
+
+
+def _token_generate(args: argparse.Namespace) -> int:
+    written = write_token_file(args.out, prefix=TOKEN_KINDS[args.kind], if_missing=args.if_missing)
+    print(f"Wrote a new {args.kind} token to {args.out}" if written
+          else f"{args.out} already holds a valid {args.kind} token; kept")
+    return 0
+
+
+def _init(ap: argparse.ArgumentParser, args: argparse.Namespace, data_dir: Path) -> int:
+    if args.check:
+        problems = setup_problems(data_dir)
+        print(f"{data_dir}: setup complete" if not problems else f"{data_dir}: setup not complete")
+        for problem in problems:
+            print(f"  {problem}")
+        return 1 if problems else 0
+    missing = [flag for flag, value in (("--origin", args.origin), ("--org", args.org),
+                                        ("--public-url", args.public_url), ("--admin-email", args.admin_email))
+               if not value]
+    if missing:
+        ap.error(f"init needs {', '.join(missing)} (or --check)")
+    if bool(args.admin_password_file) != bool(args.totp_secret_file):
+        ap.error("--admin-password-file and --totp-secret-file go together")
+    options: dict[str, str] = {"tsa_url": ""} if args.no_timestamping else {}
+    if args.summary_token_file:
+        read_token_file(args.summary_token_file, prefix=SUMMARY_TOKEN_PREFIX)  # refuse a bad file now, not at serve
+        options["summary_token_file"] = str(Path(args.summary_token_file).resolve())
+    cfg = ServerConfig(data_dir=data_dir, origin=args.origin, org_name=args.org,
+                       public_url=args.public_url.rstrip("/"), **options)
+    if args.admin_password_file:
+        # Unattended: nothing is asked or shown, and a rerun is safe at any point.
+        password = read_password_file(args.admin_password_file, min_length=MIN_PASSWORD)
+        secret: bytes | None = read_totp_secret_file(args.totp_secret_file, encoding=args.totp_secret_encoding)
+        if (data_dir / CONFIG_NAME).exists():
+            return _init_finished_already(cfg, args, password, secret)
+        renew = False
+    else:
+        if (data_dir / CONFIG_NAME).exists():
+            raise CliError(f"{data_dir} is already initialised")
+        if interrupted_admin_exists(cfg, args.admin_email):
+            print(f"Finishing an interrupted setup: the admin {args.admin_email} and their authenticator "
+                  "exist already.")
+            password = getpass.getpass(f"Password of {args.admin_email} (typing is hidden): ")
+            secret, renew = None, False
+        else:
+            # A person chose a password and enrolled an authenticator just now: before an admin exists,
+            # these replace the ones an interrupted interactive run recorded (files are never replaced).
+            password = _password()
+            secret, renew = _enrol_totp(args.admin_email, args.org), True
+    init_server(cfg, admin_email=args.admin_email, password=password, totp_secret=secret, renew_credentials=renew)
+    print(f"Initialised {data_dir}. Back up {cfg.keys_dir}: it holds the ledger and seal keys.")
+    return 0
+
+
+def _init_finished_already(cfg: ServerConfig, args: argparse.Namespace, password: str, secret: bytes) -> int:
+    """An unattended init on a finished setup: a no-op if it asks for what is there, an error naming what differs."""
+    # Only what the command sets is compared: a setting edited in bpcd.json since is not a difference.
+    settle_databases(cfg)  # a server killed before its checkpoint left committed changes in the WAL
+    names = ["origin", "org_name", "public_url"] + (["tsa_url"] if args.no_timestamping else []) \
+        + (["summary_token_file"] if args.summary_token_file else [])
+    differ = finished_setup_differences(cfg, names, args.admin_email)
+    # The credential files are compared with what init recorded, not with the live admin record, so a
+    # password changed later does not make the unchanged first-start command fail.
+    try:
+        record = read_init_record(cfg.data_dir)
+    except SetupError as exc:
+        raise CliError(str(exc)) from None
+    if record is None:
+        raise CliError(f"{cfg.data_dir} has no {INIT_RECORD_NAME}, so the credential files cannot be checked "
+                       "against the setup; init does not change a finished setup")
+    problem = binding_problem(cfg, record)
+    if problem:
+        raise CliError(f"the init record {cfg.data_dir / INIT_RECORD_NAME} does not belong to this setup: "
+                       f"{problem}; init does not change a finished setup")
+    if str(record.get("admin_email", "")).lower() != args.admin_email.lower() and "admin_email" not in differ:
+        differ.append("admin_email")
+    differ += credential_differences(record, password, secret)
+    if differ:
+        raise CliError(f"{cfg.data_dir} is already initialised with other settings ({', '.join(differ)}); "
+                       "init does not change a finished setup")
+    problems = setup_problems(cfg.data_dir)
+    if problems:
+        raise CliError(f"{cfg.data_dir} has a bpcd.json but the setup is damaged: " + "; ".join(problems))
+    remember_established_ledger(cfg)  # an install from before the store remembered its ledger
+    remove_leftovers(cfg)
+    print(f"{cfg.data_dir} is already initialised with these settings; nothing to do.")
+    return 0
 
 
 def _ensure_pdf_renderer(*, reexec: bool) -> None:
@@ -247,23 +364,50 @@ def _run(cfg: ServerConfig, args: argparse.Namespace) -> int:
     if args.cmd == "serve":
         import uvicorn
 
-        from .app import create_app
+        from .app import create_app, startup_problems
 
+        # Refuse to start on anything `bpcd init --check` reports for these files (the same list, the same
+        # loaders), before the lock is taken or any file is created.
+        problems = startup_problems(cfg)
+        if problems:
+            raise CliError(f"{cfg.data_dir}: cannot start: " + "; ".join(problems))
         # The sign-in throttle counts failures per client address, so behind a reverse proxy the real
         # address must come from the proxy, and only from it: anyone else could forge the header.
         uvicorn.run(create_app(cfg), host=args.host, port=args.port, workers=1,
                     proxy_headers=bool(args.trusted_proxy), forwarded_allow_ips=args.trusted_proxy or None,
                     server_header=False)
         return 0
+    from .app import directory_problems
+
+    problems = directory_problems(cfg)  # the check serve and init --check run, before anything is opened
+    if problems:
+        raise CliError(f"{cfg.data_dir}: " + "; ".join(problems))
     if args.cmd == "controls" and args.sub == "export":
         _export_controls(cfg, Path(args.directory))
         return 0
+    if not os.path.lexists(cfg.store_db):
+        # init made the store with the first admin, so on an initialised data directory a missing store is a
+        # lost one (users, tokens, the ledger it remembers): refused as serve refuses it, never recreated.
+        raise CliError(f"{cfg.store_db} is missing (bpcd init creates it with the first admin); restore it "
+                       "from a backup")
     store = Store(cfg.store_db)
     if args.cmd == "project" and args.sub == "ci-policy":
         _ci_policy(store, args)
     elif args.cmd == "project":
-        store.add_project(args.id, args.name, args.repo)
-        print(f"Added project {args.id}")
+        existing = store.project(args.id) if args.exist_ok else None
+        if existing is not None:
+            differ = [k for k, v in (("name", args.name), ("repos", sorted(args.repo))) if existing[k] != v]
+            if differ:
+                raise CliError(f"project {args.id!r} exists with another {' and '.join(differ)}")
+            print(f"Project {args.id} exists already; unchanged")
+        else:
+            store.add_project(args.id, args.name, args.repo)
+            print(f"Added project {args.id}")
+    elif args.cmd == "token" and args.sub == "register":
+        token = read_token_file(args.token_file, prefix=INGEST_TOKEN_PREFIX)
+        added = store.register_ingest_token(args.project, args.label, token)
+        print(f"{'Registered' if added else 'Already registered:'} the ingest token in {args.token_file} "
+              f"for project {args.project}")
     elif args.cmd == "token":
         token = store.mint_ingest_token(args.project, args.label)
         print("Ingest token (shown once; store it in your secrets manager):")
@@ -376,7 +520,10 @@ def _sampling(svc, args: argparse.Namespace) -> None:  # type: ignore[no-untyped
         body = json.dumps({"project": args.project, "control": control.id, "period_start": args.start,
                            "period_end": args.end, "items": items}, indent=2, sort_keys=True) + "\n"
         if args.out:
-            Path(args.out).write_text(body)
+            from ..core.signing import open_private_output
+
+            with os.fdopen(open_private_output(args.out), "w", encoding="utf-8") as fh:  # 0600: it lists records
+                fh.write(body)
             print(f"{len(items)} items written to {args.out}")
         else:
             print(body, end="")

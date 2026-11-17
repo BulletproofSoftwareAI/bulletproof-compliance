@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import tarfile
 from dataclasses import dataclass, field
@@ -38,6 +39,7 @@ from typing import Any
 
 from .canonical import canonical_bytes
 from .ledger import Ledger
+from .signing import open_private_output
 from .record import PROJECT_RE, matches
 from .timefmt import utc_now
 
@@ -123,9 +125,9 @@ def export_bundle(
         if include_payloads:
             for r in recs:
                 if r["payload_ref"]:
-                    path = ledger.blob_path(p, r["payload_ref"])
-                    if path.exists():
-                        files[f"blobs/{p}/{r['payload_ref']}"] = path.read_bytes()
+                    blob = ledger.read_blob(p, r["payload_ref"])  # never through a link; None when erased
+                    if blob is not None:
+                        files[f"blobs/{p}/{r['payload_ref']}"] = blob
         if docs_dir is not None:
             for r in recs:
                 located = document_files(r["attrs"]) if r["type"] == ISSUED_TYPE else None
@@ -144,19 +146,26 @@ def export_bundle(
     for size, token in sorted((timestamps or {}).items()):
         files[f"timestamps/global-{int(size)}.tsr"] = token
 
+    # The bundle holds payloads and documents: its files are 0600 and the directories it creates 0700, whatever
+    # the umask (the operator shares it deliberately). The parents of `dest` are the operator's.
     if dest.suffix == ".tar":
         dest.parent.mkdir(parents=True, exist_ok=True)
-        with tarfile.open(dest, "w") as tar:
+        with os.fdopen(open_private_output(dest), "wb") as fh, tarfile.open(fileobj=fh, mode="w") as tar:
             for name, data in sorted(files.items()):
                 info = tarfile.TarInfo(name)
                 info.size = len(data)
                 info.mode = 0o444
                 tar.addfile(info, io.BytesIO(data))
     else:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.mkdir(mode=0o700, exist_ok=True)
         for name, data in files.items():
-            out = dest / name
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(data)
+            out = dest
+            for part in Path(name).parent.parts:  # one level at a time, so each gets 0700 (mkdir(parents) would not)
+                out = out / part
+                out.mkdir(mode=0o700, exist_ok=True)
+            with os.fdopen(open_private_output(dest / name), "wb") as fh:
+                fh.write(data)
     return dest
 
 

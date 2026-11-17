@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 from collections.abc import Callable
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
@@ -23,7 +24,7 @@ from ..controls.engine import ORG_PROJECT, ControlSet
 from ..controls.frameworks import FRAMEWORKS
 from ..core.canonical import canonical_bytes
 from ..core.ledger import Ledger
-from ..core.signing import Signer, dsse_sign
+from ..core.signing import Signer, directory_problem, dsse_sign, ensure_directories, ensure_directory
 from ..server.trust import CREDENTIALS, authorise
 from . import changepack, cisa, conformance, provenance
 from .base import OSCAL_VERSION, SELF_ASSESSMENT, CheckpointRef, DocumentError, json_bytes
@@ -83,9 +84,29 @@ def output_path(docs_dir: Path, project: str, attrs: dict[str, Any], name: str) 
     return docs_dir / project / attrs["doc_type"] / attrs["doc_id"] / filename
 
 
+def stored_output(docs_dir: Path, project: str, attrs: dict[str, Any], name: str) -> Path | None:
+    """The stored output file (output_path), or None unless every directory from docs_dir down to it passes
+    the directory rule (signing.directory_problem) and the file itself is a regular file, judged with lstat:
+    a link planted in its place is never served."""
+    base = Path(docs_dir)
+    path = output_path(base, project, attrs, name)
+    parts = path.parent.relative_to(base).parts
+    for depth in range(len(parts) + 1):  # docs_dir itself, then each level down to the document's directory
+        directory = base.joinpath(*parts[:depth])
+        if directory_problem(directory) or not directory.is_dir():
+            return None
+    try:
+        return path if stat.S_ISREG(os.lstat(path).st_mode) else None
+    except FileNotFoundError:
+        return None
+
+
 def _write_once(path: Path, data: bytes) -> None:
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o444)
+    """A new file (O_EXCL: never through a link, never over a file), read only and owner only whatever the
+    umask: a document can hold what the evidence holds."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400)
     with os.fdopen(fd, "wb") as fh:
+        os.fchmod(fh.fileno(), 0o400)
         fh.write(data)
 
 
@@ -171,7 +192,11 @@ def issue_document(
         raise DocumentError(f"record_attrs may not replace {sorted(set(extra) & set(attrs))}")
     attrs.update(extra)
     directory = output_path(docs_dir, project, attrs, "manifest").parent
-    directory.mkdir(parents=True, exist_ok=True, mode=0o750)
+    # Every level from docs_dir down is a real directory of bpcd's user that only it can write, created
+    # without following a link: a planted link would put the documents (and later reads) elsewhere.
+    Path(docs_dir).parent.mkdir(parents=True, exist_ok=True)
+    ensure_directory(docs_dir, mode=0o700)
+    ensure_directories(docs_dir, *directory.relative_to(docs_dir).parts, mode=0o700)
     files: dict[str, Path] = {}
     for name, data in outputs.items():
         files[name] = output_path(docs_dir, project, attrs, name)

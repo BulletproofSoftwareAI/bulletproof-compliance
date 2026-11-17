@@ -21,10 +21,12 @@ Guarantees, and how each is enforced:
 from __future__ import annotations
 
 import base64
+import errno
 import hashlib
 import json
 import os
 import sqlite3
+import stat
 import threading
 import uuid
 from collections.abc import Iterator
@@ -53,10 +55,15 @@ from .record import (
 )
 from .signing import (
     Signer,
+    UnsafeDirectoryError,
     b64url,
     b64url_decode,
+    create_private_database,
+    database_link_problem,
     dsse_sign,
     kid_for,
+    directory_problem,
+    ensure_directory,
     revocation_statement,
     rotation_statement,
 )
@@ -148,7 +155,11 @@ class CheckpointResult:
 
 
 class Ledger:
-    def __init__(self, db_path: Path | str, blob_dir: Path | str, *, signer: Signer, origin: str) -> None:
+    def __init__(self, db_path: Path | str, blob_dir: Path | str, *, signer: Signer, origin: str,
+                 established: dict[str, str] | None = None) -> None:
+        """`established` is the identity (ledger_identity) of the ledger this place is known to have had
+        already, or None when none is known. With it, only that ledger is opened: a missing or empty
+        database is refused instead of initialised, and so is another ledger (_established_problem)."""
         if not origin or any(c.isspace() for c in origin):
             raise LedgerError("origin must be a non-empty string without whitespace")
         self.db_path = Path(db_path)
@@ -157,8 +168,26 @@ class Ledger:
         self._signer = signer
         self._lock = threading.RLock()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.blob_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.blob_dir.parent.mkdir(parents=True, exist_ok=True)
+        try:  # payloads are never written through a linked or shared directory
+            ensure_directory(self.blob_dir, mode=0o700)
+        except UnsafeDirectoryError as exc:
+            raise LedgerError(f"refusing the blob directory: {exc}") from None
+        problem = database_link_problem(self.db_path)  # every command comes through here
+        if problem:
+            raise LedgerError(f"refusing the ledger: {problem}")
+        if established is not None and not self.db_path.exists():  # refused before anything is created
+            raise LedgerError(_established_problem(self.db_path, None, established))
+        create_private_database(self.db_path)  # 0600 whatever the umask; SQLite gives its sidecars that mode
         self._con = sqlite3.connect(self.db_path, isolation_level=None, check_same_thread=False, timeout=30)
+        if established is not None:
+            # Before anything is written (switching an empty file to WAL writes its first page). Read through
+            # this connection, not `immutable`: a ledger still in its write-ahead log is there.
+            tables = self._con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'")
+            problem = _established_problem(self.db_path, self.meta() if tables.fetchall() else None, established)
+            if problem:
+                self._con.close()  # the refused database is left as it was found
+                raise LedgerError(problem)
         self._con.execute("PRAGMA journal_mode=WAL")
         self._con.execute("PRAGMA synchronous=FULL")
         self._con.execute("PRAGMA busy_timeout=30000")
@@ -199,24 +228,22 @@ class Ledger:
                 ("anchor_not_before", now),
             ):
                 self._con.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (k, v))
-        elif meta.get("origin") != self.origin:
-            raise LedgerError(f"ledger origin is {meta.get('origin')!r}, not {self.origin!r}")
+        elif problem := _origin_problem(meta, self.origin):
+            raise LedgerError(problem)
 
     def _check_signer_is_current(self) -> None:
-        expected = self.current_kid()
-        if expected != self._signer.kid:
-            raise LedgerError(f"signer {self._signer.kid} is not the ledger's current key {expected}")
+        problem = _signer_problem(self.current_kid(), self._signer.kid)
+        if problem:
+            raise LedgerError(problem)
 
     def meta(self) -> dict[str, str]:
         return dict(self._con.execute("SELECT key, value FROM meta").fetchall())
 
+    def identity(self) -> dict[str, str]:
+        return ledger_identity(self.meta())
+
     def current_kid(self) -> str:
-        current = kid_for(b64url_decode(self.meta()["anchor_public_key"]))
-        for env in self.key_events():
-            stmt = json.loads(_dsse_payload(env))
-            if "new_kid" in stmt:
-                current = stmt["new_kid"]
-        return current
+        return _current_kid(self.meta(), self.key_events())
 
     # ── appends ──────────────────────────────────────────────────────────────
 
@@ -383,7 +410,7 @@ class Ledger:
         if (payload is None) != (rec["payload_ref"] is None):
             return False
         if payload is not None:
-            blob = self._read_blob(rec["project"], rec["payload_ref"])
+            blob = self.read_blob(rec["project"], rec["payload_ref"])
             if blob is None:  # erased: the original can no longer be compared
                 return False
             return payload_commit(blob[:SALT_BYTES], payload) == rec["payload_commit"]
@@ -430,26 +457,55 @@ class Ledger:
             raise LedgerError("invalid blob reference")
         return self.blob_dir / project / ref
 
+    def _project_blob_dir(self, project: str, *, create: bool) -> Path:
+        """blobs/<project>, created if asked, and refused unless it is a real directory of bpcd's user that
+        only that user can write (blobs/ itself was checked when the ledger opened)."""
+        path = self.blob_dir / project
+        try:
+            if create:
+                return ensure_directory(path, mode=0o700)
+            problem = directory_problem(path)
+            if problem:
+                raise UnsafeDirectoryError(problem)
+        except UnsafeDirectoryError as exc:
+            raise LedgerError(f"refusing the blob directory of {project}: {exc}") from None
+        return path
+
     def _write_blob(self, project: str, ref: str, data: bytes) -> Path:
         path = self.blob_path(project, ref)
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        self._project_blob_dir(project, create=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)  # O_EXCL: never through a link
         try:
             with os.fdopen(fd, "wb") as fh:
                 fh.write(data)
                 fh.flush()
                 os.fsync(fh.fileno())
+                os.fchmod(fh.fileno(), 0o400)  # read only and owner only, on what was written, never by name
         except BaseException:
             _unlink(path)
             raise
-        os.chmod(path, 0o444)
         return path
 
-    def _read_blob(self, project: str, ref: str) -> bytes | None:
+    def read_blob(self, project: str, ref: str) -> bytes | None:
+        """A stored blob (salt and payload) as it is on disk, or None if there is none. Opened once, without
+        following a link and without blocking, and refused unless it is a regular file in a project
+        directory that passes the directory rule: a planted link is never read, exported or served."""
+        path = self.blob_path(project, ref)
+        self._project_blob_dir(project, create=False)
         try:
-            return self.blob_path(project, ref).read_bytes()
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
         except FileNotFoundError:
             return None
+        except OSError as exc:
+            what = "a symbolic link" if exc.errno == errno.ELOOP else (exc.strerror or type(exc).__name__)
+            raise LedgerError(f"refusing the blob {path}: {what}") from None
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise LedgerError(f"refusing the blob {path}: not a regular file")
+            with os.fdopen(fd, "rb", closefd=False) as fh:
+                return fh.read()
+        finally:
+            os.close(fd)
 
     def read_payload(self, project: str, seq: int) -> bytes | None:
         """The payload bytes, or None if the record has none or it was erased. Raises if tampered."""
@@ -458,7 +514,7 @@ class Ledger:
             raise LedgerError(f"no record {project}#{seq}")
         if rec["payload_ref"] is None:
             return None
-        blob = self._read_blob(project, rec["payload_ref"])
+        blob = self.read_blob(project, rec["payload_ref"])
         if blob is None:
             return None
         if payload_commit(blob[:SALT_BYTES], blob[SALT_BYTES:]) != rec["payload_commit"]:
@@ -565,7 +621,8 @@ class Ledger:
         result, rec = self._in_tx(run)
         # Record first, then delete: a crash in between leaves a recorded erasure
         # with a leftover blob (retried here on the next call), never a silently
-        # missing payload.
+        # missing payload. Never through a linked blob directory: that would delete someone else's file.
+        self._project_blob_dir(project, create=False)
         _unlink(self.blob_path(project, rec["payload_ref"]))
         return result
 
@@ -700,6 +757,99 @@ class Ledger:
 
 def _dsse_payload(env: dict[str, Any]) -> bytes:
     return base64.b64decode(env["payload"])
+
+
+def _origin_problem(meta: dict[str, str], origin: str) -> str | None:
+    return None if meta.get("origin") == origin else f"ledger origin is {meta.get('origin')!r}, not {origin!r}"
+
+
+def _signer_problem(current_kid: str, signer_kid: str) -> str | None:
+    return None if current_kid == signer_kid else f"signer {signer_kid} is not the ledger's current key {current_kid}"
+
+
+def _current_kid(meta: dict[str, str], key_events: list[dict[str, Any]]) -> str:
+    current = kid_for(b64url_decode(meta["anchor_public_key"]))
+    for env in key_events:
+        stmt = json.loads(_dsse_payload(env))
+        if "new_kid" in stmt:
+            current = stmt["new_kid"]
+    return current
+
+
+# What tells one ledger from another made for the same origin with the same key: the anchor key and the
+# moment the ledger was created (to the microsecond), both written once into the append-only meta table.
+# A backup of the same ledger, of any age, has the same identity.
+IDENTITY_KEYS = ("anchor_public_key", "anchor_not_before")
+
+
+def ledger_identity(meta: dict[str, str]) -> dict[str, str]:
+    return {key: meta[key] for key in IDENTITY_KEYS}
+
+
+def _established_problem(db_path: Path | str, meta: dict[str, str] | None,
+                         established: dict[str, str] | None) -> str | None:
+    """Why the ledger at `db_path` (its meta rows; None or empty when it is missing or has none) is not
+    the one `established` names, or None. With nothing established, nothing is wrong: the first open
+    creates the ledger. Ledger and ledger_file_problem both use this, with these fixed messages."""
+    if established is None:
+        return None
+    path = Path(db_path)
+    since = established.get("anchor_not_before")
+    way_out = (f"restore {path.name} from a backup, or, to start over on purpose with no history, remove the "
+               f"whole data directory {path.parent} and run bpcd init again")
+    if not meta:
+        return (f"{path} is missing or empty, but this data directory has had a ledger since {since}: bpcd "
+                f"does not start a new ledger in its place; {way_out}")
+    if any(meta.get(key) != established.get(key) for key in IDENTITY_KEYS):
+        return (f"{path} is not the ledger this data directory established ({since}): it was created "
+                f"{meta.get('anchor_not_before')}; {way_out}")
+    return None
+
+
+def stored_ledger_identity(db_path: Path | str) -> dict[str, str] | None:
+    """The identity of the ledger in the database file, or None if there is no file or no ledger in it. Read
+    only (`immutable`), like ledger_file_problem, which the caller has run: a write-ahead log with changes
+    was refused there. A database whose name or sidecar is not a plain file is not opened."""
+    if database_link_problem(db_path) or not Path(db_path).is_file():
+        return None
+    con = sqlite3.connect(f"file:{db_path}?mode=ro&immutable=1", uri=True)
+    try:
+        if not con.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'meta'").fetchall():
+            return None
+        meta = dict(con.execute("SELECT key, value FROM meta").fetchall())
+        return ledger_identity(meta) if meta else None
+    except (sqlite3.Error, KeyError):
+        return None
+    finally:
+        con.close()
+
+
+def ledger_file_problem(db_path: Path | str, *, origin: str, signer_kid: str | None,
+                        established: dict[str, str] | None = None) -> str | None:
+    """What Ledger(db_path, ..., origin=origin, established=established) would refuse in the ledger
+    database, or None. Read only: opened `immutable` (no -wal/-shm file is created). The established-ledger,
+    origin and current-key checks are the ones Ledger runs when it opens (_established_problem,
+    _origin_problem, _signer_problem). A database that is missing or has no tables is one Ledger
+    initialises, so nothing is wrong with it unless a ledger was established here already. `signer_kid`
+    None skips the key check (no key to compare)."""
+    if not Path(db_path).exists():
+        return _established_problem(db_path, None, established)
+    con = sqlite3.connect(f"file:{db_path}?mode=ro&immutable=1", uri=True)
+    try:
+        if not con.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall():
+            return _established_problem(db_path, None, established)
+        meta = dict(con.execute("SELECT key, value FROM meta").fetchall())
+        events = [json.loads(r[0]) for r in con.execute("SELECT envelope FROM key_events ORDER BY id")]
+        if not meta:
+            return _established_problem(db_path, None, established)
+        problem = _established_problem(db_path, meta, established) or _origin_problem(meta, origin)
+        if problem is None and signer_kid is not None:
+            problem = _signer_problem(_current_kid(meta, events), signer_kid)
+        return problem
+    except (sqlite3.Error, ValueError, KeyError) as exc:
+        return f"the ledger database {db_path} cannot be read ({type(exc).__name__}: {exc})"
+    finally:
+        con.close()
 
 
 def _unlink(path: Path) -> None:

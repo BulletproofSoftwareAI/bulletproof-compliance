@@ -7,11 +7,14 @@ the deployment fills from your secret manager).
 
 from __future__ import annotations
 
+import errno
 import json
 import os
+import stat
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
+from ..core.signing import replace_file
 from ..core.urls import is_secure_server_url
 
 CONFIG_NAME = "bpcd.json"
@@ -51,9 +54,17 @@ class ServerConfig:
     retention_interval_s: int = 86400
     # Internal controls (JSON, see src/bpc/controls/controls.json); "" uses the packaged default set.
     controls_file: str = ""
+    # A file holding the bpcr_ token that may read GET /v1/summary and nothing else; "" turns it off.
+    # Read when the server starts; only its SHA-256 is kept in memory.
+    summary_token_file: str = ""
+    # GET /v1/summary is computed at most once per this many seconds and by one request at a time;
+    # 0 computes it on every request (still one at a time).
+    summary_cache_seconds: int = 30
 
     def __post_init__(self) -> None:
-        self.data_dir = Path(self.data_dir)
+        # Resolved once, here: the data directory may be a link the operator set up (to a volume, say), and
+        # from now on its target is the root. Nothing beneath it may be a link (app.directory_problems).
+        self.data_dir = Path(os.path.realpath(self.data_dir))
         if not self.oidc_audience:
             self.oidc_audience = self.public_url
         if not is_secure_server_url(self.public_url):
@@ -102,22 +113,56 @@ class ServerConfig:
 
     # ── persistence ──────────────────────────────────────────────────────────
 
+    def settings(self) -> dict[str, object]:
+        """Every setting as bpcd.json holds it."""
+        return {k: v for k, v in asdict(self).items() if k != "data_dir"}
+
     def save(self) -> Path:
+        """Write bpcd.json atomically: a crash leaves the old file or the new one, never half of one."""
         self.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        body = {k: v for k, v in asdict(self).items() if k != "data_dir"}
         path = self.data_dir / CONFIG_NAME
-        path.write_text(json.dumps(body, indent=2, sort_keys=True) + "\n")
+        replace_file(path, (json.dumps(self.settings(), indent=2, sort_keys=True) + "\n").encode("utf-8"), mode=0o644)
         return path
 
     @classmethod
     def load(cls, data_dir: Path | str) -> ServerConfig:
         path = Path(data_dir) / CONFIG_NAME
-        try:
-            body = json.loads(path.read_text())
-        except FileNotFoundError as exc:
-            raise ConfigError(f"no {CONFIG_NAME} in {data_dir}; run `bpcd init` first") from exc
+        body = json.loads(_read_settings(path, data_dir))
         known = {f.name for f in fields(cls)} - {"data_dir"}
         unknown = set(body) - known
         if unknown:
             raise ConfigError(f"unknown settings in {path}: {sorted(unknown)}")
         return cls(data_dir=Path(data_dir), **body)
+
+
+MAX_CONFIG = 1024 * 1024  # bpcd.json is about 1 KiB
+
+
+def _read_settings(path: Path, data_dir: Path | str) -> str:
+    """bpcd.json's text, read through one descriptor opened without following a link (save() replaces the
+    name: a link would make the settings live in someone else's file) and without blocking (a FIFO), and
+    only if that descriptor is a regular file: a directory, FIFO or socket there is refused, naming it."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except FileNotFoundError:
+        raise ConfigError(f"no {CONFIG_NAME} in {data_dir}; run `bpcd init` first") from None
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ConfigError(f"{path} is a symbolic link; give the file itself") from None
+        raise ConfigError(f"cannot read {path}: {exc.strerror or type(exc).__name__}") from None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ConfigError(f"{path} is not a regular file (a directory, FIFO or another entry); "
+                              f"restore {CONFIG_NAME} from a backup")
+        with os.fdopen(fd, "rb", closefd=False) as fh:
+            raw = fh.read(MAX_CONFIG + 1)
+    except OSError as exc:
+        raise ConfigError(f"cannot read {path}: {exc.strerror or type(exc).__name__}") from None
+    finally:
+        os.close(fd)
+    if len(raw) > MAX_CONFIG:
+        raise ConfigError(f"{path} is over {MAX_CONFIG} bytes")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ConfigError(f"{path} is not UTF-8 text") from None

@@ -9,7 +9,9 @@ it.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+import stat
 import threading
 import uuid
 from dataclasses import dataclass
@@ -17,8 +19,9 @@ from pathlib import Path
 from typing import Any
 
 from ..core.record import PROJECT_RE, matches
+from ..core.signing import create_private_database, database_link_problem
 from ..core.timefmt import utc_now
-from .auth import hash_token, mint_token
+from .auth import INGEST_TOKEN_PREFIX, hash_token, is_token, mint_token
 
 ROLES = frozenset({"admin", "compliance_officer", "authorised_official", "auditor", "developer"})
 MAX_CI_PATTERN = 300
@@ -55,11 +58,76 @@ _SCHEMA = [
         size INTEGER PRIMARY KEY, root TEXT NOT NULL, token BLOB NOT NULL, gen_time TEXT NOT NULL,
         tsa TEXT NOT NULL, stored_ts TEXT NOT NULL
     )""",
+    # The ledger this data directory established (ledger.ledger_identity), one row, written once, right
+    # after that ledger exists. With it, a missing, empty or other ledger is refused, never replaced by a
+    # new one. It is kept here, not beside the ledger: whoever removes ledger.sqlite does not remove this.
+    """CREATE TABLE IF NOT EXISTS ledger_established (
+        id INTEGER PRIMARY KEY CHECK (id = 1), anchor_public_key TEXT NOT NULL, anchor_not_before TEXT NOT NULL,
+        recorded_ts TEXT NOT NULL
+    )""",
 ]
 
 
 class StoreError(ValueError):
     pass
+
+
+def database_entry_problem(path: Path | str) -> str | None:
+    """Why a database file (or its -wal/-shm) cannot be read safely without writing, or None.
+
+    SQLite writes through a symbolic link and onto whatever the name holds, so a link or a non-regular
+    entry at the database name or its -wal/-shm is refused. A non-empty -wal holds committed changes that
+    are not in the database file yet: no connection can read them without writing (a read-only connection
+    updates the -shm index), so a reader that must write nothing refuses rather than judge stale data.
+    Stopping bpcd serve (it checkpoints on exit) or rerunning the unattended init settles it."""
+    path = Path(path)
+    problem = database_link_problem(path)
+    if problem:
+        return problem
+    wal = path.with_name(path.name + "-wal")
+    if wal.exists() and wal.stat().st_size > 0:
+        return (f"{wal} holds changes not yet in {path.name} (bpcd is running, or stopped without a "
+                "checkpoint); stop bpcd serve, or rerun the unattended init, and check again")
+    return None
+
+
+def store_file_problem(path: Path | str) -> str | None:
+    """Why an initialised data directory's store cannot be opened, or None. Read only (`immutable`: no
+    -wal/-shm file is created). `bpcd init` creates the store with the first admin, so a missing store on
+    an initialised data directory means every user, token and gate is gone: refused, not recreated."""
+    path = Path(path)
+    problem = database_entry_problem(path)
+    if problem:
+        return problem
+    if not path.exists():
+        return f"{path} is missing (bpcd init creates it with the first admin); restore it from a backup"
+    con = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
+    try:
+        con.execute("SELECT name FROM sqlite_master").fetchall()
+    except sqlite3.Error as exc:
+        return f"{path} is not a readable SQLite database ({exc})"
+    finally:
+        con.close()
+    return None
+
+
+def established_ledger_recorded(path: Path | str) -> dict[str, str] | None:
+    """The ledger the store remembers this data directory established (Store.established_ledger), or None.
+    Read only (`immutable`), for the startup check, which has run store_file_problem first: a store from
+    before the table existed remembers none. A store whose name or sidecar is not a plain file is not
+    opened (StoreError, as Store itself)."""
+    problem = database_link_problem(path)
+    if problem:
+        raise StoreError(f"refusing the store: {problem}")
+    con = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
+    try:
+        if not con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ledger_established'"
+                           ).fetchall():
+            return None
+        row = con.execute("SELECT anchor_public_key, anchor_not_before FROM ledger_established").fetchone()
+    finally:
+        con.close()
+    return None if row is None else {"anchor_public_key": row[0], "anchor_not_before": row[1]}
 
 
 @dataclass(frozen=True)
@@ -74,6 +142,12 @@ class User:
 
 class Store:
     def __init__(self, path: Path | str) -> None:
+        # It holds password hashes and TOTP secrets: a new store is created 0600 whatever the umask, and
+        # SQLite gives its -wal, -shm and -journal the same mode whenever it creates them.
+        problem = database_link_problem(path)  # every command comes through here: a link is never followed
+        if problem:
+            raise StoreError(f"refusing the store: {problem}")
+        create_private_database(path)
         self._con = sqlite3.connect(path, isolation_level=None, check_same_thread=False, timeout=30)
         self._con.row_factory = sqlite3.Row
         self._con.execute("PRAGMA journal_mode=WAL")
@@ -84,6 +158,29 @@ class Store:
         # Added after the first release: the per-project CI trust policy (see oidc.policy_problem).
         if "ci_policy" not in {r["name"] for r in self._con.execute("PRAGMA table_info(projects)")}:
             self._con.execute("ALTER TABLE projects ADD COLUMN ci_policy TEXT NOT NULL DEFAULT '{}'")
+
+    def checkpoint_wal(self) -> None:
+        """Move everything in the write-ahead log into the database file (for readers that cannot use it)."""
+        with self._lock:
+            self._con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+    def close(self) -> None:
+        self._con.close()
+
+    # ── the ledger this data directory established ──────────────────────────
+
+    def established_ledger(self) -> dict[str, str] | None:
+        rows = self._q("SELECT anchor_public_key, anchor_not_before FROM ledger_established")
+        return {"anchor_public_key": rows[0][0], "anchor_not_before": rows[0][1]} if rows else None
+
+    def establish_ledger(self, identity: dict[str, str]) -> bool:
+        """Remember the ledger, once: True if this call recorded it, False if one is remembered already
+        (it is never replaced). Call it only after that ledger exists."""
+        with self._lock:
+            cur = self._con.execute(
+                "INSERT OR IGNORE INTO ledger_established (id, anchor_public_key, anchor_not_before, recorded_ts) "
+                "VALUES (1, ?, ?, ?)", (identity["anchor_public_key"], identity["anchor_not_before"], utc_now()))
+            return cur.rowcount == 1
 
     def _q(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
         with self._lock:
@@ -167,6 +264,29 @@ class Store:
         self._q("INSERT INTO ingest_tokens (token_hash, project, label, created_ts) VALUES (?, ?, ?, ?)",
                 (hash_token(token), project_id, label, utc_now()))
         return token
+
+    def register_ingest_token(self, project_id: str, label: str, token: str) -> bool:
+        """Register a token minted elsewhere (`bpcd token generate`); only its hash is kept.
+
+        True if it was added, False if it is already registered for this project. A token registered for
+        another project, or revoked, is refused: registering never moves or revives a token.
+        """
+        if not is_token(token, INGEST_TOKEN_PREFIX):
+            raise StoreError(f"not an ingest token: expected {INGEST_TOKEN_PREFIX}_ and 43 base64url characters")
+        with self._lock:
+            if self.project(project_id) is None:
+                raise StoreError(f"no project {project_id!r}")
+            rows = self._con.execute("SELECT project, revoked_ts FROM ingest_tokens WHERE token_hash = ?",
+                                     (hash_token(token),)).fetchall()
+            if rows and rows[0]["project"] != project_id:
+                raise StoreError("this ingest token is already registered for another project")
+            if rows and rows[0]["revoked_ts"] is not None:
+                raise StoreError("this ingest token was revoked; generate a new one")
+            if rows:
+                return False
+            self._con.execute("INSERT INTO ingest_tokens (token_hash, project, label, created_ts) VALUES (?, ?, ?, ?)",
+                              (hash_token(token), project_id, label, utc_now()))
+            return True
 
     def project_for_ingest_token(self, token: str) -> str | None:
         rows = self._q("SELECT project FROM ingest_tokens WHERE token_hash = ? AND revoked_ts IS NULL",

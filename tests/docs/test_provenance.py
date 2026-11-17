@@ -158,7 +158,7 @@ def test_outputs_are_write_once(ledger, signer, seal, tmp_path):
     populate(ledger)
     doc = issue(ledger, signer, seal, tmp_path)
     for path in doc.files.values():
-        assert path.stat().st_mode & 0o777 == 0o444
+        assert path.stat().st_mode & 0o777 == 0o400  # read only, owner only
 
 
 def test_cited_evidence_goes_under_legal_hold_and_survives_erasure(ledger, signer, seal, tmp_path):

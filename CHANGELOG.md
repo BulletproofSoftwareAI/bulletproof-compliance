@@ -3,6 +3,251 @@
 All notable changes to bulletproof-compliance. Versions follow [PEP 440](https://peps.python.org/pep-0440/)
 (`pyproject.toml` is the version source).
 
+## Unreleased
+
+Running bpcd inside a container platform that sets it up without a terminal, may kill the setup at
+any point, has no internet access and shows bpcd on a dashboard. Every addition is opt-in: a
+deployment that uses none of the new flags or settings behaves as before.
+
+### Added
+
+- **`bpcd init` from files.** `--admin-password-file FILE` and `--totp-secret-file FILE` (always
+  together) take the admin password and authenticator secret from files, so init asks the terminal
+  nothing and prints no secret. The password file is one UTF-8 line (one trailing newline is
+  removed), at least 12 characters. The TOTP file is the raw secret encoded on one line, 16 to 64
+  bytes decoded: `--totp-secret-encoding base32` (the default, as in an `otpauth://` URI,
+  case-insensitive, `=` optional) or `base64url` (unpadded). Errors name the file, never its content.
+  Every secret file (password, TOTP, ingest token, summary token) is opened once with `O_NOFOLLOW`
+  (a symbolic link is refused), checked on that descriptor (a regular file, at most 4096 bytes) and
+  refused if its mode gives others any access or the group write (`mode & 0o027`); 0600, 0400, 0640
+  and 0440 are accepted. Ownership is not checked: a container platform's secrets belong to another
+  uid and are shared through a group. The files bpcd writes itself, in its own data directory as its
+  own uid (the ledger key, the seal key and the init record, all created 0600), go through the same
+  one-descriptor reader with the stricter rule they always had: owner only, `mode & 0o077` refused
+  (0600 and 0400 pass). Nobody shares them through a group, so nothing needs group read. Init,
+  `init --check` and `bpcd serve` (loading the ledger key, sealing a PDF) apply that one rule with the
+  same message, so `--check` never passes a key the server then refuses.
+- **`bpcd init` finishes an interrupted setup.** Init runs in steps (settings, ledger key, seal,
+  admin, finish); a rerun after a kill at any point completes the setup. Keys, the seal certificate,
+  the init record and `bpcd.json` are written to a new temporary file with an unpredictable name
+  (`tempfile.mkstemp`: exclusive create, never following an existing entry), synced and then linked
+  (never overwriting) or renamed into place, so a kill leaves whole files only. The first step writes
+  the init record `bpcd.init.json` (0600, kept after the setup): the settings, the admin email, the
+  admin password's scrypt hash (the admin is created with that same hash) and a salted HMAC-SHA256
+  of the TOTP secret, never a secret. From the ledger-key step on it also carries the ledger key's
+  id, so a record from another data directory is refused. A rerun with other settings or another
+  password or TOTP file is refused naming the setting. A fresh record is written only on an empty
+  data directory (the lock file, an empty `keys/` and bpcd's own temporary files, regular files named
+  `.<file>.<8 random characters>.partial`, at most): a missing, unreadable
+  or foreign record next to anything else is refused, naming the record and the recovery (restore
+  `bpcd.init.json` from a backup of the data directory, or remove the data directory and start
+  over). `bpcd.json` is still written last. An interrupted interactive setup is
+  finished by typing the admin password again (the enrolled authenticator is kept); before any admin
+  exists, a new interactive enrolment replaces the recorded verifiers. Whether the admin exists is
+  read through a read-only connection that sees SQLite's write-ahead log, so a run killed after the
+  admin row committed and before it reached the database file resumes too; the admin step moves the
+  row into the database file whenever it finds or creates it.
+- **Unattended reruns are no-ops.** With the two files, init on a finished setup exits 0 and changes
+  nothing when origin, org, public URL, admin email and both credential files match the init record
+  (and `tsa_url` and `summary_token_file`, when their flags are given). Any other value exits 1 naming
+  the settings. The files are compared with the init record, not the admin's current account, so a
+  password changed later does not make the unchanged command fail.
+- **`bpcd init --check`** writes nothing and exits 0 only when the setup is finished: `bpcd.json`
+  loads, the ledger key (loaded through one `O_NOFOLLOW` descriptor, never created) and the seal key
+  (read the same way) and certificate are present, private and match, the summary token file and the
+  controls file (when set) load, the ledger database has this origin and key (and, after the first
+  start, is the ledger the data directory established; see below), the store is there, an
+  enabled admin exists, and the init record is there, private, well formed and bound to this ledger
+  key (without it the unattended init cannot be repeated). Everything but the admin and the init
+  record is the startup check `bpcd serve` itself runs before it listens, with the same loaders, so
+  --check passes exactly when serve can start. It opens the store
+  `immutable`, so it creates no SQLite `-shm`/`-wal` file and works on a read-only data directory.
+  Otherwise it lists what is missing and exits 1.
+- **`bpcd init --no-timestamping`** writes `tsa_url: ""` (which already turned RFC 3161 timestamps
+  off): the checkpoint job then makes no outbound request and logs nothing.
+- **Ingest tokens from files.** `bpcd token generate --out FILE [--kind ingest|summary]
+  [--if-missing]` writes one new token (no newline) to a new 0600 file and prints none; it needs no
+  data directory and never overwrites (`--if-missing` keeps a file that already holds a valid token).
+  `bpcd token register PROJECT --label LABEL --token-file FILE` registers a `bpci_` token from a
+  file; bpcd keeps only its SHA-256 hash, as for tokens it mints. A rerun is a no-op; a token
+  registered for another project, or revoked, is refused; a file not holding `bpci_` and 43 base64url
+  characters is refused naming the file, never the value.
+- **`bpcd project add --exist-ok`** exits 0 when the project already exists with the same name and
+  repositories, and names what differs otherwise.
+- **`GET /readyz`**, a health check that reads the ledger. It takes no credential and names no
+  project. 200: `{"ok": true, "origin", "ledger": "readable", "checkpoint": null | {"size",
+  "signature": "valid"}, "timestamping": "on" | "off"}`. 503: `{"ok": false, "ledger": "unreadable"}`
+  when the ledger cannot be read, or `"signature": "invalid"` when the newest global checkpoint does
+  not verify against the ledger's keys.
+- **A read-only summary credential and `GET /v1/summary`.** `summary_token_file` in `bpcd.json`
+  (default `""`, off; set with `bpcd init --summary-token-file FILE`) names a file holding a `bpcr_`
+  token. The server reads it at start and keeps only its hash; a missing or malformed file stops the
+  server. With `Authorization: Bearer bpcr_…`, `GET /v1/summary` returns, per project and in total,
+  the record count, the open gates and the controls by status as evaluated now (`total`,
+  `with_current_evidence` (the satisfied ones), `satisfied`, `risk_accepted`, `stale`, `failing`,
+  `no_population`). The token is compared in constant time on hashes and never logged. Every other
+  route treats it as no credential, so it can write nothing. The summary is computed at most once per
+  `summary_cache_seconds` (new setting, default 30), by one computation at a time in one worker
+  thread. No other caller waits for it, so `/readyz` and ingest stay responsive. While it runs,
+  callers get the previous result marked `"stale": true` if it is younger than 10 x
+  `summary_cache_seconds` (at least 60 s), otherwise 503 with `Retry-After: 5`; fresh results say
+  `"stale": false`. A computation running past 120 s is abandoned and the next request starts a new
+  one. With `summary_cache_seconds: 0` nothing is cached or served stale: every request computes, and
+  one that arrives during a computation gets 503 with `Retry-After: 5`.
+- `/readyz` answers 503 for any ledger read error, including one during the signature check.
+
+### Changes to existing behaviour
+
+- **A ledger lost after the first start is refused, never replaced by a new one.** The first start
+  creates `ledger.sqlite`, and `init --check` and serve accepted a missing or empty one for ever, not
+  only before that start. So after the server had recorded evidence, removing `ledger.sqlite` left
+  `--check` reporting a complete setup, and the next start, or any command that opens the ledger,
+  made a new, empty ledger at the same origin with the same key: the audit history was reset and
+  nothing said so. Right after a ledger exists, bpcd now records which one it is in `server.sqlite`
+  (table `ledger_established`, one row: the anchor key and the ledger's creation time, from its
+  append-only `meta` table). With that row, `init --check`, serve, the unattended init rerun and
+  every command that opens the ledger exit 1 on a missing `ledger.sqlite`, one with no ledger in it,
+  or another ledger (also one made for the same origin and key), and create nothing: `ledger: ... is
+  missing or empty, but this data directory has had a ledger since <time>: bpcd does not start a new
+  ledger in its place; restore ledger.sqlite from a backup, or, to start over on purpose with no
+  history, remove the whole data directory ... and run bpcd init again`. `--check` and serve share
+  the rule, as for every other file. The ledger is created first and the row written second, so a
+  start killed between the two leaves a ledger without a row, which the next run records; no kill
+  leaves a row without a ledger. The ordinary commands (`project`, `token`, `user`, and those that
+  open the ledger) also refuse a missing `server.sqlite` now, as serve and `--check` already did;
+  they used to create a new, empty store, which remembers nothing. **A fresh install** is unchanged:
+  until its first start (or first command that opens the ledger) there is no ledger and no row, and
+  `--check` passes. **Existing installs:** a data directory that already has a ledger is accepted as
+  it is. Its next start, its next command that opens the ledger, or the next unattended `bpcd init`
+  rerun adds the table to `server.sqlite` and records the ledger that is there; `init --check` never
+  writes. From then on: removing `ledger.sqlite` no longer resets bpcd (remove the whole data
+  directory and run `init` again), and a `ledger.sqlite` moved in from another data directory is
+  refused unless its `server.sqlite` comes with it. A restored backup of the same ledger, of any
+  age, is accepted. An older bpcd ignores the new table.
+- **Every command refuses a database name that is not a plain file.** `bpcd project add`, `user add`,
+  `token mint` and the other ordinary commands used to open `server.sqlite` after the directory check
+  alone; a link planted at that name was followed, and SQLite created and filled its target. The check
+  is now inside the store and the ledger themselves and also covers a `-journal` entry. The
+  unattended rerun of a finished `bpcd init`, which settles the write-ahead logs with a connection of
+  its own, runs the same check first: with a link, FIFO or directory at a database's `-journal` it
+  used to give a traceback or hang on the FIFO, and now exits 1 naming the entry.
+
+- `bpcd init` without the files no longer asks for a password and an authenticator code before
+  saying that the data directory is already initialised; it says so first.
+- `bpcd.json` is written atomically, and has the new `summary_token_file` and `summary_cache_seconds`
+  settings. An older bpcd refuses a `bpcd.json` that has them (unknown settings).
+- The ledger key and the seal are created through a temporary file and a hard link, so the data
+  directory must be on a file system that supports hard links (any local one, and Docker volumes).
+- `bpcd serve` reads the ledger key at start, and the seal key when it seals a PDF, through one
+  descriptor: a key reached through a symbolic link, or one that is not a regular file, is now
+  refused (give the file itself). The mode rule is unchanged (owner only); the message now names the
+  key, its mode and `chmod 600`, as init and `init --check` do.
+- `bpcd serve` checks its files before it listens and exits 1 naming every problem: an unreadable
+  summary token or controls file, a ledger database for another origin or key, or an unreadable
+  database now get that message instead of a traceback. On an initialised data directory, a
+  missing ledger key or store is refused instead of silently recreated: a new key would be one no
+  ledger trusts, and a new store would have no users. A broken seal key or certificate now stops
+  the server at start rather than at the first document.
+- The process lock `bpcd.lock` (serve, and now init) is opened without following a symbolic link and
+  must be a private regular file of bpcd's user with one name before anything is written to it; a
+  symlink, hard link, FIFO or foreign file there is refused naming it. Before, a symlink there made
+  bpcd truncate and overwrite its target. A symlinked `bpcd.json`, `server.sqlite` or `ledger.sqlite`
+  (or its `-wal`/`-shm`) is refused too.
+- `init --check` and serve's startup check refuse a store or ledger database whose `-wal` file is not
+  empty: those changes cannot be read without writing, so --check will not judge the older database
+  file. Stop bpcd serve (it checkpoints on exit) and check again. The unattended init on a finished
+  setup settles the log itself, under the lock, so a restart after a crash still works.
+- A `/v1/summary` computation abandoned at its caller's deadline can no longer fill the cache when
+  it finishes late; the next request starts a new one.
+- **Shutdown no longer closes the ledger under running work.** A `/v1/summary` computation abandoned
+  at its deadline, and a checkpoint, GitHub sync or retention job already running when bpcd stops,
+  kept using the ledger in a worker thread while shutdown closed its database connection, which
+  could crash the process (segmentation fault) as it stopped. Shutdown now waits up to 10 s for that
+  work, then signs the final checkpoint as before. Work still running after 10 s keeps the
+  connection: bpcd logs a warning and leaves it to the process exit instead of closing it. The ledger's
+  `-wal` may then stay non-empty, as after a crash, and the next `bpcd serve` refuses to start until
+  the unattended init is rerun to settle it.
+- **The process lock lasts as long as that work.** Leaving the lock's `with` used to release
+  `bpcd.lock` even when work was still running after the 10 s, so a replacement bpcd could start and
+  open the ledger beside the old worker. Now the lock is kept too, until the last such worker thread
+  returns (it releases the lock then) or the process exits (the OS releases it). The same holds when
+  the final checkpoint fails. The warning says so: `... the lock on .../bpcd.lock is kept until that
+  work ends (another bpcd is refused until then)`. What you see: a second `bpcd serve` started
+  meanwhile exits 1, usually with the startup check's `.../server.sqlite-wal holds changes not yet in
+  server.sqlite (bpcd is running, or stopped without a checkpoint)`, and once the logs are settled
+  with the existing `another bpcd process holds .../bpcd.lock; bpcd runs as exactly one worker`.
+  Start it again once the old process has exited. With no work running, nothing changes.
+- **The data directory may be a link; nothing beneath it may be.** bpcd resolves the data directory
+  once at start (`realpath`) and uses the target as the root, so a link to a volume path works, even
+  a dangling one that init then creates (before, that crashed init with a traceback). Every directory
+  beneath it (the root itself, `keys/`, `blobs/`, each `blobs/<project>/`, `documents/` and each
+  `documents/<project>/<type>/<id>/`) must be a real directory, checked with `lstat` and never
+  followed, owned by bpcd's user, with no group or other write bit (0700, 0750 and 0755 pass; 0770
+  and 0775 are refused; the data directory itself is stricter, see the next entry). Init (fresh and
+  resumed), `init --check`, serve and every other command
+  refuse otherwise, naming the directory. `--check` and serve report the same list. Before,
+  `mkdir(exist_ok=True)` took a planted link, so a resumed init wrote the seal key into a linked
+  `keys/`, and blobs and documents went to wherever a linked `blobs/` or `documents/` pointed. **Existing installs:** a data directory, `keys/` or
+  `blobs/` made group-writable by hand, or a data directory owned by another uid than the one bpcd
+  runs as, is now refused. So are `documents/` levels created group-writable under a umask of 002 (they
+  used to get the umask's mode). Fix with `chmod go-w` or `chown`. Init still makes the data
+  directory 0700, now through a descriptor opened with `O_NOFOLLOW`. New document directories are
+  0700 at every level. The process lock no longer creates a missing data directory. Whatever is at
+  one of those names must be the directory: a regular file, FIFO, socket or device at
+  `blobs/<project>` or at any `documents/` level is refused like a link. Before, it was skipped, so
+  `init --check` said complete and serve started, and the first payload or document for that project
+  failed.
+- **The data directory gives the group and others no access at all.** It holds `server.sqlite`
+  (password hashes and the raw TOTP secrets) and the keys, and SQLite used to create the databases
+  0644. The rule above only refused group or other write, so after `chmod 755` on the data directory
+  `init --check` and serve passed while any local user could enter it and copy the credential store.
+  Now the data directory (the target, when your setting is a link) must have no group or other bit at
+  all: 0700 passes, and 0750, 0755, 0711, 0710 and 0701 are refused by `init --check`, serve and every
+  other command alike, with `.../d has permissions 0o755: the data directory holds the credential store
+  and the keys, so only its owner may have any access (chmod 700 .../d)`. **Existing installs:** a
+  data directory init created (0700) or the Docker image's `/data` (0700) is unaffected. One you made
+  wider by hand is refused: run `chmod 700 <data directory>` (in the container:
+  `docker compose run --rm --entrypoint chmod bpcd 700 /data`, as bpcd's own user). Rerunning `bpcd init` on an interrupted
+  setup makes it 0700 itself, as init always has. The directories beneath keep the rule above.
+- **bpcd sets the mode of what it creates, whatever the umask.** Both databases are created 0600, and
+  SQLite gives each `-wal`, `-shm` and `-journal` the database file's mode whenever any connection
+  creates one, so they are 0600 too. Blobs and issued documents' files are created 0400 (read only,
+  owner only; were 0444), document directories 0700 (were 0750), and every directory bpcd creates gets
+  exactly the mode it asks for (before, `os.mkdir` applied the umask, which can only narrow it). An
+  auditor bundle (`bpcd export`, the portal's export) and `population --out` are written 0600, with
+  0700 directories in a bundle written as a tree (were 0644 and 0755 under umask 022, and
+  world-writable under umask 000). **Existing installs:** existing files keep their modes. A
+  `server.sqlite` or `ledger.sqlite` created 0644 by an earlier version is accepted, not refused or
+  changed (its new sidecars are 0644 too): the 0700 data directory protects it. To tighten it anyway,
+  stop bpcd and run `chmod 600 <data directory>/*.sqlite*`.
+- **Names reserved for regular files refuse anything else, without blocking.** `bpcd.json`, the init
+  record, the lock, the ledger key, the seal key, `seal.crt`, both databases and their `-wal`/`-shm`,
+  every blob and every issued document's file must be regular files: a directory, FIFO, socket or link
+  there is refused, naming it, by init (fresh and resumed), `init --check` and serve alike (blobs and
+  document files by every command). Nothing there is read without `O_NONBLOCK` or an `lstat` first.
+  Before, a FIFO at `bpcd.json` hung init, `--check` and serve, a FIFO as the controls file hung
+  `--check` and serve, and a FIFO at `seal.crt` hung a resumed init; a directory at `bpcd.json` or
+  `seal.crt` gave a traceback; and a resumed init wrote the whole store through a link planted at
+  `server.sqlite`. `seal.crt` and the controls file may still be links (they are public), to a
+  regular file. **Existing installs:** a stray directory, link or FIFO inside `blobs/<project>/` or a
+  document's directory (bpcd never makes one) now stops serve; remove it.
+- Blobs and issued documents' files are never read through a symbolic link. A blob is opened once
+  with `O_NOFOLLOW` and must be a regular file. Before, a linked blob's target went into the auditor
+  bundle (`bpcd export`, the portal's export). A document file must be a regular file in directories
+  that pass the rule above. Before, the API markdown route and the portal's file route served a
+  link's target. Both are now refused (an error naming the blob, or 410). A new blob gets its mode
+  (now 0400) on its descriptor, not by name. The interactive init's resume probe no longer opens a store
+  reached through a link.
+- Every file-system operation init, `--check` and serve perform on the data directory is listed in
+  [docs/data-directory-file-operations.md](docs/data-directory-file-operations.md), with what it
+  follows, what it can change and why it is safe.
+
+### Development
+
+- `tests/client/test_local_test_run.py` pins that a test run on a machine without GitHub Actions is
+  recorded as declared `evidence` with the JUnit file as payload (`bpc evidence add junit.xml --name
+  pytest --attr source=local --attr format=junit`), never as a `test_run`.
+
 ## 0.1.0.dev10 — 2026-11-14 Low-findings fixes: sign-in lockout limits, public endpoints list no projects, git ref reading confined
 
 After the release (2026-11-14): the setup instructions now pin v0.1.0.dev10. `src/bpc/release.py`, the README install line and Action reference, and `action/witness/witness-workflow.yml` name commit `6226b681bbda439ebfb5640f2f0af29d278adadb` (the commit tag v0.1.0.dev10 peels to). The text below that says the pins still name v0.1.0.dev9 describes the tagged tree itself.

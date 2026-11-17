@@ -41,6 +41,8 @@ BPC_GITHUB_TOKEN=<read-only token> bpcd --data-dir /srv/bpcd serve --port 8740
 
 `init` asks for the admin password and shows an `otpauth://` URI to add to an authenticator app. Then it checks one code from the app before it saves anything. Put `serve` behind a TLS proxy, and pass `--trusted-proxy <proxy address>` so the sign-in throttle sees real client addresses. [`docs/deploy.md`](docs/deploy.md) runs it as one Docker image behind Caddy.
 
+Without a terminal (a container platform), `init` takes the password and the authenticator secret from files with `--admin-password-file` and `--totp-secret-file`, a rerun finishes a setup that was killed part-way, a rerun on a finished setup exits 0 without changes, and `bpcd init --check` exits 0 only for a finished setup. `bpcd token generate` and `bpcd token register` hand ingest tokens over as files. [`docs/deploy.md`](docs/deploy.md#unattended-setup) has the file formats and the full sequence. `GET /healthz` answers while the process runs; `GET /readyz` also reads the ledger and checks the newest checkpoint's signature.
+
 Who may write what is fixed by the credential, never by the request:
 
 | Credential | May write | Assurance recorded |
@@ -52,6 +54,10 @@ Who may write what is fixed by the credential, never by the request:
 
 A request that sets `assurance` or `actor_kind` is refused with 403.
 
+One credential writes nothing: the optional summary token (`bpcr_…`, off unless `summary_token_file` in `bpcd.json` names a file holding one) reads `GET /v1/summary`, every project's record count, open gates and controls by status, for a dashboard. On every other route it counts as no credential.
+
+A test run on a machine without GitHub Actions is sent as declared evidence carrying the JUnit file, never as a `test_run`: `bpc evidence add junit.xml --name pytest --attr source=local --attr format=junit`.
+
 The first document is the **per-pull-request AI provenance record**. It covers what agents and models contributed, the human review and CI evidence, and four checks: independent approval, approval of the final head, CI on the final head, and approval before merge. It is issued as:
 
 - Markdown and OSCAL 1.2.3 `assessment-results`, both byte-reproducible from the checkpoint they cite;
@@ -60,7 +66,7 @@ The first document is the **per-pull-request AI provenance record**. It covers w
 
 Issuing it appends a `document.issued` record and places every cited record under legal hold.
 
-Every global checkpoint also gets an RFC 3161 timestamp from an independent TSA (`tsa_url` in `bpcd.json`, Sectigo by default; `""` turns it off). A TSA outage leaves the checkpoint unstamped, and the next checkpoint run retries.
+Every global checkpoint also gets an RFC 3161 timestamp from an independent TSA (`tsa_url` in `bpcd.json`, Sectigo by default; `""` or `bpcd init --no-timestamping` turns it off, and `/readyz` then reports `"timestamping": "off"`). A TSA outage leaves the checkpoint unstamped, and the next checkpoint run retries.
 
 ## What works today: documents
 

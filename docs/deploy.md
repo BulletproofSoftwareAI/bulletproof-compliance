@@ -36,6 +36,105 @@ BPC_GITHUB_TOKEN=<read-only token from your secrets manager> docker compose up -
 Open `https://compliance.acme.com/` and sign in. As admin, **Connect a project** in the top bar
 mints an ingest token and shows the commands and workflow YAML for that project.
 
+## Unattended setup
+
+A platform that starts bpcd without a terminal (and may stop it at any moment) runs the same
+commands on every start. Each one is safe to repeat and safe to kill:
+
+```bash
+bpcd token generate --out /run/bpcd/ingest-token --if-missing              # bpci_ token, 0600
+bpcd token generate --kind summary --out /run/bpcd/summary-token --if-missing   # optional, bpcr_
+bpcd --data-dir /data init --origin compliance.acme.com/acme --org "Acme Ltd" \
+     --public-url https://compliance.acme.com --admin-email you@acme.com \
+     --admin-password-file /run/secrets/admin-password --totp-secret-file /run/secrets/admin-totp \
+     --no-timestamping --summary-token-file /run/bpcd/summary-token
+bpcd --data-dir /data project add default --name "Default project" --exist-ok
+bpcd --data-dir /data token register default --label platform --token-file /run/bpcd/ingest-token
+bpcd --data-dir /data init --check        # exit 0: the setup is finished
+```
+
+- **The files.** The password file holds the password on one UTF-8 line (one trailing newline is
+  removed; at least 12 characters). The TOTP secret file holds the raw RFC 6238 secret on one line,
+  16 to 64 bytes once decoded, as base32 (the default: what an `otpauth://` URI carries,
+  case-insensitive, `=` padding optional) or, with `--totp-secret-encoding base64url`, as unpadded
+  base64url (43 characters for 32 bytes). A token file holds one token as bpcd mints it: `bpci_`
+  (ingest) or `bpcr_` (summary), then 43 base64url characters, optionally one trailing newline.
+  Errors name the file and never print its content. bpcd prints no secret.
+- **File permissions.** Every one of these files is opened once, never through a symbolic link (give
+  the file itself, not a link to it), and must be a regular file of at most 4096 bytes whose mode gives
+  others no access and the group no write: `mode & 0o027` must be 0. So 0600, 0400, 0640 and 0440 are
+  accepted, and 0644 is refused. Ownership is not checked, because a platform's secrets usually belong
+  to another uid and reach bpcd through a group (0440 in a 0750 directory). `bpcd token generate`
+  writes 0600, and `--if-missing` applies the same rule to a file it would keep.
+- **bpcd's own files.** The ledger key, the seal key and `bpcd.init.json` are created by bpcd itself,
+  0600, in its data directory as its own uid, and are never shared through a group. They are read the
+  same way (one descriptor, never a symbolic link) but owner only: `mode & 0o077` must be 0, so 0600
+  and 0400 pass and 0640 or 0440 are refused. Init, `init --check` and `bpcd serve` apply this one
+  rule with the same message, so `--check` passes exactly the keys the server will use.
+- **Directories.** The data directory may be a symbolic link you set up (to a volume path, say, even
+  one init has yet to create). bpcd resolves it once at start and uses the target. Nothing beneath it
+  may be a link: the data directory itself, `keys/`, `blobs/` and `documents/`, and every directory
+  bpcd creates inside them, must be a real directory owned by bpcd's user that the group and others
+  cannot write (0700, 0750 and 0755 pass; 0770 and 0775 are refused). The data directory itself (the
+  target, when it is a link) must give the group and others no access at all, `mode & 0o077` must
+  be 0: it holds `server.sqlite` (password hashes, the raw TOTP secrets) and the keys, so 0700 passes
+  and 0750, 0755 and 0711 are refused, with `chmod 700 <data directory>` in the message. Init makes
+  it 0700, and so does the Docker image. A file, FIFO or socket where a directory belongs is refused
+  like a link, and the names bpcd keeps files at (settings, keys, databases, blobs, document files)
+  must hold regular files. Init, `init --check`, serve and every other command refuse, naming the
+  entry. Fix it with `chmod 700` on the data directory, `chown` and `chmod go-w` beneath it, or by
+  replacing the entry with the directory or file it should be.
+- **File modes.** bpcd sets the mode of every file and directory it creates, whatever your umask:
+  both databases and their `-wal`, `-shm` and `-journal` 0600, the keys and `bpcd.init.json` 0600,
+  blobs and document files 0400, the directories 0700, `bpcd.json` and `seal.crt` (no secrets) 0644.
+  An auditor bundle and `population --out` are written 0600 wherever you tell bpcd to put them. A
+  database an earlier version created 0644 is accepted and left as it is (the 0700 data directory
+  protects it); stop bpcd and `chmod 600 <data directory>/*.sqlite*` to tighten it. Every file
+  operation bpcd performs on the data directory, what it follows and the mode it creates, is listed
+  in [data-directory-file-operations.md](data-directory-file-operations.md).
+- **The init record.** `bpcd.init.json` (0600, in the data directory) is written by the first step
+  and kept: the settings, the admin email, the admin password's scrypt hash and a salted HMAC of the
+  TOTP secret, never a secret itself, and from the ledger-key step on the ledger key's id. Reruns
+  compare the settings and both credential files with it. Back it up with the rest of the volume.
+  If it is missing or unreadable, or holds another setup's key id, while anything other than the
+  lock file, an empty `keys/` and bpcd's own temporary files (regular files named
+  `.<file>.<8 random characters>.partial`) is in the data directory, init refuses and changes
+  nothing. To recover, restore `bpcd.init.json` from a backup of this data directory, or remove the
+  data directory (or empty it) and run init again to start over.
+- **A killed init.** Rerun the same command. It finishes the setup: keys and the seal made before the
+  kill are kept, and files are only ever whole. A rerun with different settings, or a different
+  password or TOTP file, is refused naming the setting.
+- **A finished setup.** The same init command exits 0 and changes nothing. A different origin, org,
+  public URL, admin email, password file or TOTP file (or `tsa_url` / `summary_token_file` when their
+  flags are given) exits 1 naming the setting: init never changes a finished setup. The files are
+  compared with the init record, not with the admin's current account, so a password changed later
+  does not make the unchanged command fail (and the command never resets it).
+- **`init --check`** writes nothing, not even SQLite's `-shm` and `-wal` files, and works on a
+  read-only data directory. It passes exactly when `bpcd serve` can start: both run the same
+  startup check, with the loaders serve uses, over `bpcd.json`, the summary token file, the
+  controls file, the ledger key, the seal key and certificate, the ledger database (its origin and
+  current key) and the store. `bpcd serve` refuses to start, exit 1 and the same list, on any of
+  them. On top of that, --check exits 1 when there is no enabled admin, or when `bpcd.init.json` is
+  missing, unreadable, a symbolic link, readable by anyone but its owner, malformed or bound to
+  another ledger key, because the same init command could then not be repeated. Serve does not
+  need either of these to start.
+- **Timestamping.** `--no-timestamping` writes `tsa_url: ""`, so bpcd makes no request to a TSA. Set
+  it when the container has no internet access; otherwise each checkpoint run logs a failed request.
+- **The summary credential.** With `summary_token_file` set, `GET /v1/summary` with
+  `Authorization: Bearer <the bpcr_ token>` returns every project's record count, open gates and
+  controls by status. The token opens nothing else and writes nothing. bpcd reads the file when it
+  starts, so restart bpcd after replacing it. The summary is computed at most once per
+  `summary_cache_seconds` (in `bpcd.json`, default 30), one computation at a time in one worker
+  thread. Nobody else waits for it. While it runs, a request gets the previous result with
+  `"stale": true` if that is younger than 10 x `summary_cache_seconds` (at least 60 s), otherwise
+  `503` with `Retry-After: 5`. A fresh result says `"stale": false`. A computation still running
+  after 120 s is abandoned: its caller gets the 503 and the next request starts a new one. With
+  `summary_cache_seconds: 0` nothing is cached and nothing old is served: every request computes,
+  and a request that arrives while a computation runs gets `503` with `Retry-After: 5`. A dashboard
+  should show the last value it has on a 503 and retry.
+- **Health.** `GET /readyz` reads the ledger and checks the newest global checkpoint's signature:
+  200 when both work, 503 otherwise. It also reports `"timestamping": "on"` or `"off"`.
+
 ## What the compose file does
 
 - **TLS and client addresses.** Caddy terminates TLS. bpcd runs with
@@ -75,6 +174,13 @@ Everything is in the `bpcd_data` volume: `ledger.sqlite`, `server.sqlite`, `blob
 `bpcd.json` and `keys/`. `keys/` holds the ledger signing key and the organisation seal. Lose them and
 you cannot sign new checkpoints or seal documents under the same identity; leak them and someone else
 can. Back the volume up with bpcd stopped, or copy the SQLite files with `sqlite3 .backup`.
+
+After its first start, `server.sqlite` remembers which ledger the data directory has. If
+`ledger.sqlite` is then missing, empty or a different ledger, `bpcd init --check`, `bpcd serve` and
+every command that opens the ledger exit 1 and say so; none of them begins a new ledger. Put
+`ledger.sqlite` back from the backup. To start over on purpose, with no history, remove the whole
+data directory (everything in the volume) and run `init` again; removing `ledger.sqlite` alone does
+not reset bpcd.
 
 Auditors pin the ledger's anchor key. Until the first key rotation it is the key served at
 `https://compliance.acme.com/.well-known/jwks.json` (the `x` value). Note it right after `init` and

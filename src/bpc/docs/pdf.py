@@ -13,7 +13,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from .seal import check_key_permissions
+from .seal import read_seal_key
 
 # Where Homebrew puts Pango. macOS finds it only through DYLD_FALLBACK_LIBRARY_PATH,
 # and System Integrity Protection strips DYLD_* from anything started via /bin/sh
@@ -75,13 +75,20 @@ def render_pdf(html: str) -> bytes:
 def seal_pdf(pdf: bytes, *, key_path: Path, cert_path: Path, reason: str, signer_name: str,
              location: str = "") -> bytes:
     """Apply a PAdES baseline (B-B) signature with the org seal."""
+    from pyhanko.keys import load_cert_from_pemder, load_private_key_from_pemder_data
     from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
     from pyhanko.sign import fields, signers
+    from pyhanko_certvalidator.registry import SimpleCertificateStore
 
-    check_key_permissions(key_path)
-    signer = signers.SimpleSigner.load(str(key_path), str(cert_path), key_passphrase=None)
-    if signer is None:
-        raise PdfError("could not load the seal key and certificate")
+    # The key is checked and read through one descriptor (read_seal_key: no symlink, owner only), the same
+    # reader `bpcd init --check` uses, and pyhanko signs with those bytes: it never opens the key path itself.
+    key_bytes = read_seal_key(key_path)
+    try:
+        signer = signers.SimpleSigner(signing_cert=load_cert_from_pemder(str(cert_path)),
+                                      signing_key=load_private_key_from_pemder_data(key_bytes, passphrase=None),
+                                      cert_registry=SimpleCertificateStore())  # as SimpleSigner.load builds it
+    except (OSError, ValueError, TypeError):
+        raise PdfError("could not load the seal key and certificate") from None
     meta = signers.PdfSignatureMetadata(
         field_name="BPCSeal", md_algorithm="sha256", reason=reason[:200], name=signer_name[:100],
         location=location[:100] or None, subfilter=fields.SigSeedSubFilter.PADES,

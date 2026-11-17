@@ -11,11 +11,17 @@ import asyncio
 import base64
 import binascii
 import contextlib
+import errno
 import fcntl
+import hashlib
+import hmac
 import json
 import logging
 import os
+import sqlite3
+import stat
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -26,14 +32,17 @@ from starlette.concurrency import run_in_threadpool
 
 from ..controls.engine import ControlSet, default_controls, evaluate, load_controls, requirement_status
 from ..controls.frameworks import FRAMEWORKS
-from ..core.ledger import IdempotencyConflict, Ledger
-from ..core.signing import FileSigner, Signer, public_jwk
+from ..core.ledger import IdempotencyConflict, Ledger, LedgerError
+from ..core.signing import FileSigner, Signer, data_directory_problem, directory_problem, public_jwk
 from ..core.merkle import consistency_proof
-from ..docs.issue import Seal, issued_documents, output_path
-from .config import ServerConfig, SingleProcessError
+from ..docs.issue import Seal, issued_documents, stored_output
+from ..core.timefmt import utc_now
+from .config import ConfigError, ServerConfig, SingleProcessError
 from .github import GitHubSync, SyncReport
 from .headers import SecurityHeadersMiddleware
-from .auth import hash_token
+from .auth import SUMMARY_TOKEN_PREFIX, hash_token
+from .secretfile import SecretFileError, read_token_file
+from .integrity import checkpoint_signature_ok
 from .oidc import GitHubOidc, OidcError, ci_attrs, policy_problem
 from .ratelimit import Throttle, TokenBucket, retry_after_header
 from .retention import RetentionReport, run_retention
@@ -51,7 +60,8 @@ SERVER_SET_FIELDS = frozenset({"assurance", "actor_kind"})
 MAX_GATE_TITLE = 200
 
 
-__all__ = ["SingleProcessError", "create_app", "open_services", "run_sync_once", "single_process_lock"]
+__all__ = ["SingleProcessError", "create_app", "directory_problems", "open_services", "run_sync_once",
+           "single_process_lock", "startup_problems"]
 
 
 class ApiError(Exception):
@@ -83,16 +93,26 @@ class Services:
 def open_services(cfg: ServerConfig, *, oidc: GitHubOidc | None = None,
                   github_client_factory: Any = None, tsa_stamper: Any = None) -> Services:
     signer = FileSigner.load_or_create(cfg.ledger_key)
+    # The store remembers the ledger this data directory established. With one remembered, Ledger opens
+    # that ledger only: a missing, empty or other ledger is refused, never replaced by a new one. The
+    # ledger first, the row second: a kill between the two leaves a ledger and no row, which the next open
+    # records, never a row without a ledger. The row goes into the database file at once, where the
+    # startup check (startup_problems) reads it without writing.
+    store = Store(cfg.store_db)
+    ledger = Ledger(cfg.ledger_db, cfg.blob_dir, signer=signer, origin=cfg.origin,
+                    established=store.established_ledger())
+    if store.establish_ledger(ledger.identity()):
+        store.checkpoint_wal()
     return Services(
         cfg=cfg,
-        ledger=Ledger(cfg.ledger_db, cfg.blob_dir, signer=signer, origin=cfg.origin),
-        store=Store(cfg.store_db),
+        ledger=ledger,
+        store=store,
         signer=signer,
         seal=Seal(cfg.seal_key, cfg.seal_cert),
         oidc=oidc or GitHubOidc(cfg.oidc_audience),
         github_client_factory=github_client_factory,
         tsa_stamper=tsa_stamper if tsa_stamper is not None else (http_stamper(cfg.tsa_url) if cfg.tsa_url else None),
-        controls=load_controls(cfg.controls_file) if cfg.controls_file else default_controls(),
+        controls=configured_controls(cfg),
         ingest_limiter=TokenBucket(rate_per_s=cfg.ingest_rate_per_min / 60, burst=max(1, cfg.ingest_burst))
         if cfg.ingest_rate_per_min > 0 else None,
     )
@@ -125,22 +145,64 @@ def checkpoint_job(svc: Services) -> None:
         log.exception("timestamping the global checkpoint failed; it stays unstamped and is retried")
 
 
+class ProcessLock:
+    """The held lock on bpcd.lock, as single_process_lock yields it. Leaving the `with` releases it, unless
+    keep_until was called: then it is released when the callback it registered runs, or by the OS when the
+    process exits, whichever comes first. `released` is set once the descriptor is closed."""
+
+    def __init__(self, fd: int) -> None:
+        self._fd: int | None = fd
+        self._mutex = threading.Lock()
+        self.kept = False
+        self.released = threading.Event()
+
+    def release(self) -> None:
+        """Close the descriptor (which releases the flock). Safe to call from any thread, more than once."""
+        with self._mutex:
+            if self._fd is None:
+                return
+            fd, self._fd = self._fd, None
+            os.close(fd)
+            self.released.set()
+
+    def keep_until(self, register) -> None:  # type: ignore[no-untyped-def]
+        """Keep the lock past the end of the `with`: `register(self.release)` arranges the release."""
+        self.kept = True
+        register(self.release)
+
+
 @contextlib.contextmanager
 def single_process_lock(path: Path):  # type: ignore[no-untyped-def]
     if int(os.environ.get("WEB_CONCURRENCY", "1")) > 1:
         raise SingleProcessError("bpcd runs as exactly one worker; unset WEB_CONCURRENCY or set it to 1")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    # The data directory is never created here (init makes it): it must be there, real, ours, ours to write.
+    problem = data_directory_problem(path.parent) or (None if path.parent.is_dir() else f"{path.parent} is missing")
+    if problem:
+        raise SingleProcessError(f"refusing the lock file {path}: {problem}")
+    # Never through a symlink, never blocking on a FIFO; then the descriptor itself is judged before anything
+    # is written: a regular file of ours, with one name, owner only. Nothing is truncated before the lock.
     try:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, 0o600)
+    except OSError as exc:
+        what = "a symbolic link" if exc.errno == errno.ELOOP else (exc.strerror or type(exc).__name__)
+        raise SingleProcessError(f"refusing the lock file {path}: {what}; remove it") from None
+    lock = ProcessLock(fd)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_nlink != 1 \
+                or stat.S_IMODE(st.st_mode) & 0o077:
+            raise SingleProcessError(f"refusing the lock file {path}: not a private regular file of this user "
+                                     "with one name; remove it")
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise SingleProcessError(f"another bpcd process holds {path}; bpcd runs as exactly one worker") from exc
         os.ftruncate(fd, 0)
         os.write(fd, str(os.getpid()).encode())
-        yield
+        yield lock
     finally:
-        os.close(fd)
+        if not lock.kept:  # kept: work of this process still uses the data directory (see ProcessLock)
+            lock.release()
 
 
 # ── background jobs ──────────────────────────────────────────────────────────
@@ -180,10 +242,86 @@ def retention_job(svc: Services) -> RetentionReport:
     return report
 
 
-async def _every(seconds: int, fn, name: str) -> None:  # type: ignore[no-untyped-def]
+SHUTDOWN_WAIT_S = 10  # at shutdown, how long to wait for ledger work still running in worker threads
+
+
+class WorkerThreads:
+    """Work that runs in a worker thread and can outlive whoever awaited it: a summary computation
+    abandoned after its deadline, a periodic job whose task is cancelled at shutdown. Cancelling the
+    awaiting task does not stop the thread, so the lifespan waits for these before it closes the ledger.
+
+    Two records of the same work: the futures (on the event loop, which the lifespan awaits) and a count of
+    calls handed to a worker that have not returned yet, kept under a lock and decremented by the worker
+    thread itself. The count does not need the event loop, so it stays true after the loop has stopped:
+    `idle()` and `when_idle()` read it, and the lifespan uses them to decide when the process lock may go.
+    A call counts from the moment it is handed over, so work that has not started yet is never missed."""
+
+    def __init__(self) -> None:
+        self._running: set[asyncio.Future] = set()  # type: ignore[type-arg]
+        self._mutex = threading.Lock()
+        self._active = 0
+        self._on_idle: list[Any] = []
+
+    async def run(self, fn):  # type: ignore[no-untyped-def]
+        """run_in_threadpool(fn), tracked until the thread returns even if this await is cancelled."""
+        def tracked():  # type: ignore[no-untyped-def]
+            try:
+                return fn()
+            finally:
+                self._returned()
+
+        with self._mutex:
+            self._active += 1
+        try:
+            fut = asyncio.ensure_future(run_in_threadpool(tracked))
+        except BaseException:
+            self._returned()
+            raise
+        self._running.add(fut)
+        fut.add_done_callback(self._running.discard)
+        return await asyncio.shield(fut)
+
+    def _returned(self) -> None:
+        with self._mutex:
+            self._active -= 1
+            callbacks, self._on_idle = (self._on_idle, []) if self._active == 0 else ([], self._on_idle)
+        for callback in callbacks:
+            try:
+                callback()
+            except Exception:  # a failing callback must not turn the work's own result into an error
+                log.exception("a callback for idle worker threads failed")
+
+    def running(self) -> list[asyncio.Future]:  # type: ignore[type-arg]
+        return list(self._running)
+
+    def idle(self) -> bool:
+        """True if every call handed to a worker thread has returned."""
+        with self._mutex:
+            return self._active == 0
+
+    def when_idle(self, callback) -> None:  # type: ignore[no-untyped-def]
+        """Call `callback` once every call handed to a worker has returned: now, or in the thread of the last
+        one to return. Called once."""
+        with self._mutex:
+            if self._active:
+                self._on_idle.append(callback)
+                return
+        callback()
+
+
+async def _wait_for_workers(pending, timeout: float) -> bool:  # type: ignore[no-untyped-def]
+    """Wait at most `timeout` s for the futures in `pending` to finish. True if none is still running."""
+    pending = [f for f in pending if not f.done()]
+    if not pending:
+        return True
+    _done, still = await asyncio.wait(pending, timeout=timeout)
+    return not still
+
+
+async def _every(seconds: int, fn, name: str, workers: WorkerThreads) -> None:  # type: ignore[no-untyped-def]
     while True:
         try:
-            await run_in_threadpool(fn)
+            await workers.run(fn)
         except Exception:
             log.exception("job %s failed", name)
         await asyncio.sleep(seconds)
@@ -309,14 +447,314 @@ def ingest(svc: Services, project: str, credential: str, claims: dict[str, Any] 
     return (200 if res.replayed else 201), out
 
 
+# ── the read-only cross-project summary ──────────────────────────────────────
+
+SUMMARY_STATUSES = ("satisfied", "risk_accepted", "stale", "failing", "no_population")
+_NO_SUMMARY = hashlib.sha256(b"summary credential not configured").digest()  # compared against when off
+
+
+def summary_token_digest(cfg: ServerConfig) -> bytes | None:
+    """SHA-256 of the token in cfg.summary_token_file, or None when the summary credential is off."""
+    if not cfg.summary_token_file:
+        return None
+    try:
+        token = read_token_file(cfg.summary_token_file, prefix=SUMMARY_TOKEN_PREFIX)
+    except SecretFileError as exc:
+        raise ConfigError(f"summary_token_file: {exc}") from None
+    return hashlib.sha256(token.encode("ascii")).digest()
+
+
+def configured_controls(cfg: ServerConfig) -> ControlSet:
+    """The internal controls serve evaluates: cfg.controls_file, or the packaged default set."""
+    return load_controls(cfg.controls_file) if cfg.controls_file else default_controls()
+
+
+MAX_DIRECTORY_PROBLEMS = 20  # a tree of bad directories is reported by its first few, then counted
+
+
+def _tree_problems(top: Path, depth: int, found: list[str], *, files_below: bool) -> None:
+    """The `depth` levels below `top` (a checked directory) are directory-only: every entry at them, whatever
+    it is (a link, a regular file, a FIFO, a socket, a device), must pass directory_problem (lstat: nothing is
+    followed or opened), and only an accepted directory is descended into. With `files_below`, the level
+    beneath those is file-only (blobs, document files): every entry there must be a regular file, judged by
+    its lstat type (from the directory listing; nothing is opened, so a FIFO cannot block the check)."""
+    if depth <= 0:
+        if files_below:
+            _file_level_problems(top, found)
+        return
+    try:
+        entries = sorted(os.scandir(top), key=lambda e: e.name)
+    except FileNotFoundError:  # removed since it was checked: nothing beneath it to judge
+        return
+    except OSError as exc:
+        found.append(f"directory: {top} cannot be listed ({exc.strerror or type(exc).__name__})")
+        return
+    for entry in entries:
+        problem = directory_problem(entry.path)  # None: a sound directory, or nothing there any more
+        if problem:
+            found.append(f"directory: {problem}")
+        else:
+            _tree_problems(Path(entry.path), depth - 1, found, files_below=files_below)
+
+
+def _file_level_problems(directory: Path, found: list[str]) -> None:
+    try:
+        entries = sorted(os.scandir(directory), key=lambda e: e.name)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        found.append(f"directory: {directory} cannot be listed ({exc.strerror or type(exc).__name__})")
+        return
+    for entry in entries:
+        try:
+            regular = entry.is_file(follow_symlinks=False)
+        except FileNotFoundError:  # removed meanwhile
+            continue
+        if not regular:
+            found.append(f"file: {entry.path} is not a regular file (a symbolic link, a directory, a FIFO or "
+                         "another entry); bpcd keeps only regular files at this level: remove or restore it")
+
+
+def directory_problems(cfg: ServerConfig) -> list[str]:
+    """Every entry bpcd must refuse in the directory tree beneath the data directory, or []. Reads only.
+
+    The data directory (resolved once, in ServerConfig: it may be the operator's link), keys/, blobs/ and
+    documents/ (when there), every entry in blobs/, and every entry at documents/<project>/<type>/<id>: each
+    must be a real directory (checked without following a link), owned by bpcd's user, that the group and
+    others cannot write (signing.directory_problem), and the data directory itself must give the group and
+    others no access at all (signing.data_directory_problem: it holds the credential store and the keys,
+    whatever mode SQLite gave an older database); a file, FIFO or socket at one of those names is refused
+    like a link. Beneath those, every entry in blobs/<project>/ and in documents/<p>/<type>/<id>/ (blobs and
+    document files) must be a regular file, judged by lstat type without opening it. init, `init --check`,
+    serve and every other command run this one check. A missing keys/, blobs/ or documents/ is no problem
+    here (the files in keys/ are checked by their own loaders; serve and the first document create the others).
+    """
+    root = cfg.data_dir
+    problem = data_directory_problem(root) or (None if root.is_dir() else f"{root} is missing")
+    if problem:
+        return [f"directory: {problem}"]
+    found: list[str] = []
+    # keys/ holds only files its loaders judge; blobs/<project>/<ref> and documents/<p>/<type>/<id>/<file>
+    # are the file-only levels beneath the directory-only ones.
+    for top, depth, files_below in ((cfg.keys_dir, 0, False), (cfg.blob_dir, 1, True), (cfg.docs_dir, 3, True)):
+        problem = directory_problem(top)
+        if problem:
+            found.append(f"directory: {problem}")
+        elif top.is_dir():
+            _tree_problems(top, depth, found, files_below=files_below)
+    shown = found[:MAX_DIRECTORY_PROBLEMS]  # each labelled "directory:" or "file:"
+    if len(found) > MAX_DIRECTORY_PROBLEMS:
+        shown.append(f"directory: and {len(found) - MAX_DIRECTORY_PROBLEMS} more like these")
+    return shown
+
+
+def startup_problems(cfg: ServerConfig) -> list[str]:
+    """Everything that stops `bpcd serve` from starting on an initialised data directory, or []. Reads only.
+
+    `bpcd serve` runs this before it listens and refuses to start on any problem; `bpcd init --check`
+    reports the same list. First the directories (directory_problems, which every command runs), then
+    each item with the loader serve itself uses: the summary token
+    (summary_token_digest, as create_app), the controls (configured_controls, as open_services), the ledger
+    key (FileSigner.load, which load_or_create uses for an existing key; on an initialised data directory a
+    missing key is refused, never replaced), the ledger database (the established-ledger, origin and
+    current-key checks Ledger runs when it opens: once the store remembers a ledger, a missing, empty or
+    other one is refused), the seal key and certificate (the reader seal_pdf uses, so a broken seal stops the
+    server at start rather than at the first document) and the store (store_file_problem).
+    """
+    from ..docs.seal import SealError, load_certificate, load_seal_key, seal_matches
+    from ..controls.engine import ControlError
+    from ..core.ledger import ledger_file_problem
+    from ..core.signing import KeyringError
+    from .store import database_entry_problem, established_ledger_recorded, store_file_problem
+
+    problems = directory_problems(cfg)  # first: the files below are only meaningful in sound directories
+    try:  # what single_process_lock refuses, judged without opening it (that would create or lock it)
+        st = os.lstat(cfg.lock_file)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_nlink != 1 \
+                or stat.S_IMODE(st.st_mode) & 0o077:
+            problems.append(f"lock: refusing the lock file {cfg.lock_file}: not a private regular file of this "
+                            "user with one name; remove it")
+    except FileNotFoundError:
+        pass
+    try:
+        summary_token_digest(cfg)
+    except ConfigError as exc:
+        problems.append(str(exc))
+    try:
+        configured_controls(cfg)
+    except ControlError as exc:
+        problems.append(f"controls_file: {exc}")
+    signer_kid = None
+    try:
+        signer_kid = FileSigner.load(cfg.ledger_key).kid
+    except KeyringError as exc:
+        problems.append(f"ledger key: {exc}")
+    store_problem = store_file_problem(cfg.store_db)
+    established = None  # the ledger the store remembers; a store that cannot be read is reported below
+    if store_problem is None:
+        try:
+            established = established_ledger_recorded(cfg.store_db)
+        except sqlite3.Error as exc:
+            store_problem = f"{cfg.store_db} is not a readable SQLite database ({exc})"
+    problem = database_entry_problem(cfg.ledger_db)  # no link, no unreadable WAL: SQLite would write there
+    if problem:
+        problems.append(f"ledger: {problem}")
+    else:  # a ledger that is not there yet is created by the first start; one lost after it is refused
+        problem = ledger_file_problem(cfg.ledger_db, origin=cfg.origin, signer_kid=signer_kid,
+                                      established=established)
+        if problem:
+            problems.append(f"ledger: {problem}")
+    try:
+        key = load_seal_key(cfg.seal_key)  # one descriptor, never a symlink: what is checked is what is read
+        # The certificate is public (a link to it is accepted): its kind, its presence and its key matter.
+        if not os.path.lexists(cfg.seal_cert):
+            raise SealError(f"{cfg.seal_cert.name} is missing from {cfg.keys_dir}")
+        if not seal_matches(key, load_certificate(cfg.seal_cert)):
+            raise SealError(f"{cfg.seal_cert.name} does not certify {cfg.seal_key.name}")
+    except (SealError, OSError, ValueError) as exc:
+        problems.append(f"seal: {exc}")
+    if store_problem:
+        problems.append(f"store: {store_problem}")
+    return problems
+
+
+def _check_summary_credential(request: Request, digest: bytes | None) -> None:
+    """Accept only `Authorization: Bearer <the summary token>`. Hashes are compared in constant time, and the
+    presented value is never logged or echoed."""
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    presented = hashlib.sha256(token.encode("utf-8", "surrogateescape")).digest()
+    matches = hmac.compare_digest(presented, digest if digest is not None else _NO_SUMMARY)
+    if digest is None or scheme.lower() != "bearer" or not matches:
+        raise ApiError(401, "missing or unknown summary credential")
+
+
+def _monotonic() -> float:
+    return time.monotonic()
+
+
+SUMMARY_RETRY_AFTER_S = 5
+SUMMARY_COMPUTE_TIMEOUT_S = 120  # after this a computation is abandoned and its caller gets a 503
+SUMMARY_MIN_STALE_S = 60
+
+
+class SummaryCache:
+    """One computation of the summary in flight at a time, at most once per `ttl_s` seconds, and no caller
+    ever waits for it in a worker thread.
+
+    Runs on the event loop, so deciding who computes needs no lock. The computation runs in one worker
+    thread. The caller that starts it awaits the result without holding a worker, for at most
+    SUMMARY_COMPUTE_TIMEOUT_S; a computation still running after that is abandoned (its late result is
+    discarded) and the next caller starts a new one. Callers that arrive meanwhile get the previous result
+    marked `"stale": true` if it is younger than `max_stale_s` (10 x ttl, at least 60 s), otherwise 503
+    with Retry-After. Other routes keep their workers, so /readyz and ingest stay responsive. An abandoned
+    computation stays tracked in `workers` until its thread returns, so shutdown does not close the
+    ledger under it.
+
+    With ttl 0 nothing is cached and nothing old is served: every call starts a computation unless one
+    is already running, and a call that arrives while one runs gets 503 with Retry-After.
+    """
+
+    def __init__(self, ttl_s: int, workers: WorkerThreads | None = None) -> None:
+        self.workers = workers or WorkerThreads()  # every computation, abandoned ones too, until it returns
+        self.ttl_s = max(0, ttl_s)
+        self.max_stale_s = max(10 * self.ttl_s, SUMMARY_MIN_STALE_S) if self.ttl_s else 0
+        self._value: dict[str, Any] | None = None
+        self._at = 0.0
+        self._task: asyncio.Future | None = None  # type: ignore[type-arg]
+        self._task_started = 0.0
+        self._generation = 0
+
+    def _age(self) -> float:
+        return _monotonic() - self._at
+
+    def _out(self, *, stale: bool) -> dict[str, Any]:
+        return {**self._value, "stale": stale}  # type: ignore[dict-item]
+
+    async def _refresh(self, compute, generation: int) -> dict[str, Any] | None:  # type: ignore[no-untyped-def]
+        try:
+            value = await self.workers.run(compute)
+        except Exception as exc:  # the caller gets a 503; a background refresh keeps the previous value
+            log.warning("summary: computing it failed (%s)", type(exc).__name__)
+            value = None
+        if generation != self._generation:
+            return None  # abandoned after its deadline: a newer computation owns the cache
+        self._task = None
+        if value is not None:
+            self._value, self._at = value, _monotonic()
+        return value
+
+    def _start(self, compute) -> asyncio.Future | None:  # type: ignore[no-untyped-def,type-arg]
+        """Start a computation unless one runs; return it if this call started it."""
+        if self._task is not None and _monotonic() - self._task_started >= SUMMARY_COMPUTE_TIMEOUT_S:
+            log.warning("summary: a computation ran past %s s and was abandoned", SUMMARY_COMPUTE_TIMEOUT_S)
+            self._task = None
+        if self._task is not None:
+            return None
+        self._generation += 1
+        self._task_started = _monotonic()
+        self._task = asyncio.ensure_future(self._refresh(compute, self._generation))
+        return self._task
+
+    async def get(self, compute) -> dict[str, Any]:  # type: ignore[no-untyped-def]
+        if self._value is not None and self.ttl_s and self._age() < self.ttl_s:
+            return self._out(stale=False)
+        busy = ApiError(503, "the summary is being computed; retry shortly",
+                        headers={"Retry-After": str(SUMMARY_RETRY_AFTER_S)})
+        started = self._start(compute)
+        if self._value is not None and self.max_stale_s and self._age() < self.max_stale_s:
+            return self._out(stale=True)
+        if started is None:
+            raise busy
+        try:
+            value = await asyncio.wait_for(asyncio.shield(started), SUMMARY_COMPUTE_TIMEOUT_S)
+        except TimeoutError:
+            value = None
+            if self._task is started:  # abandon it now: its late result must never reach the cache
+                self._generation += 1
+                self._task = None
+                log.warning("summary: a computation ran past %s s and was abandoned", SUMMARY_COMPUTE_TIMEOUT_S)
+        if value is None:
+            raise busy
+        return {**value, "stale": False}
+
+
+def cross_project_summary(svc: Services) -> dict[str, Any]:
+    """Per project and in total: records, open gates, and controls by status as evaluated now."""
+    def zero() -> dict[str, int]:
+        return {"total": 0, "with_current_evidence": 0, **{s: 0 for s in SUMMARY_STATUSES}}
+
+    totals = {"projects": 0, "records": 0, "open_gates": 0, "controls": zero()}
+    projects = []
+    for p in svc.store.projects():
+        controls = zero()
+        for result in evaluate(svc.ledger, p["id"], svc.controls):
+            controls["total"] += 1
+            controls[result.status] = controls.get(result.status, 0) + 1
+        controls["with_current_evidence"] = controls["satisfied"]
+        entry = {"id": p["id"], "name": p["name"], "records": svc.ledger.size(p["id"]),
+                 "open_gates": len(svc.store.gates(status="open", project=p["id"])), "controls": controls}
+        projects.append(entry)
+        totals["projects"] += 1
+        totals["records"] += entry["records"]
+        totals["open_gates"] += entry["open_gates"]
+        for k, v in controls.items():
+            totals["controls"][k] = totals["controls"].get(k, 0) + v
+    return {"as_of": utc_now(), "controls_version": svc.controls.version, "projects": projects, "totals": totals}
+
+
 # ── app ──────────────────────────────────────────────────────────────────────
 
 
 def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_client_factory: Any = None,
                tsa_stamper: Any = None, run_jobs: bool = True) -> FastAPI:
+    summary_digest = summary_token_digest(cfg)  # a bad token file stops the server here, before it listens
+    workers = WorkerThreads()  # ledger work that can outlive its caller; shutdown waits for it
+    summary_cache = SummaryCache(cfg.summary_cache_seconds, workers)
+
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
-        with single_process_lock(cfg.lock_file):
+        with single_process_lock(cfg.lock_file) as lock:
+            app.state.process_lock = lock
             svc = open_services(cfg, oidc=oidc, github_client_factory=github_client_factory,
                                 tsa_stamper=tsa_stamper)
             app.state.svc = svc
@@ -324,20 +762,34 @@ def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_clie
             if run_jobs:
                 if cfg.checkpoint_interval_s > 0:
                     tasks.append(asyncio.create_task(_every(cfg.checkpoint_interval_s,
-                                                            lambda: checkpoint_job(svc), "checkpoint")))
+                                                            lambda: checkpoint_job(svc), "checkpoint", workers)))
                 if cfg.sync_interval_s > 0:
                     tasks.append(asyncio.create_task(_every(cfg.sync_interval_s, lambda: run_sync_once(svc),
-                                                            "github-sync")))
+                                                            "github-sync", workers)))
                 if cfg.retention_days > 0 and cfg.retention_interval_s > 0:
                     tasks.append(asyncio.create_task(_every(cfg.retention_interval_s, lambda: retention_job(svc),
-                                                            "retention")))
+                                                            "retention", workers)))
             try:
                 yield
             finally:
                 for t in tasks:
-                    t.cancel()
-                svc.ledger.checkpoint()
-                svc.ledger.close()
+                    t.cancel()  # stops the loops; a job body already in a thread runs on and is waited for
+                try:
+                    await _wait_for_workers(workers.running(), SHUTDOWN_WAIT_S)
+                    # Safe beside a reader still running: it is what the periodic checkpoint does beside requests.
+                    svc.ledger.checkpoint()
+                finally:  # also when the checkpoint fails or the wait is cancelled: decided by what still runs
+                    if workers.idle():
+                        svc.ledger.close()
+                    else:
+                        # Closing the connection under a thread still using it can crash the process, and
+                        # releasing the lock would let a second bpcd open the ledger beside that thread. Both
+                        # are kept: the lock until the last such thread returns (or the process exits).
+                        log.warning("shutdown: ledger work still running in a worker thread after %s s; the "
+                                    "ledger connection is left open for process exit, not closed under it, and "
+                                    "the lock on %s is kept until that work ends (another bpcd is refused until "
+                                    "then)", SHUTDOWN_WAIT_S, cfg.lock_file)
+                        lock.keep_until(workers.when_idle)
 
     app = FastAPI(title="bpcd", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(SecurityHeadersMiddleware)
@@ -353,6 +805,28 @@ def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_clie
     def healthz(request: Request) -> dict[str, Any]:
         svc = svc_of(request)
         return {"ok": True, "origin": svc.cfg.origin}
+
+    @app.get("/readyz")
+    def readyz(request: Request) -> JSONResponse:
+        """Health that reads the ledger: its metadata and the newest global checkpoint, whose signature is
+        checked. 503 if either fails. No credential, so nothing about projects (the global checkpoint size is
+        public in /v1/checkpoints/latest already)."""
+        svc = svc_of(request)
+        try:
+            if svc.ledger.meta().get("origin") != svc.cfg.origin:
+                raise LedgerError("the ledger's origin is not the configured one")
+            cp = latest_global(svc.ledger)
+            checkpoint = None
+            if cp is not None:  # the signature check reads the ledger's keys too
+                checkpoint = {"size": cp["size"],
+                              "signature": "valid" if checkpoint_signature_ok(svc.ledger, cp) else "invalid"}
+        except (sqlite3.Error, LedgerError) as exc:
+            log.warning("readiness: the ledger cannot be read (%s)", type(exc).__name__)
+            return JSONResponse({"ok": False, "ledger": "unreadable"}, status_code=503)
+        ok = checkpoint is None or checkpoint["signature"] == "valid"
+        return JSONResponse({"ok": ok, "origin": svc.cfg.origin, "ledger": "readable", "checkpoint": checkpoint,
+                             "timestamping": "off" if svc.tsa_stamper is None else "on"},
+                            status_code=200 if ok else 503)
 
     @app.get("/.well-known/jwks.json")
     def jwks(request: Request) -> dict[str, Any]:
@@ -429,6 +903,13 @@ def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_clie
         return {"project": project, "controls_version": svc.controls.version,
                 "controls": [r.to_dict() for r in results], "frameworks": frameworks}
 
+    @app.get("/v1/summary")
+    async def summary(request: Request) -> dict[str, Any]:
+        """Every project's counts, for a dashboard. Only the read-only summary credential opens it."""
+        _check_summary_credential(request, summary_digest)  # cheap: hashes only, before any ledger work
+        svc = svc_of(request)
+        return await summary_cache.get(lambda: cross_project_summary(svc))
+
     @app.get("/v1/projects/{project}/documents/{doc_id}/markdown")
     def document_markdown(project: str, doc_id: str, request: Request) -> Response:
         svc = svc_of(request)
@@ -436,8 +917,8 @@ def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_clie
         rec = next((r for r in issued_documents(svc.ledger, project) if r["attrs"].get("doc_id") == doc_id), None)
         if rec is None:
             raise ApiError(404, "no such document")
-        path = output_path(svc.cfg.docs_dir, project, rec["attrs"], "md")
-        if not path.is_file():
+        path = stored_output(svc.cfg.docs_dir, project, rec["attrs"], "md")  # never a link, in sound directories
+        if path is None:
             raise ApiError(410, "document file is missing from storage")
         return Response(path.read_bytes(), media_type="text/markdown; charset=utf-8")
 
