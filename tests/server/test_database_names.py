@@ -8,6 +8,10 @@ sits inside `Store` and `Ledger` themselves, so there is no path to a connection
 """
 
 import os
+import shutil
+import sqlite3
+import subprocess
+import sys
 
 import pytest
 
@@ -15,7 +19,9 @@ from bpc.core.ledger import Ledger, LedgerError
 from bpc.server.cli import main
 from bpc.server.store import Store, StoreError
 
-from .test_data_dir_directories import finished_copy, finished_template  # noqa: F401  (fixtures)
+from .promptly import call_promptly
+from .test_check_serve_parity import SERVE_ONCE, _env
+from .test_data_dir_directories import finished_copy, finished_template, init_args  # noqa: F401  (fixtures)
 
 ORIGIN = "bpcd.test/ledger"
 SUFFIXES = ["", "-wal", "-shm", "-journal"]
@@ -109,3 +115,50 @@ def test_no_ordinary_command_follows_a_link_at_a_database(finished_copy, tmp_pat
     else:  # a command that stops before it needs the ledger says so; one that opens it is refused
         assert db.is_symlink(), "the planted link was replaced"
         assert code == 0 or "not a regular file" in err or "no project" in err, err
+
+
+@pytest.fixture(scope="module")
+def started_template(finished_template, tmp_path_factory):
+    """The finished setup, started once in a process of its own: both databases exist, no sidecar is left."""
+    root = tmp_path_factory.mktemp("started")
+    d = root / "d"
+    shutil.copytree(finished_template, d, symlinks=True)
+    script = root / "serve_once.py"
+    script.write_text(SERVE_ONCE)
+    proc = subprocess.run([sys.executable, str(script), "--data-dir", str(d), "serve"], capture_output=True,
+                          text=True, env=_env(), timeout=120)
+    assert proc.returncode == 0, proc.stderr
+    assert (d / "ledger.sqlite").is_file() and (d / "server.sqlite").is_file()
+    return d
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("suffix", SUFFIXES)
+@pytest.mark.parametrize("which", DATABASES)
+def test_the_unattended_rerun_of_a_finished_init_opens_no_database_beside_a_planted_entry(
+        finished_template, started_template, tmp_path, capsys, monkeypatch, which, suffix, kind):
+    """The rerun settles the write-ahead logs (`settle_databases`) with a connection of its own. It looked at
+    the database, its -wal and its -shm only, so with a link, FIFO or directory at the -journal SQLite was
+    still asked to open the database: it looks for a hot journal there, follows a link to it, blocks on a
+    FIFO and fails on a directory. No connection of any kind may be opened on such a database."""
+    d = tmp_path / "d"
+    shutil.copytree(started_template, d, symlinks=True)
+    secrets = finished_template.parent / "secrets"
+    db = d / NAMES[which]
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    target = plant(db.with_name(db.name + suffix), kind, outside)
+    connect = sqlite3.connect
+
+    def guarded(database, *args, **kwargs):
+        assert db.name not in str(database), f"SQLite was asked to open {database} beside a planted {suffix} {kind}"
+        return connect(database, *args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", guarded)
+    capsys.readouterr()
+    code = call_promptly(main, init_args(d, secrets / "pw", secrets / "totp"), root=tmp_path)
+    err = capsys.readouterr().err
+    assert code == 1 and "not a regular file" in err, err
+    assert untouched(target, kind), "the rerun reached the planted entry's target"
+    assert list(outside.iterdir()) == ([target] if kind == "link-to-file" else [])
+    assert os.path.lexists(db.with_name(db.name + suffix)), "the planted entry was removed"
