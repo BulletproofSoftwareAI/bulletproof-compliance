@@ -3,11 +3,18 @@
 All notable changes to bulletproof-compliance. Versions follow [PEP 440](https://peps.python.org/pep-0440/)
 (`pyproject.toml` is the version source).
 
-## Unreleased
+## 0.1.0.dev11 — 2026-11-17 Stack integration: unattended resumable init, owner-only data directory, an established ledger is never replaced
 
 Running bpcd inside a container platform that sets it up without a terminal, may kill the setup at
 any point, has no internet access and shows bpcd on a dashboard. Every addition is opt-in: a
 deployment that uses none of the new flags or settings behaves as before.
+
+### Known limitation of this release
+
+- The setup instructions (connect page, README, witness template) still pin the Actions and the
+  client install to the commit of v0.1.0.dev10, which does not have the changes below.
+  `src/bpc/release.py` can only name a release that is already published, so the pin moves to
+  v0.1.0.dev11 in a commit made after this release is tagged.
 
 ### Added
 
