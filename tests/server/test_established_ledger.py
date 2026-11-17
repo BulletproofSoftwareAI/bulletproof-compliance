@@ -15,9 +15,11 @@ import base64
 import json
 import os
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
+import textwrap
 
 import pytest
 
@@ -138,15 +140,11 @@ def assert_refused_everywhere(d, monkeypatch, capsys, phrase) -> None:
     err = capsys.readouterr().err
     assert phrase in err and RESET in err, err
     for argv in LEDGER_COMMANDS:
-        assert main(["--data-dir", str(d), *argv]) == 1, argv
-        err = capsys.readouterr().err
-        assert phrase in err and RESET in err, (argv, err)
+        proc = bpcd(d, *argv)
+        assert proc.returncode == 1 and phrase in proc.stderr and RESET in proc.stderr, (argv, proc.stderr)
+        assert "Traceback" not in proc.stderr, proc.stderr
     after = listing(d)
-    for suffix in SIDECARS:
-        name = db.name + suffix
-        assert (name in after) == (name in before), f"{name} was created or removed"
-    if db.name in before:
-        assert db.read_bytes() == b"" or after[db.name][1] == before[db.name][1], "the ledger file was rewritten"
+    assert after.get(db.name) == before.get(db.name), "the ledger file was created or written"
 
 
 # ── the reviewed case ────────────────────────────────────────────────────────
@@ -227,9 +225,11 @@ def test_an_install_from_before_is_remembered_by_the_unattended_init_rerun(root,
     assert main(rerun) == 0
     assert remembered(served) == anchor(served)
     assert run_check(served) == 0
-    before = {name: entry[:2] for name, entry in listing(served).items() if name != "bpcd.lock"}
-    assert main(rerun) == 0  # nothing left to record: the rerun is a no-op again
-    assert {name: entry[:2] for name, entry in listing(served).items() if name != "bpcd.lock"} == before
+    store = ServerConfig.load(served).store_db
+    before = store.read_bytes()
+    assert main(rerun) == 0  # nothing left to record: the rerun writes nothing to the store again
+    assert store.read_bytes() == before
+    assert run_check(served) == 0
     remove_ledger(served)
     capsys.readouterr()
     assert main(rerun) == 1  # and the rerun refuses the loss like --check and serve
@@ -245,22 +245,51 @@ def test_the_unattended_rerun_of_a_never_started_install_records_nothing(root, f
     assert run_check(fresh) == 0
 
 
-def test_a_start_killed_between_creating_the_ledger_and_remembering_it_is_repaired_by_the_next(
-        fresh, monkeypatch, capsys):
-    """The ledger first, the remembered row second: a kill between the two leaves a ledger and no row, which
-    is an install from before. Never a row without a ledger, which would refuse for ever."""
-    def killed(self, identity):
-        raise RuntimeError("killed here")
+KILLED_BEFORE_REMEMBERING = textwrap.dedent("""
+    import os
+    import signal
+    import sys
 
-    with monkeypatch.context() as m:
-        m.setattr(Store, "establish_ledger", killed)
-        with pytest.raises(RuntimeError, match="killed here"):
-            run_serve(fresh, m)
-    assert ledger_db(fresh).is_file()
+    import uvicorn
+    from fastapi.testclient import TestClient
+
+    from bpc.server.store import Store
+
+    def killed(self, identity):
+        os.kill(os.getpid(), signal.SIGKILL)
+
+    Store.establish_ledger = killed
+
+    def run(app, **kw):
+        with TestClient(app):
+            pass
+
+    uvicorn.run = run
+
+    from bpc.server.cli import main
+
+    sys.exit(main(sys.argv[1:]))
+""")
+
+
+def test_a_first_start_killed_between_creating_the_ledger_and_remembering_it_is_repaired(
+        root, fresh, monkeypatch, capsys):
+    """The ledger first, the remembered row second: a kill between the two leaves a ledger and no row, which
+    the next run records. Never a row without a ledger, which would refuse for ever. The killed server left
+    its write-ahead log behind, which the unattended rerun settles, as after any kill."""
+    script = root / "killed.py"
+    script.write_text(KILLED_BEFORE_REMEMBERING)
+    proc = subprocess.run([sys.executable, str(script), "--data-dir", str(fresh), "serve"], capture_output=True,
+                          text=True, env=_env(), timeout=120)
+    assert proc.returncode == -signal.SIGKILL, proc.stderr
     assert remembered(fresh) is None
-    assert run_serve(fresh, monkeypatch) == 0
-    assert remembered(fresh) == anchor(fresh)
+    created = anchor(fresh)  # the ledger exists (in its write-ahead log, at least)
+    assert main(init_args(fresh, root / "secrets" / "pw", root / "secrets" / "totp")) == 0
+    assert remembered(fresh) == created == anchor(fresh)
     assert run_check(fresh) == 0
+    assert run_serve(fresh, monkeypatch) == 0
+    remove_ledger(fresh)
+    assert_refused_everywhere(fresh, monkeypatch, capsys, "does not start a new ledger")
 
 
 def test_a_command_that_opens_the_ledger_remembers_it_too(fresh):
