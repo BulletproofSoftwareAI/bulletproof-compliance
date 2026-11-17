@@ -55,7 +55,8 @@ deployment that uses none of the new flags or settings behaves as before.
 - **`bpcd init --check`** writes nothing and exits 0 only when the setup is finished: `bpcd.json`
   loads, the ledger key (loaded through one `O_NOFOLLOW` descriptor, never created) and the seal key
   (read the same way) and certificate are present, private and match, the summary token file and the
-  controls file (when set) load, the ledger database has this origin and key, the store is there, an
+  controls file (when set) load, the ledger database has this origin and key (and, after the first
+  start, is the ledger the data directory established; see below), the store is there, an
   enabled admin exists, and the init record is there, private, well formed and bound to this ledger
   key (without it the unattended init cannot be repeated). Everything but the admin and the init
   record is the startup check `bpcd serve` itself runs before it listens, with the same loaders, so
@@ -97,10 +98,39 @@ deployment that uses none of the new flags or settings behaves as before.
 
 ### Changes to existing behaviour
 
+- **A ledger lost after the first start is refused, never replaced by a new one.** The first start
+  creates `ledger.sqlite`, and `init --check` and serve accepted a missing or empty one for ever, not
+  only before that start. So after the server had recorded evidence, removing `ledger.sqlite` left
+  `--check` reporting a complete setup, and the next start, or any command that opens the ledger,
+  made a new, empty ledger at the same origin with the same key: the audit history was reset and
+  nothing said so. Right after a ledger exists, bpcd now records which one it is in `server.sqlite`
+  (table `ledger_established`, one row: the anchor key and the ledger's creation time, from its
+  append-only `meta` table). With that row, `init --check`, serve, the unattended init rerun and
+  every command that opens the ledger exit 1 on a missing `ledger.sqlite`, one with no ledger in it,
+  or another ledger (also one made for the same origin and key), and create nothing: `ledger: ... is
+  missing or empty, but this data directory has had a ledger since <time>: bpcd does not start a new
+  ledger in its place; restore ledger.sqlite from a backup, or, to start over on purpose with no
+  history, remove the whole data directory ... and run bpcd init again`. `--check` and serve share
+  the rule, as for every other file. The ledger is created first and the row written second, so a
+  start killed between the two leaves a ledger without a row, which the next run records; no kill
+  leaves a row without a ledger. The ordinary commands (`project`, `token`, `user`, and those that
+  open the ledger) also refuse a missing `server.sqlite` now, as serve and `--check` already did;
+  they used to create a new, empty store, which remembers nothing. **A fresh install** is unchanged:
+  until its first start (or first command that opens the ledger) there is no ledger and no row, and
+  `--check` passes. **Existing installs:** a data directory that already has a ledger is accepted as
+  it is. Its next start, its next command that opens the ledger, or the next unattended `bpcd init`
+  rerun adds the table to `server.sqlite` and records the ledger that is there; `init --check` never
+  writes. From then on: removing `ledger.sqlite` no longer resets bpcd (remove the whole data
+  directory and run `init` again), and a `ledger.sqlite` moved in from another data directory is
+  refused unless its `server.sqlite` comes with it. A restored backup of the same ledger, of any
+  age, is accepted. An older bpcd ignores the new table.
 - **Every command refuses a database name that is not a plain file.** `bpcd project add`, `user add`,
   `token mint` and the other ordinary commands used to open `server.sqlite` after the directory check
   alone; a link planted at that name was followed, and SQLite created and filled its target. The check
-  is now inside the store and the ledger themselves and also covers a `-journal` entry.
+  is now inside the store and the ledger themselves and also covers a `-journal` entry. The
+  unattended rerun of a finished `bpcd init`, which settles the write-ahead logs with a connection of
+  its own, runs the same check first: with a link, FIFO or directory at a database's `-journal` it
+  used to give a traceback or hang on the FIFO, and now exits 1 naming the entry.
 
 - `bpcd init` without the files no longer asks for a password and an authenticator code before
   saying that the data directory is already initialised; it says so first.

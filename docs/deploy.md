@@ -175,6 +175,13 @@ Everything is in the `bpcd_data` volume: `ledger.sqlite`, `server.sqlite`, `blob
 you cannot sign new checkpoints or seal documents under the same identity; leak them and someone else
 can. Back the volume up with bpcd stopped, or copy the SQLite files with `sqlite3 .backup`.
 
+After its first start, `server.sqlite` remembers which ledger the data directory has. If
+`ledger.sqlite` is then missing, empty or a different ledger, `bpcd init --check`, `bpcd serve` and
+every command that opens the ledger exit 1 and say so; none of them begins a new ledger. Put
+`ledger.sqlite` back from the backup. To start over on purpose, with no history, remove the whole
+data directory (everything in the volume) and run `init` again; removing `ledger.sqlite` alone does
+not reset bpcd.
+
 Auditors pin the ledger's anchor key. Until the first key rotation it is the key served at
 `https://compliance.acme.com/.well-known/jwks.json` (the `x` value). Note it right after `init` and
 publish it somewhere independent of the server, for example in the witness repository.

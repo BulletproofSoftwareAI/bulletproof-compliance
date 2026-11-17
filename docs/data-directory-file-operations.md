@@ -55,7 +55,7 @@ function names stay valid after later edits.
   fails, and a directory of theirs put in its place is refused: not bpcd's uid), though still not read
   anything in it.
 - **Names reserved for regular files hold regular files.** `bpcd.json`, the init record, the lock, the
-  ledger key, the seal key, `seal.crt`, both databases and their `-wal` and `-shm`, every blob
+  ledger key, the seal key, `seal.crt`, both databases and their `-wal`, `-shm` and `-journal`, every blob
   (`blobs/<project>/<ref>`) and every document file (`documents/<project>/<type>/<id>/<file>`): a
   directory, FIFO, socket or link there is refused, naming it, by init (fresh and resumed), `init
   --check` and serve alike (9082b30). Blobs and document files are judged by `directory_problems`
@@ -66,9 +66,29 @@ function names stay valid after later edits.
   `lstat` first, so a FIFO is refused instead of hanging the command (before 9082b30, a FIFO at
   `bpcd.json` hung init, `--check` and serve, at the controls file `--check` and serve, and at
   `seal.crt` a resumed init).
-- **Fixed names in the data directory are never followed.** The lock, the databases (and their `-wal`
-  and `-shm`), the keys, the init record, blobs and document files are opened without following a
-  link at the last component, or checked with `lstat` first.
+- **Fixed names in the data directory are never followed.** The lock, the databases (and their `-wal`,
+  `-shm` and `-journal`), the keys, the init record, blobs and document files are opened without
+  following a link at the last component, or checked with `lstat` first. Every SQLite connection bpcd
+  opens, for reading or writing, comes after `signing.database_link_problem` on that database (rows 29
+  to 37 and 56 to 58); the unattended rerun's own connection was the last without it (8eeaff1).
+- **An established ledger is never replaced by a new one.** The first start creates `ledger.sqlite`;
+  until then a missing ledger is a fresh install. Right after the ledger exists, bpcd records which
+  ledger this data directory has in `server.sqlite` (table `ledger_established`, one row, never
+  changed): the anchor key and the time the ledger was created, both from the ledger's append-only
+  `meta` table. From then on `init --check`, serve, the unattended init rerun and every command that
+  opens the ledger refuse a missing `ledger.sqlite`, one with no ledger in it, or another ledger
+  (also one made for the same origin with the same key), naming the recovery, and create nothing
+  (872bb16). Before, such a loss was taken for a first start: `--check` said complete and the next
+  start made a new, empty ledger. The row lives in the store because removing the ledger's files does
+  not remove the store, and a missing store is refused by every command, never recreated (row 59).
+  The ledger is created first and the row second, so a kill between the two leaves a ledger without
+  a row, which the next start or unattended rerun records; a row without a ledger cannot arise. An
+  install from before 872bb16 has a ledger and no row and is recorded the same way. Not detected: an
+  older copy of the same ledger (a restored backup is exactly that, and is accepted), and a ledger
+  and store replaced together; the signed checkpoints published to the witness are what show those.
+  To recover, restore `ledger.sqlite` from a backup. To start over on purpose, with no history,
+  remove the whole data directory (or empty it) and run `bpcd init` again; removing the ledger
+  alone no longer does that.
 - **The lock lasts as long as the ledger work.** See "The process lock at shutdown" below.
 - **Threat model.** These rules stop entries that bpcd did not make from redirecting it: a link
   restored from a backup, another user or container on a shared volume, or an operator's mistake.
@@ -142,12 +162,12 @@ database's" is the mode SQLite copies from the database file; "checks" is what a
 | 29 | store.py:67-78, 94 | \*.sqlite, -wal, -shm | `lstat`; `stat` of the -wal | no | rule | - | - | Safe: read only (85e2536) |
 | 30 | store.py:110 | server.sqlite | SQLite `mode=ro&immutable=1` | (checked first) | rule | - | - | Safe: links refused first; creates nothing |
 | 31 | store.py:135-136 (07ec675); setup.py:278 (9082b30) | server.sqlite, -wal, -shm, -journal | `database_link_problem` inside `Store()` itself (530d83b: every command, not only init, `--check` and serve), `create_private_database` (row 54), then SQLite read-write (WAL) | yes (SQLite) | rule | C, O | 0600 exact; sidecars the database's | Safe: serve opens it only after the startup check refused links and non-regular entries; init's admin step only after `database_link_problem` (9082b30: a resumed init with a link at server.sqlite wrote the whole store into the link's target; a directory or FIFO gave a traceback). Fixed now (07ec675): SQLite created the store 0644 less the umask, and its sidecars with the database's mode, so password hashes and TOTP seeds were readable by anyone who could enter the data directory, which the rule then allowed at 0755 (fixed by 0b34b93). An existing 0644 store is left and accepted |
-| 32 | ledger.py:171-172 (07ec675) | ledger.sqlite, -wal, -shm, -journal | `database_link_problem` inside `Ledger()` itself (530d83b), `create_private_database`, then SQLite read-write (WAL) | yes (SQLite) | rule | C, O | 0600 exact; sidecars the database's | Same as 31 |
-| 33 | ledger.py:761 | ledger.sqlite | SQLite `immutable=1` (startup check) | (checked first) | rule | - | - | Safe: links refused first (row 29); read only |
+| 32 | ledger.py:176-191 (872bb16) | ledger.sqlite, -wal, -shm, -journal | `database_link_problem` inside `Ledger()` itself (530d83b), `create_private_database`, then SQLite read-write (WAL) | yes (SQLite) | rule | C, O | 0600 exact; sidecars the database's | Same as 31. Fixed now (872bb16): with a ledger remembered in the store (row 57), a missing database is refused before `create_private_database`, and one with no ledger or another ledger is refused through the connection before the first write, which is then closed; nothing is created or initialised. Before, every open initialised whatever was missing |
+| 33 | ledger.py:827-852 (872bb16) | ledger.sqlite | `ledger_file_problem`: SQLite `immutable=1` (startup check) | (checked first) | rule | - | - | Safe: links refused first (row 29); read only. 872bb16: also judges a missing or empty database against the remembered ledger (row 56), with the function `Ledger()` uses (`_established_problem`), so `--check` and serve agree with every command |
 | 34 | setup.py:366-368 | server.sqlite | `_read_only_store` (immutable) | no | rule | - | - | Fixed now (0ad62ff). Read a linked store's target |
 | 35 | setup.py:382-384 | server.sqlite | resume probe, SQLite `mode=ro` (may create -shm) | no | rule | C (-shm) | the database's | Fixed now (0ad62ff). Opened a linked store, and SQLite put -shm next to the target |
 | 36 | setup.py:465 | server.sqlite | finished-setup comparison | no | rule | - | - | Fixed now (0ad62ff): a link is left for the check that follows, which names it |
-| 37 | setup.py:440-457 | \*.sqlite | `settle_databases`: read-write connect, `wal_checkpoint` | no | rule | O | - | Fixed now (abcafb0): skipped when a directory fails the rule; links and non-regular entries were already skipped (85e2536) |
+| 37 | setup.py:445-463 (8eeaff1) | \*.sqlite, -wal, -shm, -journal | `settle_databases`: `database_link_problem`, then read-write connect, `wal_checkpoint` | no | rule | O | - | Fixed now (abcafb0): skipped when a directory fails the rule; a link or non-regular entry at the database, its -wal or its -shm was already skipped (85e2536). Fixed now (8eeaff1): the -journal was not looked at, so with a link, FIFO or directory there the unattended rerun still connected, and SQLite, looking for a hot journal, gave a traceback (link, directory) or hung (FIFO). It now runs the check `Store()` and `Ledger()` run, and the setup check that follows refuses the entry by name |
 | 38 | ledger.py:453-466 (07ec675) | blobs/\<p\>/\<ref\> | `open(O_CREAT\|O_EXCL, 0o600)`, fsync, `fchmod(0o400)`; unlink on error | no | rule | C, D | 0400 exact | Fixed now (0ad62ff): the mode was set by name with `chmod`. 07ec675: 0400, was 0444 (a payload is evidence) |
 | 39 | ledger.py:466-485 | blobs/\<p\>/\<ref\> | `read_blob`: `open(O_NOFOLLOW\|O_NONBLOCK)`, fstat regular | no | rule | - | - | Fixed now (0ad62ff). Was `read_bytes`, which followed a link |
 | 40 | ledger.py:263, 345 | blobs/\<p\>/\<ref\> | unlink of a blob just written, after a failed append | no | rule | D | - | Safe: its own new name, in a checked directory |
@@ -166,6 +186,10 @@ database's" is the mode SQLite copies from the database file; "checks" is what a
 | 53 | signing.py:355-382 (07ec675) | a directory `ensure_directory` just created | `_set_new_directory_mode`: `open(O_DIRECTORY\|O_NOFOLLOW)`, fstat uid, `fchmod` | no | rule | mode | exactly as asked | Fixed now (07ec675): `os.mkdir` applied the umask (never wider, but 0277 left a directory bpcd could not write). Only a directory it created; one that was there keeps its mode and is judged by the rule |
 | 54 | signing.py:267-282 (07ec675) | server.sqlite, ledger.sqlite (missing) | `create_private_database`: `open(O_CREAT\|O_EXCL)`, `fchmod(0o600)` | no (O_EXCL) | rule | C | 0600 exact | Fixed now (07ec675): new. An empty file is an empty database; SQLite then gives each sidecar this mode, whenever any connection creates one (tested under umask 000 and 022, and for a sidecar recreated by a later connection) |
 | 55 | signing.py:285-296, bundle.py:151-169, cli.py:516-520 (07ec675) | `bpcd export DEST`, portal bundle, `population --out` | `open_private_output`: `open(O_CREAT)`, `fchmod(0o600)`, `ftruncate`; tree directories `mkdir(0o700)` one level at a time | yes (operator's path) | yes (operator's path) | C, T | 0600 exact; directories 0700 less umask | Fixed now (07ec675): were 0644 / 0755 under umask 022 and world-writable under umask 000, though a bundle holds payloads and documents. An existing file is made 0600 before it is truncated |
+| 56 | store.py:114-130 (59f8d5d); app.py:592-598 (872bb16) | server.sqlite | `established_ledger_recorded`: `database_link_problem`, then SQLite `immutable=1` (startup check, unattended rerun) | (checked first) | rule | - | - | Fixed now (872bb16): new. Reads which ledger the data directory established, without writing; a store from before the table existed remembers none |
+| 57 | app.py:101-105, store.py:176-183 (872bb16); setup.py:466-484 | server.sqlite | `Store.establish_ledger`: one `INSERT OR IGNORE` into `ledger_established`, then `wal_checkpoint`; from `open_services` (serve and every command that opens the ledger) right after `Ledger()` returned, and from the unattended rerun of a finished init (`remember_established_ledger`, under the process lock, after the setup check passed) | (row 31) | rule | O | - | Fixed now (872bb16): new. Written once and never changed; ledger first, row second, so a kill between the two is repaired by the next run. `init --check` never writes it. A never-started setup has no ledger, so the rerun opens nothing for writing |
+| 58 | ledger.py:809-824 (59f8d5d) | ledger.sqlite | `stored_ledger_identity`: `database_link_problem`, then SQLite `immutable=1` (unattended rerun only) | (checked first) | rule | - | - | Safe: read only, after the setup check passed |
+| 59 | cli.py:388-392 (872bb16) | server.sqlite | `lexists` before `Store()` in `project`, `token`, `user` and the commands that open the ledger | no | rule | - | - | Fixed now (872bb16): these commands created a new, empty store when it was missing (serve and `--check` already refused that), and with it a data directory with no users and no remembered ledger. A missing store is refused; only init creates one |
 
 Not reachable from init, `--check` or serve, so not listed: `bpcd controls export DIR` (the public
 controls catalog, written where you tell it with your umask), `bpcd token generate` (`write_new_file`,
