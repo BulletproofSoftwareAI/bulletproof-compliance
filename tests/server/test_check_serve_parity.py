@@ -9,6 +9,7 @@ Items serve does not load (the init record, an enabled admin) are what --check a
 setup; they are pinned separately below.
 """
 
+import gc
 import json
 import os
 import shutil
@@ -123,7 +124,12 @@ def run_serve(d: Path, monkeypatch) -> int:
             pass
 
     monkeypatch.setattr(uvicorn, "run", run)
-    return call_promptly(main, ["--data-dir", str(d), "serve"], root=d.parent)
+    code = call_promptly(main, ["--data-dir", str(d), "serve"], root=d.parent)
+    # A real `serve` ends with its process. Here the app outlives the call, and its store connection (with
+    # the -wal and -shm files) lasts until the collector frees it: at some later moment, such as in the
+    # middle of a "--check wrote nothing" comparison. Free it now, so the files are settled on return.
+    gc.collect()
+    return code
 
 
 # ── breakages ────────────────────────────────────────────────────────────────
