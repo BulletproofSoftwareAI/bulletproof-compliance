@@ -445,15 +445,16 @@ def _init_record_problems(cfg: ServerConfig) -> list[str]:
 def settle_databases(cfg: ServerConfig) -> None:
     """Move committed write-ahead-log changes into the store and ledger files, under the process lock (so
     never while bpcd serves). Only the unattended rerun does this; `init --check` writes nothing and refuses
-    a database whose WAL is not empty. Entries that are not regular files are left for the check to refuse."""
+    a database whose WAL is not empty. A database whose name, -wal, -shm or -journal is not a plain file
+    (database_link_problem, the check Store and Ledger run before they connect) is not opened: SQLite
+    would look for a hot journal there, follow a link, block on a FIFO. It is left for the check to refuse."""
     from .app import directory_problems, single_process_lock
 
     if directory_problems(cfg):  # nothing is written into a directory the check refuses; it reports it
         return
     with single_process_lock(cfg.lock_file):
         for db in (cfg.store_db, cfg.ledger_db):
-            entries = (db, db.with_name(db.name + "-wal"), db.with_name(db.name + "-shm"))
-            if not db.exists() or any(e.is_symlink() or (e.exists() and not e.is_file()) for e in entries):
+            if database_link_problem(db) or not db.exists():  # judged right before the connection
                 continue
             con = sqlite3.connect(db)
             try:
