@@ -82,6 +82,7 @@ def template(tmp_path_factory):
     body = json.loads(config.read_text())
     body.update(controls_file=str(controls), checkpoint_interval_s=0, sync_interval_s=0)  # no jobs, no network
     config.write_text(json.dumps(body))
+    shutil.copy2(d / "server.sqlite", root / STORE_BEFORE_FIRST_START)  # it remembers no ledger yet
     serve_once = root / "serve_once.py"
     serve_once.write_text(SERVE_ONCE)
     proc = subprocess.run([sys.executable, str(serve_once), "--data-dir", str(d), "serve"], capture_output=True,
@@ -148,6 +149,32 @@ def _remove_db(path: Path) -> None:
 def _garbage_db(path: Path) -> None:
     _remove_db(path)
     path.write_bytes(b"this is not an SQLite database " * 64)
+
+
+STORE_BEFORE_FIRST_START = "server.sqlite.before-first-start"  # the template keeps a copy beside d/
+
+
+def _empty_db(path: Path) -> None:
+    _remove_db(path)
+    path.write_bytes(b"")
+    os.chmod(path, 0o600)
+
+
+def _store_remembers_no_ledger(root: Path) -> None:
+    """Put back the store as init left it, before the first start: the same admin, no ledger remembered.
+    With a ledger beside it, that is an install from before bpcd remembered the ledger it established."""
+    store = _cfg(root).store_db
+    _remove_db(store)
+    shutil.copy2(root / STORE_BEFORE_FIRST_START, store)
+
+
+def _other_ledger_same_origin(root: Path) -> None:
+    """A valid ledger for this setup's origin and key, but not the one it established."""
+    from bpc.core.ledger import Ledger
+
+    cfg = _cfg(root)
+    _remove_db(cfg.ledger_db)
+    Ledger(cfg.ledger_db, cfg.blob_dir, signer=FileSigner.load(cfg.ledger_key), origin=cfg.origin).close()
 
 
 def _edit_config(root: Path, **change) -> None:
@@ -364,7 +391,16 @@ BREAK = {
         **_file_rows(lambda r: _cfg(r).seal_cert),
     },
     "ledger database": {
-        "missing": (lambda r: _remove_db(_cfg(r).ledger_db), False),  # the first start creates it
+        # The template was served once, so its store remembers the ledger: both refuse its loss, and neither
+        # answers it with a new ledger. Before the first start, a missing ledger is a fresh install.
+        "missing": (lambda r: _remove_db(_cfg(r).ledger_db), True),
+        "missing before the first start": (lambda r: (_remove_db(_cfg(r).ledger_db), _store_remembers_no_ledger(r)),
+                                           False),
+        "empty": (lambda r: _empty_db(_cfg(r).ledger_db), True),
+        "empty before the first start": (lambda r: (_empty_db(_cfg(r).ledger_db), _store_remembers_no_ledger(r)),
+                                         False),
+        "another ledger of this origin and key": (_other_ledger_same_origin, True),
+        "not remembered yet (an install from before)": (_store_remembers_no_ledger, False),  # the start records it
         "malformed": (lambda r: _garbage_db(_cfg(r).ledger_db), True),
         "another origin": (_other_ledger_origin, True),
         **_database_rows(lambda r: _cfg(r).ledger_db),
