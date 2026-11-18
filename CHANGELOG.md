@@ -5,6 +5,8 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 
 ## 0.1.0.dev11 — 2026-11-17 Stack integration: unattended resumable init, owner-only data directory, an established ledger is never replaced
 
+After the release (2026-11-17): the setup instructions now pin v0.1.0.dev11. `src/bpc/release.py`, the README install line and Action reference, and `action/witness/witness-workflow.yml` name commit `ff7c5f316434c0a7c34143e712509486ec6217cd` (the commit tag v0.1.0.dev11 peels to). The text below that says the pins still name v0.1.0.dev10 describes the release as tagged.
+
 Running bpcd inside a container platform that sets it up without a terminal, may kill the setup at
 any point, has no internet access and shows bpcd on a dashboard. Every addition is opt-in: a
 deployment that uses none of the new flags or settings behaves as before.
