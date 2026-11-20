@@ -182,3 +182,24 @@ bpc status
 ```bash
 bpc witness https://compliance.acme.com --origin compliance.acme.com/acme --anchor <server-key> --state witness/
 ```
+
+## Place in the Bulletproof suite
+
+[bulletproofsoftware](https://github.com/BulletproofSoftwareAI/bulletproofsoftware) installs
+the whole Bulletproof toolset as one Docker Compose stack, and bpcd is one of its services.
+That suite's release one is in progress and not published yet.
+
+- The suite's `components.lock` pins this repo at tag `v0.1.0.dev11`, commit
+  `ff7c5f316434c0a7c34143e712509486ec6217cd`, for its `python-services` and `workspace`
+  images: bpcd in `python-services`, and `bpc` with its MCP server in `workspace` for the
+  plugin. At the suite's `main` (`2ce8910`), only the bpcd part is built
+  (`build/components/compliance.sh`); no file under its `images/workspace/` names this repo yet.
+- In the suite's `compose.yaml` bpcd runs in its own container,
+  `bulletproofsoftware-compliance`, with its ledger, keys and documents on the
+  `compliance-data` volume. The suite's `compliance-init` runs `bpcd init` with
+  `--no-timestamping`, and its service run script unsets `BPC_GITHUB_TOKEN` before bpcd starts.
+- The stack's front door passes on only `GET` and `HEAD` of `/api/compliance/readyz` and
+  `/api/compliance/v1/summary`, and only to a session signed in to the stack's home page.
+- `main` is one commit ahead of that pin: `9f30fdd` moves the setup pins in this README,
+  `action/witness/witness-workflow.yml` and `src/bpc/release.py` from `v0.1.0.dev10` to
+  `v0.1.0.dev11`, and notes that in `CHANGELOG.md`.
