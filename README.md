@@ -182,3 +182,28 @@ bpc status
 ```bash
 bpc witness https://compliance.acme.com --origin compliance.acme.com/acme --anchor <server-key> --state witness/
 ```
+
+## Place in the Bulletproof suite
+
+[bulletproofsoftware](https://github.com/BulletproofSoftwareAI/bulletproofsoftware) installs
+the whole Bulletproof toolset as one Docker Compose stack, and bpcd is one of its services.
+That suite's release one is in progress and has no tag yet. What the suite's `main` records
+today:
+
+- `components.lock` pins this repo at tag `v0.1.0.dev13`, commit
+  `2e5ef708cfa3f9ef00bfa07e200ad37111b9fe80` (this repo's `main`), for its `python-services`
+  and `workspace` images. `build/components/compliance.sh` installs the server into the
+  `python-services` image; nothing is built for `workspace` yet: no file under the suite's
+  `images/workspace/` names this repo.
+- In the suite's `compose.yaml` bpcd is the `compliance` service, in its own container
+  (`bulletproofsoftware-compliance` by default), with its ledger, keys and documents on the
+  `compliance-data` volume. The service's start script, `compliance-init`, runs `bpcd init`
+  with `--no-timestamping`, and its run script unsets `BPC_GITHUB_TOKEN` before bpcd starts.
+- The stack's front door passes on only `GET` and `HEAD` of `/api/compliance/readyz` and
+  `/api/compliance/v1/summary`, and only for a session signed in to the stack's home page;
+  bpcd still checks its own read-only summary token there. The portal itself is not shown
+  inside the stack yet. The suite's design shows each product's own UI inside its frame
+  (`docs/dashboard.md`, "Full views inside the frame"); for this portal that is not built yet.
+- The setup instructions in this README still pin the client install and the Action to the
+  commit of `v0.1.0.dev12`. The pin will move to `v0.1.0.dev13` in a commit made after that
+  release (`CHANGELOG.md`, 0.1.0.dev13).
