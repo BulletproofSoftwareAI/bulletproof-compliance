@@ -34,11 +34,13 @@ takes --data-dir (default $BPCD_DATA_DIR).
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import getpass
 import os
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from ..core.ledger import LedgerError
 from ..docs.base import DocumentError
@@ -51,8 +53,9 @@ from ..docs.sbom import issue_sbom_bundle
 from ..docs.pdf import macos_library_env, renderer_problem
 from .auth import INGEST_TOKEN_PREFIX, SUMMARY_TOKEN_PREFIX, hash_password, new_totp_secret, totp_uri, verify_totp
 from .config import CONFIG_NAME, ConfigError, ServerConfig, SingleProcessError
+from .frame import FRAME_ANCESTORS, FrameError, FrameSettings, normalise_base_path, read_identity_key_file
 from .retention import run_retention
-from .secretfile import (TOTP_ENCODINGS, read_password_file, read_token_file, read_totp_secret_file,
+from .secretfile import (TOTP_ENCODINGS, SecretFileError, read_password_file, read_token_file, read_totp_secret_file,
                          write_token_file)
 from .setup import (INIT_RECORD_NAME, MIN_PASSWORD, InitRequest, SetupError, binding_problem, credential_differences,
                     finished_setup_differences, interrupted_admin_exists, read_init_record, remove_leftovers,
@@ -234,6 +237,22 @@ def main(argv: list[str] | None = None) -> int:
     sv.add_argument("--trusted-proxy", action="append", default=[], metavar="IP",
                     help="take the client address from X-Forwarded-For only on connections from this proxy "
                          "(repeatable; without it forwarded headers are ignored)")
+    # Serving the portal inside another product's frame (frame.py). Never stored in bpcd.json.
+    sv.add_argument("--public-url", metavar="URL",
+                    help="the address browsers use in this run, overriding bpcd.json's public_url (the Origin "
+                         "a portal form must come from); https, or plain http for localhost only")
+    sv.add_argument("--base-path", default="", metavar="PATH",
+                    help="the path prefix the reverse proxy serves the portal under and strips (e.g. /compliance)")
+    sv.add_argument("--frame-ancestors", choices=FRAME_ANCESTORS, default="none",
+                    help="'self' lets same-origin pages frame the portal (default: none)")
+    sv.add_argument("--identity-key-file", metavar="FILE",
+                    help="the identity mode: the 32-byte key (unpadded base64url) the frame signs X-Bp-Identity "
+                         "with; the frame's sign-in replaces the portal's own")
+    sv.add_argument("--identity-user", metavar="EMAIL",
+                    help="the one admin account the identity mode signs in (goes with --identity-key-file)")
+    sv.add_argument("--step-up-totp-secret-file", metavar="FILE",
+                    help="the identity mode: check step-up codes against this TOTP secret (base32), read at "
+                         "every step-up, instead of the account's own")
 
     args = ap.parse_args(argv)
     if args.cmd == "token" and args.sub == "generate":
@@ -376,12 +395,34 @@ def serve_log_config() -> dict:
     return config
 
 
+def _frame_settings(cfg: ServerConfig, args: argparse.Namespace) -> tuple[ServerConfig, FrameSettings]:
+    """serve's frame options (frame.py), checked before anything starts; the key file is read now."""
+    try:
+        if args.public_url:
+            url = args.public_url.rstrip("/")
+            if urlsplit(url).path or urlsplit(url).query or urlsplit(url).fragment:
+                raise CliError("--public-url is scheme://host[:port] only, without a path")
+            cfg = dataclasses.replace(cfg, public_url=url)
+        if bool(args.identity_key_file) != bool(args.identity_user):
+            raise CliError("--identity-key-file and --identity-user go together")
+        if args.step_up_totp_secret_file and not os.path.isabs(args.step_up_totp_secret_file):
+            raise CliError("--step-up-totp-secret-file must be an absolute path")
+        key = read_identity_key_file(args.identity_key_file) if args.identity_key_file else None
+        frame = FrameSettings(base_path=normalise_base_path(args.base_path), frame_ancestors=args.frame_ancestors,
+                              identity_key=key, identity_user=(args.identity_user or "").strip().lower(),
+                              step_up_totp_file=args.step_up_totp_secret_file or "")
+    except (FrameError, SecretFileError) as exc:
+        raise CliError(str(exc)) from None
+    return cfg, frame
+
+
 def _run(cfg: ServerConfig, args: argparse.Namespace) -> int:
     if args.cmd == "serve":
         import uvicorn
 
         from .app import create_app, startup_problems
 
+        cfg, frame = _frame_settings(cfg, args)
         # Refuse to start on anything `bpcd init --check` reports for these files (the same list, the same
         # loaders), before the lock is taken or any file is created.
         problems = startup_problems(cfg)
@@ -389,7 +430,7 @@ def _run(cfg: ServerConfig, args: argparse.Namespace) -> int:
             raise CliError(f"{cfg.data_dir}: cannot start: " + "; ".join(problems))
         # The sign-in throttle counts failures per client address, so behind a reverse proxy the real
         # address must come from the proxy, and only from it: anyone else could forge the header.
-        uvicorn.run(create_app(cfg), host=args.host, port=args.port, workers=1,
+        uvicorn.run(create_app(cfg, frame=frame), host=args.host, port=args.port, workers=1,
                     proxy_headers=bool(args.trusted_proxy), forwarded_allow_ips=args.trusted_proxy or None,
                     server_header=False, log_config=serve_log_config())
         return 0

@@ -16,7 +16,7 @@ from collections.abc import Callable
 from typing import Any
 
 from fastapi import FastAPI, Request
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 
 from ..core.ledger import IdempotencyConflict
@@ -24,6 +24,7 @@ from ..docs import cisa
 from ..docs.base import DocumentError
 from ..docs.issue import issue_cisa_attestation, issued_documents
 from ..docs.pdf import PdfError, renderer_problem
+from .frame import go
 from .stepup import totp_step_up
 from .trust import CREDENTIALS, authorise
 
@@ -95,7 +96,7 @@ def mount_cisa(app: FastAPI, *, svc_of: Callable, session: Callable, checked_for
             return forbidden(request, str(exc), 422)
         except (PdfError, OSError) as exc:
             return forbidden(request, f"The document could not be rendered: {renderer_problem() or exc}", 503)
-        return RedirectResponse(f"/projects/{project}/documents/{doc.doc_id}", status_code=303)
+        return go(request, f"/projects/{project}/documents/{doc.doc_id}")
 
     @app.post("/projects/{project}/documents/{doc_id}/sign")
     async def sign(project: str, doc_id: str, request: Request) -> Response:
@@ -173,8 +174,8 @@ def mount_cisa(app: FastAPI, *, svc_of: Callable, session: Callable, checked_for
             return forbidden(request, f"The signature is recorded, but the signed document could not be rendered: "
                                       f"{renderer_problem() or exc}. Issue it again once rendering works.", 503)
         if doc is None:
-            return RedirectResponse(f"/projects/{project}/documents/{doc_id}", status_code=303)
+            return go(request, f"/projects/{project}/documents/{doc_id}")
         if doc.record["attrs"].get("state") != "signed":  # pragma: no cover - the builder disagreed with the portal
             return forbidden(request, "The signature was recorded but did not validate; the new version is a draft.",
                              500)
-        return RedirectResponse(f"/projects/{project}/documents/{doc.doc_id}", status_code=303)
+        return go(request, f"/projects/{project}/documents/{doc.doc_id}")

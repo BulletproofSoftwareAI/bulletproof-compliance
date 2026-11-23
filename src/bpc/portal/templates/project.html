@@ -1,14 +1,14 @@
 {% extends "base.html" %}
 {% block title %}{{ project.name }}{% endblock %}
 {% block main %}
-<p class="crumbs"><a href="/">Overview</a> / {{ project.id }}</p>
+<p class="crumbs"><a href="{{ base }}/">Overview</a> / {{ project.id }}</p>
 <h1>{{ project.name }}</h1>
 <p class="muted">{{ size }} ledger records · {{ project.repos | join(", ") or "no repositories connected" }}</p>
 <nav class="sub" aria-label="Project">
-  <a href="/projects/{{ project.id }}/controls">Controls</a>
-  <a href="/projects/{{ project.id }}/ai">AI activity</a>
-  {% if can_audit %}<a href="/projects/{{ project.id }}/audit">Auditor workspace</a>{% endif %}
-  {% if user.has("admin") %}<a href="/connect/{{ project.id }}">Connection status</a>{% endif %}
+  <a href="{{ base }}/projects/{{ project.id }}/controls">Controls</a>
+  <a href="{{ base }}/projects/{{ project.id }}/ai">AI activity</a>
+  {% if can_audit %}<a href="{{ base }}/projects/{{ project.id }}/audit">Auditor workspace</a>{% endif %}
+  {% if user.has("admin") and not identity_mode %}<a href="{{ base }}/connect/{{ project.id }}">Connection status</a>{% endif %}
 </nav>
 <section class="card">
   <h2>Pull requests</h2>
@@ -22,7 +22,7 @@
         <td>{{ p.author }}</td>
         <td>{{ p.ai_coauthors | join("; ") or "none" }}</td>
         {% if can_issue %}<td>
-          <form method="post" action="/projects/{{ project.id }}/documents">
+          <form method="post" action="{{ base }}/projects/{{ project.id }}/documents">
             <input type="hidden" name="csrf" value="{{ csrf }}">
             <input type="hidden" name="kind" value="ai-provenance">
             <input type="hidden" name="repo" value="{{ p.repo }}">
@@ -39,7 +39,7 @@
 {% if can_issue %}
 <section class="card">
   <h2>Reports</h2>
-  <form method="post" action="/projects/{{ project.id }}/documents" class="inline">
+  <form method="post" action="{{ base }}/projects/{{ project.id }}/documents" class="inline">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="kind" value="conformance">
     <label>Conformance report for
@@ -47,7 +47,7 @@
     </label>
     <button type="submit" class="small">Issue</button>
   </form>
-  <form method="post" action="/projects/{{ project.id }}/documents" class="inline">
+  <form method="post" action="{{ base }}/projects/{{ project.id }}/documents" class="inline">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="kind" value="change-pack">
     <label>SOC 2 CC8.1 change-management pack from <input type="date" name="from" required></label>
@@ -56,7 +56,7 @@
   </form>
   <div class="inline">
   {% for kind, label in [("poam", "POA&M"), ("overview", "Compliance overview"), ("ai-bom", "AI-BOM"), ("agents", "Agent inventory")] %}
-  <form method="post" action="/projects/{{ project.id }}/documents" class="inline">
+  <form method="post" action="{{ base }}/projects/{{ project.id }}/documents" class="inline">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="kind" value="{{ kind }}">
     <button type="submit" class="small">Issue {{ label }}</button>
@@ -64,7 +64,7 @@
   {% endfor %}
   </div>
   {% if project.repos %}
-  <form method="post" action="/projects/{{ project.id }}/documents" class="inline">
+  <form method="post" action="{{ base }}/projects/{{ project.id }}/documents" class="inline">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="kind" value="sbom">
     <label>SBOM/VEX bundle for <select name="repo">{% for r in project.repos %}<option value="{{ r }}">{{ r }}</option>{% endfor %}</select></label>
@@ -75,7 +75,7 @@
   <p class="muted">Reports are judged at a fresh signed checkpoint. A change pack needs a period that has ended.</p>
   <details>
     <summary>Prepare a CISA secure software development attestation (draft for signature)</summary>
-    <form method="post" action="/projects/{{ project.id }}/attestations" class="stack">
+    <form method="post" action="{{ base }}/projects/{{ project.id }}/attestations" class="stack">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label>Product name <input name="software" maxlength="200" required></label>
       <label>Version <input name="version" maxlength="100" required></label>
@@ -95,7 +95,7 @@
   {% if docs %}
   <ul class="list">
   {% for d in docs %}
-    <li><a href="/projects/{{ project.id }}/documents/{{ d.attrs.doc_id }}">{% if d.attrs.title %}{{ d.attrs.title }}{% else %}{{ d.attrs.doc_type }} · {{ d.attrs.subject.repo }}#{{ d.attrs.subject.pr }}{% endif %} v{{ d.attrs.version }}</a> <span class="muted">{{ d.received_ts[:16] | replace("T", " ") }}</span></li>
+    <li><a href="{{ base }}/projects/{{ project.id }}/documents/{{ d.attrs.doc_id }}">{% if d.attrs.title %}{{ d.attrs.title }}{% else %}{{ d.attrs.doc_type }} · {{ d.attrs.subject.repo }}#{{ d.attrs.subject.pr }}{% endif %} v{{ d.attrs.version }}</a> <span class="muted">{{ d.received_ts[:16] | replace("T", " ") }}</span></li>
   {% endfor %}
   </ul>
   {% else %}<p>None yet.</p>{% endif %}

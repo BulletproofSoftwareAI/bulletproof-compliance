@@ -3,6 +3,28 @@
 All notable changes to bulletproof-compliance. Versions follow [PEP 440](https://peps.python.org/pep-0440/)
 (`pyproject.toml` is the version source).
 
+## Unreleased
+
+- **The portal can be served inside another product's frame** (`src/bpc/server/frame.py`,
+  `docs/deploy.md` "Inside another product's frame"). New `bpcd serve` options, none stored in
+  `bpcd.json`, and with none of them nothing changes:
+  - `--base-path`: every link, form, redirect and cookie Path carries the prefix the proxy strips;
+  - `--frame-ancestors self`: `frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN`;
+  - `--identity-key-file` with `--identity-user`: the identity mode, where a signed,
+    short-lived `X-Bp-Identity` header (HMAC-SHA256, at most 60 s plus 5 s skew) from the frame's sign-in is the
+    only way to a session, for one admin account; password sign-in, sign-out and "Connect a
+    project" are refused;
+  - `--step-up-totp-secret-file`: the TOTP step-up checks codes against the frame's secret, read
+    at every step-up. The step-up itself is unchanged: no header records a human decision;
+  - `--public-url`: overrides `bpcd.json`'s `public_url` for the run.
+- Tests: `tests/server/test_frame.py`, through a prefix-stripping proxy in the test: every page
+  reachable from the overview links only under the prefix; cookies carry the Path; headers for both
+  framing values; the identity header forged, under another key, expired, replayed after expiry,
+  too far ahead, for another user, twice, malformed, or missing (each gives no session); a session
+  cookie without the header is not a session; the step-up against the frame's secret, once only,
+  while its file is absent, and when it is unusable. A static guard keeps template links and
+  portal redirects on the prefix.
+
 ## 0.1.0.dev13 — 2026-11-23 The sign-in log holds no typed identifier
 
 ### Known limitation of this release

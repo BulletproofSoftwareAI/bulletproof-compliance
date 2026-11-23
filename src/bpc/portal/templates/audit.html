@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Auditor workspace: {{ project.name }}{% endblock %}
 {% block main %}
-<p class="crumbs"><a href="/">Overview</a> / <a href="/projects/{{ project.id }}">{{ project.name }}</a> / Auditor workspace</p>
+<p class="crumbs"><a href="{{ base }}/">Overview</a> / <a href="{{ base }}/projects/{{ project.id }}">{{ project.name }}</a> / Auditor workspace</p>
 <h1>Auditor workspace</h1>
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 <p class="muted">Periods are in UTC. <strong>From</strong> is inclusive and <strong>to</strong> is exclusive: a date
@@ -12,7 +12,7 @@
   <h2>Population</h2>
   <p class="muted">Every item the control applied to in the period, as JSON. The file is identical to what
     <code>bpcd population {{ project.id }} CONTROL --from FROM --to TO</code> prints.</p>
-  <form method="get" action="/projects/{{ project.id }}/audit/population" class="inline">
+  <form method="get" action="{{ base }}/projects/{{ project.id }}/audit/population" class="inline">
     <label>Control
       <select name="control" required>
         {% for c in controls %}<option value="{{ c.id }}" {% if form.control == c.id %}selected{% endif %}>{{ c.id }}: {{ c.title }}</option>{% endfor %}
@@ -29,7 +29,7 @@
   <p class="muted">Items are ranked by sha256(seed ‖ key) and the first ones taken. The seed, the population's
     sha256 and the selection are recorded in the ledger before you see them. The same seed over the same population
     always selects the same items, so a recorded seed lets anyone repeat the draw; leave it empty for a new random one.</p>
-  <form method="post" action="/projects/{{ project.id }}/audit/samples" class="inline">
+  <form method="post" action="{{ base }}/projects/{{ project.id }}/audit/samples" class="inline">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label>Control
       <select name="control" required>
@@ -73,7 +73,7 @@
     <code>bpcd export DEST.tar --project {{ project.id }}</code>. Check it offline with
     <code>bpc verify FILE.tar --anchor &lt;pinned anchor key&gt; --allow-partial</code>
     (add <code>--allow-missing-payloads</code> if you left payloads out).</p>
-  <form method="post" action="/projects/{{ project.id }}/audit/bundle" class="inline">
+  <form method="post" action="{{ base }}/projects/{{ project.id }}/audit/bundle" class="inline">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <fieldset class="choice">
       <legend>Options</legend>

@@ -39,6 +39,7 @@ from ..docs.issue import Seal, issued_documents, stored_output
 from ..core.timefmt import utc_now
 from .config import ConfigError, ServerConfig, SingleProcessError
 from .github import GitHubSync, SyncReport
+from .frame import FrameSettings, NewSessionCookie
 from .headers import SecurityHeadersMiddleware
 from .auth import SUMMARY_TOKEN_PREFIX, hash_token
 from .secretfile import SecretFileError, read_token_file
@@ -746,7 +747,8 @@ def cross_project_summary(svc: Services) -> dict[str, Any]:
 
 
 def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_client_factory: Any = None,
-               tsa_stamper: Any = None, run_jobs: bool = True) -> FastAPI:
+               tsa_stamper: Any = None, run_jobs: bool = True, frame: FrameSettings | None = None) -> FastAPI:
+    frame = frame or FrameSettings()
     summary_digest = summary_token_digest(cfg)  # a bad token file stops the server here, before it listens
     workers = WorkerThreads()  # ledger work that can outlive its caller; shutdown waits for it
     summary_cache = SummaryCache(cfg.summary_cache_seconds, workers)
@@ -757,6 +759,12 @@ def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_clie
             app.state.process_lock = lock
             svc = open_services(cfg, oidc=oidc, github_client_factory=github_client_factory,
                                 tsa_stamper=tsa_stamper)
+            if frame.identity_mode:
+                row = svc.store.user_auth_row(frame.identity_user)
+                admin = svc.store.user(row["id"]) if row is not None else None
+                if admin is None or "admin" not in admin.roles:
+                    svc.ledger.close()
+                    raise ConfigError(f"--identity-user {frame.identity_user} is not an active admin account here")
             app.state.svc = svc
             tasks = []
             if run_jobs:
@@ -792,7 +800,10 @@ def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_clie
                         lock.keep_until(workers.when_idle)
 
     app = FastAPI(title="bpcd", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-    app.add_middleware(SecurityHeadersMiddleware)
+    app.state.frame = frame
+    if frame.identity_mode:
+        app.add_middleware(NewSessionCookie, frame=frame, secure=cfg.cookie_secure, max_age=cfg.session_hours * 3600)
+    app.add_middleware(SecurityHeadersMiddleware, frame_ancestors=frame.frame_ancestors)
 
     @app.exception_handler(ApiError)
     async def api_error(_request: Request, exc: ApiError) -> JSONResponse:

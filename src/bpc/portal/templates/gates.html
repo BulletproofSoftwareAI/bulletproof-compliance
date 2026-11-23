@@ -7,7 +7,7 @@
   {% if open %}
   <ul class="list">
   {% for g in open %}
-    <li><a href="/gates/{{ g.id }}">{{ g.title }}</a> <span class="muted">{{ g.project }} · requested {{ g.requested_ts[:16] | replace("T", " ") }}</span></li>
+    <li><a href="{{ base }}/gates/{{ g.id }}">{{ g.title }}</a> <span class="muted">{{ g.project }} · requested {{ g.requested_ts[:16] | replace("T", " ") }}</span></li>
   {% endfor %}
   </ul>
   {% else %}<p>Nothing is waiting.</p>{% endif %}
@@ -17,7 +17,7 @@
   <h2>Recently decided</h2>
   <ul class="list">
   {% for g in decided | reverse %}
-    <li><a href="/gates/{{ g.id }}">{{ g.title }}</a> <span class="badge {{ g.status }}">{{ g.status }}</span> <span class="muted">by {{ g.decided_by }}</span></li>
+    <li><a href="{{ base }}/gates/{{ g.id }}">{{ g.title }}</a> <span class="badge {{ g.status }}">{{ g.status }}</span> <span class="muted">by {{ g.decided_by }}</span></li>
   {% endfor %}
   </ul>
 </section>

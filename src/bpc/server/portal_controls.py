@@ -19,11 +19,12 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any, Callable
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, Response
 from starlette.concurrency import run_in_threadpool
 
 from ..controls.engine import ORG_PROJECT, evaluate
 from ..core.ledger import IdempotencyConflict
+from .frame import go
 from .stepup import totp_step_up
 from .trust import CREDENTIALS, authorise
 
@@ -85,7 +86,7 @@ def mount_controls(app: FastAPI, *, svc_of: Callable, session: Callable, page: C
     def controls(project: str, request: Request) -> Response:
         s = session(request)
         if s is None:
-            return RedirectResponse("/login", status_code=303)
+            return go(request, "/login")
         if svc_of(request).store.project(project) is None:
             return forbidden(request, "No such project.", 404)
         return controls_page(request, project, s)
@@ -115,7 +116,7 @@ def mount_controls(app: FastAPI, *, svc_of: Callable, session: Callable, page: C
                                                     f"{MAX_ACCEPT_DAYS} days.", 422)
         svc.store.request_risk(project, control, reason=reason, owner=owner, expires=expires,
                                requested_by=s[0].email)
-        return RedirectResponse(f"/projects/{project}/controls", status_code=303)
+        return go(request, f"/projects/{project}/controls")
 
     @app.post("/projects/{project}/risks/{request_id}/decide")
     async def decide_risk(project: str, request_id: str, request: Request) -> Response:
@@ -156,7 +157,7 @@ def mount_controls(app: FastAPI, *, svc_of: Callable, session: Callable, page: C
         except IdempotencyConflict:
             return controls_page(request, project, s, "This request has already been decided.", 409)
         svc.store.decide_risk(request_id, status=decision, decision_seq=res.record["seq"], decided_by=user.email)
-        return RedirectResponse(f"/projects/{project}/controls", status_code=303)
+        return go(request, f"/projects/{project}/controls")
 
     # ── organisation: policies and sign-offs ────────────────────────────────
 
@@ -176,7 +177,7 @@ def mount_controls(app: FastAPI, *, svc_of: Callable, session: Callable, page: C
     def policies(request: Request) -> Response:
         s = session(request)
         if s is None:
-            return RedirectResponse("/login", status_code=303)
+            return go(request, "/login")
         return org_page(request, s)
 
     async def org_decision(request: Request, build) -> Response:  # type: ignore[no-untyped-def]
@@ -201,7 +202,7 @@ def mount_controls(app: FastAPI, *, svc_of: Callable, session: Callable, page: C
         refresh_mfa(request)
         human_record(svc, ORG_PROJECT, rtype, user, f"org:{uuid.uuid4().hex}",
                      {**attrs, "decided_by": user.email, "mfa_step": step}, payload)
-        return RedirectResponse("/policies", status_code=303)
+        return go(request, "/policies")
 
     @app.post("/policies")
     async def approve_policy(request: Request) -> Response:

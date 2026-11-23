@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Controls: {{ project.name }}{% endblock %}
 {% block main %}
-<p class="crumbs"><a href="/">Overview</a> / <a href="/projects/{{ project.id }}">{{ project.name }}</a> / Controls</p>
+<p class="crumbs"><a href="{{ base }}/">Overview</a> / <a href="{{ base }}/projects/{{ project.id }}">{{ project.name }}</a> / Controls</p>
 <h1>Controls</h1>
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 <section class="card">
@@ -15,8 +15,8 @@
         <td>{{ r.detail }}
           {% if r.failing %}<ul>{% for f in r.failing[:5] %}<li>{{ f.repo }}#{{ f.pr }}: {{ f.failed | join(", ") }}</li>{% endfor %}</ul>{% endif %}
         </td>
-        <td>{% for seq in r.cite[:6] %}<a href="/projects/{{ project.id }}/records/{{ seq }}"><code>#{{ seq }}</code></a> {% endfor %}{% if r.cite | length > 6 %}…{% endif %}
-          {% for seq in r.cite_org %}<a href="/projects/bpc.org/records/{{ seq }}"><code title="organisation-wide record">org#{{ seq }}</code></a> {% endfor %}</td>
+        <td>{% for seq in r.cite[:6] %}<a href="{{ base }}/projects/{{ project.id }}/records/{{ seq }}"><code>#{{ seq }}</code></a> {% endfor %}{% if r.cite | length > 6 %}…{% endif %}
+          {% for seq in r.cite_org %}<a href="{{ base }}/projects/bpc.org/records/{{ seq }}"><code title="organisation-wide record">org#{{ seq }}</code></a> {% endfor %}</td>
       </tr>
     {% endfor %}
     </tbody>
@@ -29,7 +29,7 @@
   <div class="stack">
     <p><code>{{ q.control }}</code> until {{ q.expires }}, owner {{ q.owner }}, asked by {{ q.requested_by }}: {{ q.reason }}</p>
     {% if can_decide and q.requested_by | lower != user.email %}
-    <form method="post" action="/projects/{{ project.id }}/risks/{{ q.id }}/decide" class="stack">
+    <form method="post" action="{{ base }}/projects/{{ project.id }}/risks/{{ q.id }}/decide" class="stack">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <fieldset class="choice">
         <legend>Decision</legend>
@@ -51,7 +51,7 @@
 {% if can_ask %}
 <section class="card">
   <h2>Ask to accept a risk</h2>
-  <form method="post" action="/projects/{{ project.id }}/risks" class="stack">
+  <form method="post" action="{{ base }}/projects/{{ project.id }}/risks" class="stack">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label>Control
       <select name="control" required>

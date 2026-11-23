@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
@@ -31,6 +31,7 @@ from ..controls.sampling import SAMPLE_TYPE, SamplingError, population, record_s
 from ..core.bundle import export_bundle
 from ..core.ledger import IdempotencyConflict, LedgerError
 from ..core.timefmt import TS_FORMAT, is_ts
+from .frame import go
 
 AUDIT_ROLES = ("auditor", "compliance_officer", "authorised_official")  # admin passes User.has anyway
 MAX_PERIOD_DAYS = 3660
@@ -110,14 +111,14 @@ def mount_audit(app: FastAPI, *, svc_of: Callable, session: Callable, page: Call
     def workspace(project: str, request: Request) -> Response:
         s = session(request)
         if s is None:
-            return RedirectResponse("/login", status_code=303)
+            return go(request, "/login")
         return allowed(request, project, s) or audit_page(request, project, s)
 
     @app.get("/projects/{project}/audit/population")
     def population_export(project: str, request: Request) -> Response:
         s = session(request)
         if s is None:
-            return RedirectResponse("/login", status_code=303)
+            return go(request, "/login")
         refused = allowed(request, project, s)
         if refused is not None:
             return refused
@@ -181,7 +182,7 @@ def mount_audit(app: FastAPI, *, svc_of: Callable, session: Callable, page: Call
                                                    "the seed empty for a new draw.", 409, form)
         except (SamplingError, LedgerError) as exc:  # e.g. a custom control id too long for the key
             return audit_page(request, project, s, f"The sample could not be recorded: {exc}", 422, form)
-        return RedirectResponse(f"/projects/{project}/audit", status_code=303)
+        return go(request, f"/projects/{project}/audit")
 
     @app.post("/projects/{project}/audit/bundle")
     async def bundle(project: str, request: Request) -> Response:

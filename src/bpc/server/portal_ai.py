@@ -27,7 +27,7 @@ from collections.abc import Callable
 from typing import Any
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, Response
 
 from ..controls.engine import ControlSet, evaluate
 from ..core.ledger import Ledger
@@ -35,6 +35,7 @@ from ..core.timefmt import utc_now
 from ..docs import aibom
 from ..docs.agents import _actor
 from ..docs.base import CheckpointRef
+from .frame import go
 
 SESSION_LIMIT = 50  # sessions listed; the count is always complete
 CHANGE_LIMIT = 100  # AI-assisted changes listed, gaps first; the count is always complete
@@ -123,7 +124,7 @@ def mount_ai(app: FastAPI, *, svc_of: Callable, session: Callable, page: Callabl
     def ai_page(project: str, request: Request) -> Response:
         s = session(request)
         if s is None:
-            return RedirectResponse("/login", status_code=303)
+            return go(request, "/login")
         svc = svc_of(request)
         proj = svc.store.project(project)
         if proj is None:

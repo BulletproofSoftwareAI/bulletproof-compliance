@@ -14,11 +14,12 @@ from datetime import date
 from typing import Any
 
 from fastapi import FastAPI, Request
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 
 from ..docs import poam
 from ..docs.issue import issued_documents
+from .frame import go
 from .stepup import totp_step_up
 from .trust import CREDENTIALS, authorise
 
@@ -79,4 +80,4 @@ def mount_poam(app: FastAPI, *, svc_of: Callable, session: Callable, checked_for
                           idempotency_key=f"poam:{item}:{step}:{user.email}",
                           attrs={"item_id": item, "owner": owner, "due": due, "set_by": user.email,
                                  "mfa_step": step})
-        return RedirectResponse(f"/projects/{project}/documents/{doc_id}", status_code=303)
+        return go(request, f"/projects/{project}/documents/{doc_id}")

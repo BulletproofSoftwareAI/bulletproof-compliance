@@ -17,7 +17,7 @@
     </tbody>
   </table>
   {% if can_decide %}
-  <form method="post" action="/policies" class="stack">
+  <form method="post" action="{{ base }}/policies" class="stack">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label>Policy <select name="policy" required>{% for p in policies %}<option value="{{ p }}">{{ p }}</option>{% endfor %}</select></label>
     <label>Version <input type="text" name="version" maxlength="40" required></label>
@@ -33,7 +33,7 @@
   <p><code>{{ r.attrs.subject }}</code> signed off {{ r.received_ts[:10] }} by {{ r.attrs.decided_by }}: {{ r.attrs.notes }}</p>
   {% else %}<p class="muted">None yet.</p>{% endfor %}
   {% if can_decide %}
-  <form method="post" action="/signoffs" class="stack">
+  <form method="post" action="{{ base }}/signoffs" class="stack">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label>Review <select name="subject">{% for x in subjects %}<option value="{{ x }}">{{ x }}</option>{% endfor %}</select></label>
     <label>What was reviewed and what changed <textarea name="notes" rows="4" maxlength="4000" required></textarea></label>

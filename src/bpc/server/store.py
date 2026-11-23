@@ -336,6 +336,13 @@ class Store:
         rows = self._q("SELECT * FROM sessions WHERE id_hash = ? AND expires_ts > ?", (hash_token(session_id), utc_now()))
         return rows[0] if rows else None
 
+    def trim_sessions(self, user_id: str, *, keep: int) -> None:
+        """Delete every expired session, and all but the `keep` newest live ones of this user."""
+        now = utc_now()
+        self._q("DELETE FROM sessions WHERE expires_ts <= ?", (now,))
+        self._q("DELETE FROM sessions WHERE user_id = ? AND id_hash NOT IN (SELECT id_hash FROM sessions "
+                "WHERE user_id = ? ORDER BY created_ts DESC, rowid DESC LIMIT ?)", (user_id, user_id, keep))
+
     def refresh_mfa(self, session_id: str) -> None:
         self._q("UPDATE sessions SET mfa_ts = ? WHERE id_hash = ?", (utc_now(), hash_token(session_id)))
 

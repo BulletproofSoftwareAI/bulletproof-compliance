@@ -18,7 +18,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
@@ -37,6 +37,7 @@ from ..docs.issue import (document_holder, issue_ai_provenance, issue_change_pac
                           issued_documents, stored_output)
 from ..docs.pdf import PdfError, renderer_problem
 from .auth import check_password, hash_password, verify_totp
+from .frame import IDENTITY_HEADER, go, verify_identity
 from .integrity import checkpoint_signature_ok
 from .portal_ai import mount_ai
 from .portal_audit import AUDIT_ROLES, mount_audit
@@ -46,7 +47,7 @@ from .portal_controls import mount_controls
 from .portal_poam import ASSIGN_ROLES, assignable_items, mount_poam
 from .portal_records import mount_records
 from .ratelimit import Throttle
-from .stepup import SESSION_COOKIE, totp_step_up
+from .stepup import SESSION_COOKIE, StepUpUnavailable, totp_step_up
 from .store import User
 from .trust import CREDENTIALS, authorise
 
@@ -55,6 +56,7 @@ LOGIN_COOKIE = "bpc_login"
 # per-address limit (5), so one address cannot lock an account for everyone else.
 EMAIL_FAILURE_LIMIT = 20
 DECIDE_ROLES = ("authorised_official", "compliance_officer")
+IDENTITY_SESSIONS_KEPT = 20  # live sessions kept for the identity mode's account (browsers, tabs)
 ISSUE_ROLES = ("compliance_officer",)
 POSTURE = ("satisfied", "risk_accepted", "stale", "failing", "no_population")  # bar order, best first
 GAP_STATUSES = ("failing", "stale")
@@ -90,6 +92,10 @@ def _templates() -> Jinja2Templates:
 
 def mount_portal(app: FastAPI) -> None:
     templates = _templates()
+    frame = app.state.frame
+    # Every link and form in the templates starts with {{ base }} (frame.py: the path prefix bpcd is served under).
+    templates.env.globals["base"] = frame.base_path
+    templates.env.globals["identity_mode"] = frame.identity_mode
     throttle = Throttle()
     email_throttle = Throttle(limit=EMAIL_FAILURE_LIMIT)
     app.mount("/static", StaticFiles(packages=[("bpc.portal", "static")]), name="static")
@@ -103,6 +109,8 @@ def mount_portal(app: FastAPI) -> None:
 
     def session(request: Request) -> tuple[User, dict[str, Any]] | None:
         sid = request.cookies.get(SESSION_COOKIE)
+        if frame.identity_mode:
+            return identity_session(request, sid)
         if not sid:
             return None
         svc = svc_of(request)
@@ -111,6 +119,32 @@ def mount_portal(app: FastAPI) -> None:
             return None
         user = svc.store.user(row["user_id"])
         return (user, dict(row)) if user else None
+
+    def identity_session(request: Request, sid: str | None) -> tuple[User, dict[str, Any]] | None:
+        """The identity mode's session: none without exactly one valid X-Bp-Identity for the one admin account,
+        whatever cookie is sent. With one, the browser's own session row if it has one for that account, else
+        a new row, whose cookie NewSessionCookie (frame.py) sets on this response."""
+        assert frame.identity_key is not None
+        if not verify_identity(request.headers.getlist(IDENTITY_HEADER), frame.identity_key, frame.identity_user):
+            return None
+        svc = svc_of(request)
+        auth = svc.store.user_auth_row(frame.identity_user)
+        user = svc.store.user(auth["id"]) if auth is not None else None
+        if user is None or "admin" not in user.roles:
+            return None
+        for candidate in (sid, getattr(request.state, "bpc_new_session", None)):
+            row = svc.store.session(candidate) if candidate else None
+            if row is not None and row["user_id"] == user.id:
+                return user, dict(row)
+        new_sid, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+        expires = (dt.datetime.now(dt.UTC) + dt.timedelta(hours=svc.cfg.session_hours)).strftime(TS_FORMAT)
+        svc.store.create_session(user.id, expires_ts=expires, session_id=new_sid, csrf=csrf)
+        # A header alone opens a row, so the rows are bounded: a client that never sends the cookie
+        # back cannot grow server.sqlite. The oldest browsers past the limit simply get a new row.
+        svc.store.trim_sessions(user.id, keep=IDENTITY_SESSIONS_KEPT)
+        request.state.bpc_new_session = new_sid
+        log.info("frame session opened: user %r", user.id)
+        return user, dict(svc.store.session(new_sid))
 
     def same_origin(request: Request) -> bool:
         origin = request.headers.get("origin")
@@ -133,16 +167,26 @@ def mount_portal(app: FastAPI) -> None:
 
     # ── sign in / out ───────────────────────────────────────────────────────
 
+    FRAME_SIGN_IN = "Sign in at the dashboard, then open Compliance again."
+
+    @app.exception_handler(StepUpUnavailable)
+    async def step_up_unavailable(request: Request, exc: StepUpUnavailable) -> Response:
+        return forbidden(request, str(exc), 503)
+
     @app.get("/login", response_class=HTMLResponse)
     def login_page(request: Request) -> Response:
+        if frame.identity_mode:
+            return forbidden(request, FRAME_SIGN_IN, 401)
         token = secrets.token_urlsafe(32)
         resp = render(request, "login.html", {"csrf": token, "error": None, "user": None})
         resp.set_cookie(LOGIN_COOKIE, token, httponly=True, samesite="strict",
-                        secure=svc_of(request).cfg.cookie_secure, max_age=900)
+                        secure=svc_of(request).cfg.cookie_secure, max_age=900, path=frame.cookie_path)
         return resp
 
     @app.post("/login")
     async def login(request: Request) -> Response:
+        if frame.identity_mode:
+            return forbidden(request, FRAME_SIGN_IN, 403)
         svc = svc_of(request)
         form = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
         cookie = request.cookies.get(LOGIN_COOKIE, "")
@@ -178,24 +222,26 @@ def mount_portal(app: FastAPI) -> None:
         sid, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         expires = (dt.datetime.now(dt.UTC) + dt.timedelta(hours=svc.cfg.session_hours)).strftime(TS_FORMAT)
         svc.store.create_session(user_id, expires_ts=expires, session_id=sid, csrf=csrf)
-        resp = RedirectResponse("/", status_code=303)
+        resp = go(request, "/")
         resp.set_cookie(SESSION_COOKIE, sid, httponly=True, samesite="strict", secure=svc.cfg.cookie_secure,
-                        max_age=svc.cfg.session_hours * 3600)
-        resp.delete_cookie(LOGIN_COOKIE)
+                        max_age=svc.cfg.session_hours * 3600, path=frame.cookie_path)
+        resp.delete_cookie(LOGIN_COOKIE, path=frame.cookie_path)
         log.info("signed in: user %r (ref %s) from %r", user_id, log_ref(email), ip)
         return resp
 
     @app.post("/logout")
     async def logout(request: Request) -> Response:
+        if frame.identity_mode:
+            return forbidden(request, "Sign out at the dashboard.", 403)
         s = session(request)
         if s is None:
-            return RedirectResponse("/login", status_code=303)
+            return go(request, "/login")
         if await checked_form(request, s[1]) is None:
             return forbidden(request, "Sign-out request was not from this portal.")
         svc_of(request).store.delete_session(request.cookies[SESSION_COOKIE])
         log.info("signed out: user %r", s[0].id)
-        resp = RedirectResponse("/login", status_code=303)
-        resp.delete_cookie(SESSION_COOKIE)
+        resp = go(request, "/login")
+        resp.delete_cookie(SESSION_COOKIE, path=frame.cookie_path)
         return resp
 
     # ── pages ───────────────────────────────────────────────────────────────
@@ -211,7 +257,7 @@ def mount_portal(app: FastAPI) -> None:
     def overview(request: Request) -> Response:
         s = session(request)
         if s is None:
-            return RedirectResponse("/login", status_code=303)
+            return go(request, "/login")
         svc = svc_of(request)
         user = s[0]
         projects, gaps = [], []
@@ -253,7 +299,7 @@ def mount_portal(app: FastAPI) -> None:
     def gates(request: Request) -> Response:
         s = session(request)
         if s is None:
-            return RedirectResponse("/login", status_code=303)
+            return go(request, "/login")
         store = svc_of(request).store
         return page(request, "gates.html", {"open": store.gates(status="open"),
                                             "decided": [g for g in store.gates() if g["status"] != "open"][-20:]}, s)
@@ -268,7 +314,7 @@ def mount_portal(app: FastAPI) -> None:
     def gate_page(gate_id: str, request: Request) -> Response:
         s = session(request)
         if s is None:
-            return RedirectResponse("/login", status_code=303)
+            return go(request, "/login")
         svc = svc_of(request)
         gate = svc.store.gate(gate_id)
         if gate is None:
@@ -326,13 +372,13 @@ def mount_portal(app: FastAPI) -> None:
         except IdempotencyConflict:
             return again("This gate has already been decided.", 409)
         svc.store.decide_gate(gate_id, status=decision, decision_seq=res.record["seq"], decided_by=user.email)
-        return RedirectResponse(f"/gates/{gate_id}", status_code=303)
+        return go(request, f"/gates/{gate_id}")
 
     @app.get("/projects/{project}", response_class=HTMLResponse)
     def project_page(project: str, request: Request) -> Response:
         s = session(request)
         if s is None:
-            return RedirectResponse("/login", status_code=303)
+            return go(request, "/login")
         svc = svc_of(request)
         proj = svc.store.project(project)
         if proj is None:
@@ -421,7 +467,7 @@ def mount_portal(app: FastAPI) -> None:
             return forbidden(request, str(exc), 422)
         except (PdfError, OSError) as exc:  # e.g. Pango missing on the host
             return forbidden(request, f"The document could not be rendered: {renderer_problem() or exc}", 503)
-        return RedirectResponse(f"/projects/{project}/documents/{doc.doc_id}", status_code=303)
+        return go(request, f"/projects/{project}/documents/{doc.doc_id}")
 
     def find_doc(svc, project: str, doc_id: str) -> dict[str, Any] | None:  # type: ignore[no-untyped-def]
         return next((r for r in issued_docs(svc, project) if r["attrs"].get("doc_id") == doc_id), None)
@@ -430,7 +476,7 @@ def mount_portal(app: FastAPI) -> None:
     def document_page(project: str, doc_id: str, request: Request) -> Response:
         s = session(request)
         if s is None:
-            return RedirectResponse("/login", status_code=303)
+            return go(request, "/login")
         svc = svc_of(request)
         rec = find_doc(svc, project, doc_id)
         if rec is None:
@@ -445,7 +491,7 @@ def mount_portal(app: FastAPI) -> None:
     @app.get("/projects/{project}/documents/{doc_id}/files/{name}")
     def document_file(project: str, doc_id: str, name: str, request: Request) -> Response:
         if session(request) is None:
-            return RedirectResponse("/login", status_code=303)
+            return go(request, "/login")
         svc = svc_of(request)
         rec = find_doc(svc, project, doc_id)
         if rec is None or (name != "manifest" and name not in rec["attrs"].get("outputs", {})):

@@ -1,13 +1,13 @@
 {% extends "base.html" %}
 {% block title %}Connect a project{% endblock %}
 {% block main %}
-<p class="crumbs"><a href="/">Overview</a> / Connect a project</p>
+<p class="crumbs"><a href="{{ base }}/">Overview</a> / Connect a project</p>
 <h1>Connect a project</h1>
 <p class="muted">This mints an ingest token for the project and shows the commands and workflow to copy. The token is shown once.</p>
 {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 <section class="card">
   <h2>New project</h2>
-  <form method="post" action="/connect" class="stack">
+  <form method="post" action="{{ base }}/connect" class="stack">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="mode" value="new">
     <label>Project id (lowercase letters, digits, dots, dashes, underscores)
@@ -25,7 +25,7 @@
 {% if projects %}
 <section class="card">
   <h2>Another token for an existing project</h2>
-  <form method="post" action="/connect" class="stack">
+  <form method="post" action="{{ base }}/connect" class="stack">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="mode" value="existing">
     <label>Project
@@ -37,7 +37,7 @@
     <button type="submit">Mint a token</button>
   </form>
   <ul class="list">
-    {% for p in projects %}<li><a href="/connect/{{ p.id }}">{{ p.name }}</a>: has it sent its first event?</li>{% endfor %}
+    {% for p in projects %}<li><a href="{{ base }}/connect/{{ p.id }}">{{ p.name }}</a>: has it sent its first event?</li>{% endfor %}
   </ul>
 </section>
 {% endif %}

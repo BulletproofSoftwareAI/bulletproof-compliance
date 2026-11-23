@@ -18,13 +18,14 @@ from collections.abc import Callable
 from typing import Any
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, Response
 
 from ..controls.engine import ORG_PROJECT
 from ..core.canonical import canonical_bytes
 from ..core.ledger import Ledger, LedgerError
 from ..core.merkle import inclusion_proof, leaf_hash, verify_inclusion
 from ..core.record import record_leaf
+from .frame import go
 from .integrity import checkpoint_signature_ok
 from .tsa import TsaError
 from .tsa import verify as verify_timestamp
@@ -129,7 +130,7 @@ def mount_records(app: FastAPI, *, svc_of: Callable, session: Callable, page: Ca
     def record_page(project: str, seq: str, request: Request) -> Response:
         s = session(request)
         if s is None:
-            return RedirectResponse("/login", status_code=303)
+            return go(request, "/login")
         svc = svc_of(request)
         proj = svc.store.project(project) if project != ORG_PROJECT else {"id": ORG_PROJECT, "name": "Organisation"}
         if proj is None:
