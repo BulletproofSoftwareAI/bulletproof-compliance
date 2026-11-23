@@ -38,7 +38,7 @@ from typing import Any
 
 from fastapi.responses import RedirectResponse
 
-from ..core.signing import b64url_decode
+from ..core.signing import b64url, b64url_decode
 from .secretfile import SecretFileError, read_secret_line
 
 IDENTITY_HEADER = "x-bp-identity"
@@ -51,7 +51,7 @@ MAX_ASSERTION = 1024
 FRAME_ANCESTORS = ("none", "self")
 
 _SEGMENT = re.compile(r"[A-Za-z0-9._~-]+")
-_EXP = re.compile(r"[0-9]{1,12}")
+_EXP = re.compile(r"0|[1-9][0-9]{0,11}")  # no sign, no leading zero
 _MAC_CHARS = 43  # 32 bytes, unpadded base64url
 
 
@@ -132,16 +132,21 @@ def identity_mac(key: bytes, exp: int, subject: str) -> bytes:
 
 
 def verify_identity(values: list[str], key: bytes, user: str, *, now: float | None = None) -> bool:
-    """Whether the request's X-Bp-Identity values are exactly one valid, unexpired assertion for `user`."""
+    """Whether the request's X-Bp-Identity values are exactly one valid, unexpired assertion for `user`.
+
+    Parsing is strict: one canonical spelling per assertion (no surrounding space, no leading zero in
+    `exp`, base64url segments exactly as b64url() writes them)."""
     if len(values) != 1 or len(values[0]) > MAX_ASSERTION:
         return False
-    parts = values[0].strip().split(".")
+    parts = values[0].split(".")
     if len(parts) != 4 or parts[0] != IDENTITY_VERSION or not _EXP.fullmatch(parts[1]) or len(parts[3]) != _MAC_CHARS:
         return False
     try:
-        subject = b64url_decode(parts[2]).decode("utf-8")
-        mac = b64url_decode(parts[3])
+        raw_subject, mac = b64url_decode(parts[2]), b64url_decode(parts[3])
+        subject = raw_subject.decode("utf-8")
     except (ValueError, UnicodeDecodeError):
+        return False
+    if b64url(raw_subject) != parts[2] or b64url(mac) != parts[3]:
         return False
     exp = int(parts[1])
     if not hmac.compare_digest(mac, identity_mac(key, exp, subject)):

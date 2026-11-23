@@ -194,13 +194,17 @@ bpcd serve --host 127.0.0.1 --port 8740 --public-url http://localhost:8080 --bas
       X-Bp-Identity: v1.<exp>.<subject>.<mac>
 
   where `exp` is unix seconds, at most 60 s ahead and not past (5 s of clock skew allowed ahead),
-  `subject` is the base64url (unpadded) of `--identity-user`, and `mac` the base64url of
+  `subject` is the base64url (unpadded) of `--identity-user` in lower case (bpcd lower-cases
+  the option, so the frame must sign the lower-case email), and `mac` the base64url of
   HMAC-SHA256 under the key over `bp-identity/v1\ncompliance\n<exp>\n<subject as text>`. The key
   file holds 32 random bytes as unpadded base64url, under the same file rules as the other
   secrets (no link, nothing for others, no group write). `--identity-user` must be an active
   admin account, or bpcd does not start. Without a valid header a request has no session,
-  whatever cookie it sends, so a sign-out in the frame ends access here within a minute. The
-  password sign-in, sign-out and "Connect a project" answer 401, 403 and 404 in this mode.
+  whatever cookie it sends, so a sign-out in the frame ends access here within 65 s (the 60 s
+  lifetime plus the skew allowance). In this mode `GET /login` answers 401, `POST /login` and
+  `POST /logout` 403, and the "Connect a project" pages 404. bpcd keeps at most 20 live sessions
+  for the account; a header without a session cookie opens a new one. Parsing is strict: one
+  spelling per assertion (no surrounding space, no leading zero in `exp`, canonical base64url).
   The header must come only from the frame's own sign-in: the proxy removes any `X-Bp-Identity`
   a client sent before it adds its own.
 - **The step-up stays.** The header stands in for the session only. A gate decision, signature,

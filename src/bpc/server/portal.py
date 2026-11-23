@@ -56,6 +56,7 @@ LOGIN_COOKIE = "bpc_login"
 # per-address limit (5), so one address cannot lock an account for everyone else.
 EMAIL_FAILURE_LIMIT = 20
 DECIDE_ROLES = ("authorised_official", "compliance_officer")
+IDENTITY_SESSIONS_KEPT = 20  # live sessions kept for the identity mode's account (browsers, tabs)
 ISSUE_ROLES = ("compliance_officer",)
 POSTURE = ("satisfied", "risk_accepted", "stale", "failing", "no_population")  # bar order, best first
 GAP_STATUSES = ("failing", "stale")
@@ -138,6 +139,9 @@ def mount_portal(app: FastAPI) -> None:
         new_sid, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         expires = (dt.datetime.now(dt.UTC) + dt.timedelta(hours=svc.cfg.session_hours)).strftime(TS_FORMAT)
         svc.store.create_session(user.id, expires_ts=expires, session_id=new_sid, csrf=csrf)
+        # A header alone opens a row, so the rows are bounded: a client that never sends the cookie
+        # back cannot grow server.sqlite. The oldest browsers past the limit simply get a new row.
+        svc.store.trim_sessions(user.id, keep=IDENTITY_SESSIONS_KEPT)
         request.state.bpc_new_session = new_sid
         log.info("frame session opened: user %r", user.id)
         return user, dict(svc.store.session(new_sid))

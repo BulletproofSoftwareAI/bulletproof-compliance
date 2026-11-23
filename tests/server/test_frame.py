@@ -589,3 +589,59 @@ def test_assertions_follow_the_wall_clock_outside_tests():
     key = secrets.token_bytes(32)
     assert verify_identity([assertion(key, exp=int(time.time()) + 30)], key, ADMIN)
     assert not verify_identity([assertion(key, exp=int(time.time()) - 1)], key, ADMIN)
+
+
+# ── review c14 round 1 ───────────────────────────────────────────────────────
+
+
+def test_each_assertion_has_one_spelling():
+    key, now = secrets.token_bytes(32), 1_900_000_000
+    exp = now + 30
+    good = assertion(key, exp=exp)
+    v, e, sub_, mac = good.split(".")
+    assert verify_identity([good], key, ADMIN, now=now)
+    variants = [f" {good}", f"{good} ", f"{v}.0{e}.{sub_}.{mac}", f"{v}.+{e}.{sub_}.{mac}"]
+    # A last base64url character with non-zero unused bits decodes to the same bytes: refused.
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    for seg, i in ((sub_, 2), (mac, 3)):
+        unused = {2: 4, 3: 2, 0: 0}[len(seg) % 4]  # bits after the last byte in the final character
+        if unused:
+            last = alphabet.index(seg[-1])
+            twin = seg[:-1] + alphabet[last | 1]
+            assert base64.urlsafe_b64decode(twin + "=" * (-len(twin) % 4)) == \
+                base64.urlsafe_b64decode(seg + "=" * (-len(seg) % 4))
+            parts = good.split(".")
+            parts[i] = twin
+            variants.append(".".join(parts))
+    for bad in variants:
+        assert bad != good
+        assert not verify_identity([bad], key, ADMIN, now=now), bad
+
+
+def test_another_accounts_session_cookie_is_not_reused(tmp_path, monkeypatch):
+    with framed_server(tmp_path, monkeypatch) as srv:
+        dev = srv.fresh()
+        page = dev.get("/login")  # dev's password sign-in is refused in this mode, so make dev's row directly
+        assert page.status_code == 401
+        dev_row = srv.svc.store.user_auth_row("dev@acme.test")
+        srv.svc.store.create_session(dev_row["id"], expires_ts="2999-01-01T00:00:00.000000Z", session_id="devsid",
+                                     csrf="devcsrf")
+        r = srv.fresh().get("/", headers={**srv.hdr(), "Cookie": "bpc_session=devsid"})
+        assert r.status_code == 200 and ADMIN in r.text
+        new = [h for h in r.headers.get_list("set-cookie") if h.startswith("bpc_session=")]
+        assert len(new) == 1 and not new[0].startswith("bpc_session=devsid;")
+        assert "devcsrf" not in srv.fresh().get("/policies", headers={**srv.hdr(), "Cookie": "bpc_session=devsid"}).text
+
+
+def test_headers_without_a_cookie_cannot_grow_the_session_table(tmp_path, monkeypatch):
+    from bpc.server.portal import IDENTITY_SESSIONS_KEPT
+    with framed_server(tmp_path, monkeypatch) as srv:
+        for _ in range(IDENTITY_SESSIONS_KEPT + 15):
+            assert srv.fresh().get("/", headers=srv.hdr()).status_code == 200
+        count = srv.svc.store._q("SELECT COUNT(*) FROM sessions")[0][0]
+        assert count == IDENTITY_SESSIONS_KEPT
+        newest = srv.fresh()
+        assert newest.get("/", headers=srv.hdr()).status_code == 200
+        assert newest.get("/gates", headers=srv.hdr()).status_code == 200  # the newest row is kept
+        assert not [h for h in newest.get("/gates", headers=srv.hdr()).headers.get_list("set-cookie")
+                    if h.startswith("bpc_session=")]
