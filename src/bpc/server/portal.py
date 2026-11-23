@@ -8,6 +8,7 @@ who is not the person who asked. Every POST carries the session's CSRF token.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import hmac
 import logging
 import secrets
@@ -58,9 +59,24 @@ ISSUE_ROLES = ("compliance_officer",)
 POSTURE = ("satisfied", "risk_accepted", "stale", "failing", "no_population")  # bar order, best first
 GAP_STATUSES = ("failing", "stale")
 
-# Sign-in and sign-out outcomes, for the operator's audit trail. Never a password or a code;
-# the email (as typed) and the address are quoted with %r, so neither can forge a log line.
+# Sign-in and sign-out outcomes, for the operator's audit trail: the outcome, the time (the log
+# record's own), the client address (quoted with %r, so it cannot forge a line) and who. Never
+# what was typed: a refused or throttled attempt names the identifier only by log_ref(), and a
+# signed-in or signed-out user by the account's id. A password typed into the email field, or
+# any other value of a refused attempt, never reaches the log, and neither does a password, a
+# code, a session id or a CSRF token.
 log = logging.getLogger("bpcd.portal")
+# The key of log_ref(): random per process and held nowhere else, so a reference correlates the
+# lines of one run but cannot be computed from a guessed email, and says nothing after a restart.
+_LOG_REF_KEY = secrets.token_bytes(32)
+
+
+def log_ref(identifier: str) -> str:
+    """The sign-in log's stand-in for a typed identifier: the first 12 hex digits of its
+    HMAC-SHA256 under this process's key. The same identifier gives the same reference within one
+    run, so repeated attempts on one account can be told apart from others, but the reference
+    reveals no character of what was typed."""
+    return hmac.new(_LOG_REF_KEY, identifier.encode("utf-8", "surrogatepass"), hashlib.sha256).hexdigest()[:12]
 
 DOC_FILES = {"md": "text/markdown; charset=utf-8", "oscal.json": "application/json",
              "pdf": "application/pdf", "manifest": "application/json"}
@@ -140,7 +156,7 @@ def mount_portal(app: FastAPI) -> None:
             return render(request, "login.html", {"csrf": cookie, "error": msg, "user": None, "email": email}, status)
 
         if throttle.blocked(ip_key) or email_throttle.blocked(email_key):
-            log.warning("sign-in throttled: %r from %r", email, ip)
+            log.warning("sign-in throttled: ref %s from %r", log_ref(email), ip)
             return fail("Too many failed attempts. Wait 15 minutes and try again.", 429)
 
         def check() -> str | None:
@@ -157,7 +173,7 @@ def mount_portal(app: FastAPI) -> None:
         if user_id is None:
             throttle.hit(ip_key)
             email_throttle.hit(email_key)
-            log.warning("sign-in refused: %r from %r", email, ip)
+            log.warning("sign-in refused: ref %s from %r", log_ref(email), ip)
             return fail()
         sid, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         expires = (dt.datetime.now(dt.UTC) + dt.timedelta(hours=svc.cfg.session_hours)).strftime(TS_FORMAT)
@@ -166,7 +182,7 @@ def mount_portal(app: FastAPI) -> None:
         resp.set_cookie(SESSION_COOKIE, sid, httponly=True, samesite="strict", secure=svc.cfg.cookie_secure,
                         max_age=svc.cfg.session_hours * 3600)
         resp.delete_cookie(LOGIN_COOKIE)
-        log.info("signed in: %r from %r", email, ip)
+        log.info("signed in: user %r (ref %s) from %r", user_id, log_ref(email), ip)
         return resp
 
     @app.post("/logout")
@@ -177,7 +193,7 @@ def mount_portal(app: FastAPI) -> None:
         if await checked_form(request, s[1]) is None:
             return forbidden(request, "Sign-out request was not from this portal.")
         svc_of(request).store.delete_session(request.cookies[SESSION_COOKIE])
-        log.info("signed out: %r", s[0].email)
+        log.info("signed out: user %r", s[0].id)
         resp = RedirectResponse("/login", status_code=303)
         resp.delete_cookie(SESSION_COOKIE)
         return resp

@@ -5,6 +5,15 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 
 ## Unreleased
 
+- **The sign-in log no longer holds what was typed.** In 0.1.0.dev12, refused, throttled and
+  successful sign-ins logged the email as entered, and signed-out lines the account's email, so a
+  password typed into the email field reached the log at WARNING. Now a refused or throttled
+  attempt logs `ref <12 hex>`, a keyed hash (HMAC-SHA256, key random per process) of the
+  normalised identifier; a sign-in logs `user <id> (ref …)` and a sign-out `user <id>`. The
+  outcome, time and client address are unchanged. Tests: a password typed into the email field
+  appears in no captured record of any logger at any level, whole, normalised or as any six
+  characters of it; the reference is stable within a run, differs between accounts and is not a
+  plain hash.
 - Tests: the `bpcd serve` logging test applies the configuration in a child process, since
   `logging.config.dictConfig` closes every live handler, pytest's included; it now also checks a
   `bpc.controls` line. A new test proves uvicorn's part of the configuration is uvicorn's own
