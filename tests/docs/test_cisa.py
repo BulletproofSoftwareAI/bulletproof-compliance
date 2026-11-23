@@ -99,7 +99,7 @@ def test_a_valid_signature_produces_the_signed_version(ledger, signer, seal, tmp
                                                 "date": so["received_ts"][:10]}
     md = signed.files["md"].read_text()
     assert md.count("- [x] **") == 4 and "- [ ]" not in md
-    assert f"**Signed** by Jordan Smith, Chief Executive Officer" in md and "Prepared by co@acme.test" in md
+    assert "**Signed** by Jordan Smith, Chief Executive Officer" in md and "Prepared by co@acme.test" in md
     assert {"seq": so["seq"], "hash": so["hash"]} in signed.manifest["evidence"]
     assert ledger.is_held(P, so["seq"])
     status = validate_seal(signed.files["pdf"].read_bytes(), cert_path=seal.cert_path)

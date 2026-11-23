@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .canonical import CanonicalError, canonical_bytes
+from .canonical import canonical_bytes
 from .merkle import leaf_hash, root_hash
 from .note import Checkpoint, global_origin, project_origin, sign_checkpoint
 from .record import (

@@ -1,6 +1,9 @@
 """`bpcd serve` behind a reverse proxy: the client address comes from X-Forwarded-For only via the named proxy."""
 
 import asyncio
+import logging
+import logging.config
+import re
 
 import pytest
 import uvicorn
@@ -56,3 +59,25 @@ def test_only_the_named_proxy_may_supply_the_client_address(served):
     assert two["forwarded_allow_ips"] == ["10.0.0.2", "10.0.0.3"]
     assert client_seen(two, "10.0.0.3", "203.0.113.9") == "203.0.113.9"
     assert client_seen(two, "127.0.0.1", "203.0.113.9") == "127.0.0.1"
+
+
+def test_serve_logs_bpcds_info_lines_with_their_time(served, capfd):
+    """bpcd's own INFO lines (e.g. "signed in") reach stderr under `bpcd serve`, with time, level and logger;
+    uvicorn alone configures only its own loggers (review ch-compliance, MEDIUM 1)."""
+    config = served()["log_config"]
+    names = [*config["loggers"], "bpcd.portal"]
+    saved = {n: (logging.getLogger(n).handlers[:], logging.getLogger(n).level, logging.getLogger(n).propagate,
+                 logging.getLogger(n).disabled) for n in names}
+    try:
+        logging.config.dictConfig(config)
+        logging.getLogger("bpcd.portal").info("signed in: %r from %r", "a@acme.test", "127.0.0.1")
+        logging.getLogger("bpcd.portal").debug("not shown")
+        err = capfd.readouterr().err
+    finally:
+        for n, (handlers, level, propagate, disabled) in saved.items():
+            lg = logging.getLogger(n)
+            lg.handlers[:], lg.level, lg.propagate, lg.disabled = handlers, level, propagate, disabled
+    assert re.search(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d{3} INFO bpcd\.portal: signed in: 'a@acme\.test' "
+                     r"from '127\.0\.0\.1'$", err, re.M), err
+    assert "not shown" not in err
+    assert {"uvicorn", "uvicorn.access", "uvicorn.error"} <= set(config["loggers"])  # uvicorn's own stay
