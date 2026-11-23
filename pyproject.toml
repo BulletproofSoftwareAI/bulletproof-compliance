@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bulletproof-compliance"
-version = "0.1.0.dev11"
+version = "0.1.0.dev12"
 description = "Central compliance system for SDLC and agent-assisted software development: tamper-evident evidence ledger and standards-based compliance documents."
 requires-python = ">=3.12"
 license = { text = "Apache-2.0" }
