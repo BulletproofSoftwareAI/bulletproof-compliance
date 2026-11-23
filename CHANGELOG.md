@@ -3,7 +3,19 @@
 All notable changes to bulletproof-compliance. Versions follow [PEP 440](https://peps.python.org/pep-0440/)
 (`pyproject.toml` is the version source).
 
-## Unreleased
+## 0.1.0.dev14 — 2026-11-23 The portal inside another product's frame
+
+### Known limitations of this release
+
+- The setup instructions (connect page, README, witness template) still pin the Actions and the
+  client install to the commit of v0.1.0.dev12, as in dev13.
+- Three wording points from the last review of #20 wait for the next docs pass: the
+  `totp_step_up` docstring still says only that failures end the session; the in-memory step-up
+  throttle also resets when bpcd restarts; 20 requests without the cookie replace every existing
+  frame session, not only the oldest (SECURITY.md says "the oldest").
+
+### Changes
+
 
 - **The portal can be served inside another product's frame** (`src/bpc/server/frame.py`,
   `docs/deploy.md` "Inside another product's frame"). New `bpcd serve` options, none stored in
