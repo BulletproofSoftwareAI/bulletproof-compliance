@@ -5,13 +5,21 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 
 ## Unreleased
 
+- **The sign-in log no longer holds what was typed.** In 0.1.0.dev12, refused, throttled and
+  successful sign-ins logged the email as entered, and signed-out lines the account's email, so a
+  password typed into the email field reached the log at WARNING. Now a refused or throttled
+  attempt logs `ref <12 hex>`, a keyed hash (HMAC-SHA256, key random per process) of the
+  normalised identifier; a sign-in logs `user <id> (ref …)` and a sign-out `user <id>`. The
+  outcome, time and client address are unchanged. Tests: a password typed into the email field
+  appears in no captured record of any propagating logger at any level, whole, normalised or as any six
+  characters of it; the reference is stable within a run, differs between accounts and is not a
+  plain hash.
 - Tests: the `bpcd serve` logging test applies the configuration in a child process, since
   `logging.config.dictConfig` closes every live handler, pytest's included; it now also checks a
   `bpc.controls` line. A new test proves uvicorn's part of the configuration is uvicorn's own
   `LOGGING_CONFIG`, unchanged.
 - SECURITY.md: bpcd's own lines and uvicorn's error log go to stderr, uvicorn's access log to
-  stdout; the logged email is described as entered (trimmed, lowercased, at most 320
-  characters).
+  stdout.
 
 ## 0.1.0.dev12 — 2026-11-23 Code Hardener scan fixes: sign-in audit log, a signed-out test for every route
 
@@ -29,8 +37,8 @@ After the release (2026-11-23): the setup instructions now pin v0.1.0.dev12. `sr
   by design; the list comes from `app.routes` (#14). Lint fixes: unused imports removed, an f-string without placeholders made plain.
 - SECURITY.md, known limitations: a refused sign-in logs the email as typed; throttled requests
   log one line each, without a limit; capping and rotating the log is left to whatever collects
-  stderr. (Wording corrected under Unreleased: the email as entered; uvicorn's access log goes
-  to stdout.)
+  stderr. (Superseded under Unreleased: the sign-in log no longer holds the email; uvicorn's
+  access log goes to stdout.)
 
 ### Known limitation of this release
 
