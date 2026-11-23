@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import hashlib
+import hmac
 import re
 import secrets
 import time
@@ -41,8 +43,14 @@ def b64u(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
 
 
+def contract_mac(key: bytes, exp: int, subject: str, audience: str = "compliance") -> bytes:
+    """The MAC exactly as the frame's sign-in computes it (the contract with the installer), written
+    out here rather than taken from bpcd, so a change to bpcd's message fails these tests."""
+    return hmac.new(key, f"bp-identity/v1\n{audience}\n{exp}\n{subject}".encode("utf-8"), hashlib.sha256).digest()
+
+
 def assertion(key: bytes, subject: str = ADMIN, *, exp: int) -> str:
-    return f"v1.{exp}.{b64u(subject.encode())}.{b64u(identity_mac(key, exp, subject))}"
+    return f"v1.{exp}.{b64u(subject.encode())}.{b64u(contract_mac(key, exp, subject))}"
 
 
 class StripPrefix:
@@ -348,10 +356,20 @@ def test_the_mac_binds_the_audience_and_the_expiry():
     exp = now + 30
     parts = assertion(key, exp=exp).split(".")
     assert not verify_identity([".".join([parts[0], str(exp + 1), parts[2], parts[3]])], key, ADMIN, now=now)
-    import hashlib
-    import hmac as hmac_
-    other = hmac_.new(key, f"bp-identity/v1\nmemory\n{exp}\n{ADMIN}".encode(), hashlib.sha256).digest()
+    other = contract_mac(key, exp, ADMIN, audience="memory")
     assert not verify_identity([".".join(parts[:3] + [b64u(other)])], key, ADMIN, now=now)
+
+
+def test_a_known_answer_pins_the_wire_format():
+    """A fixed key, time and subject give this exact header (computed independently of bpcd)."""
+    key = bytes(range(32))
+    exp = 1_900_000_060
+    header = ("v1.1900000060.YWRtaW5AbG9jYWxob3N0."
+              + b64u(hmac.new(key, b"bp-identity/v1\ncompliance\n1900000060\nadmin@localhost", hashlib.sha256).digest()))
+    assert header.split(".")[2] == b64u(b"admin@localhost")
+    assert identity_mac(key, exp, "admin@localhost") == contract_mac(key, exp, "admin@localhost")
+    assert verify_identity([header], key, "admin@localhost", now=exp - 60)
+    assert not verify_identity([header], key, "admin@localhost", now=exp + 1)
 
 
 def test_a_session_cookie_without_an_assertion_is_not_a_session(tmp_path, monkeypatch):
@@ -364,9 +382,11 @@ def test_a_session_cookie_without_an_assertion_is_not_a_session(tmp_path, monkey
 def test_password_sign_in_sign_out_and_connect_are_refused(tmp_path, monkeypatch):
     with framed_server(tmp_path, monkeypatch) as srv:
         srv.next_step()
-        r = srv.client.post("/login", headers=srv.hdr(), data={
+        # Every part of a good password sign-in, the form token pair included, and no assertion.
+        r = srv.fresh().post("/login", headers={"Cookie": "bpc_login=x"}, follow_redirects=False, data={
             "email": ADMIN, "password": PASSWORD, "totp": srv.code(srv.secrets[ADMIN]), "csrf": "x"})
-        assert r.status_code == 403 and not r.headers.get_list("set-cookie")
+        assert r.status_code == 403 and "Sign in at the dashboard" in r.text
+        assert not r.headers.get_list("set-cookie")
         page = srv.client.get("/policies", headers=srv.hdr())
         r = srv.client.post("/logout", headers=srv.hdr(), data={"csrf": csrf_of(page.text)})
         assert r.status_code == 403
