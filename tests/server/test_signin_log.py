@@ -68,7 +68,7 @@ def test_a_password_typed_into_the_email_field_never_reaches_the_log(server, cap
     """The case compliance's SECURITY.md recorded for v0.1.0.dev12: the user puts the password in the
     email field. Refused, then throttled, at every level and for every propagating logger (caplog sees
     the portal's records; under `bpcd serve` bpcd's loggers do not propagate, and uvicorn's access log
-    holds the method and path only), the value never appears:
+    holds the client address and the request line, never the form body), the value never appears:
     not whole, not normalised (stripped, lower-cased), and not any 6-character run of it."""
     secret = "  Tr0ub4dor&3-Horse-Battery  "
     c = fresh_client(server)
@@ -88,7 +88,8 @@ def test_a_password_typed_into_the_email_field_never_reaches_the_log(server, cap
 def test_the_reference_is_stable_within_a_run_and_keyed(monkeypatch):
     """One identifier gives one reference, so the attempts on one account can be counted; another
     identifier gives another; the reference is not a plain hash anyone could recompute; and it
-    depends on the process's key, so a constant key (refs computable from a guessed email) fails."""
+    depends on `_LOG_REF_KEY` (test_the_key_is_drawn_per_process proves that key is random).
+    """
     import hashlib
 
     from bpc.server import portal
@@ -98,11 +99,29 @@ def test_the_reference_is_stable_within_a_run_and_keyed(monkeypatch):
     assert REF.fullmatch(log_ref("dev@acme.test"))
     plain = {hashlib.sha256(b"dev@acme.test").hexdigest()[:12], hashlib.md5(b"dev@acme.test").hexdigest()[:12]}
     assert log_ref("dev@acme.test") not in plain
+    original = portal._LOG_REF_KEY
+    assert isinstance(original, bytes) and len(original) == 32
     monkeypatch.setattr(portal, "_LOG_REF_KEY", b"\x01" * 32)
     first = log_ref("dev@acme.test")
     monkeypatch.setattr(portal, "_LOG_REF_KEY", b"\x02" * 32)
     assert log_ref("dev@acme.test") != first, "the reference does not depend on the key"
-    assert len(portal._LOG_REF_KEY) == 32
+
+
+def test_the_key_is_drawn_per_process():
+    """Two fresh processes give one identifier two different references, and neither is this
+    process's: the key is random per process, not a constant (which would make references
+    computable from a guessed email, and the same after every restart)."""
+    import os
+    import subprocess
+    import sys
+
+    code = "from bpc.server.portal import log_ref; print(log_ref('dev@acme.test'))"
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
+    refs = [subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120,
+                           env=env, check=True).stdout.strip() for _ in range(2)]
+    assert all(REF.fullmatch(r) for r in refs), refs
+    assert refs[0] != refs[1], "two processes drew the same key"
+    assert log_ref("dev@acme.test") not in refs
 
 
 def test_a_typed_identifier_cannot_forge_a_log_line(server, caplog):

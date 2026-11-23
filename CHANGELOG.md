@@ -37,8 +37,8 @@ After the release (2026-11-23): the setup instructions now pin v0.1.0.dev12. `sr
   by design; the list comes from `app.routes` (#14). Lint fixes: unused imports removed, an f-string without placeholders made plain.
 - SECURITY.md, known limitations: a refused sign-in logs the email as typed; throttled requests
   log one line each, without a limit; capping and rotating the log is left to whatever collects
-  stderr. (Wording corrected under Unreleased: the email as entered; uvicorn's access log goes
-  to stdout.)
+  stderr. (Superseded under Unreleased: the sign-in log no longer holds the email; uvicorn's
+  access log goes to stdout.)
 
 ### Known limitation of this release
 
