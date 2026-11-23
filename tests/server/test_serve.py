@@ -10,6 +10,7 @@ import uvicorn
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from bpc.server.auth import new_totp_secret
+import bpc.server.cli
 from bpc.server.cli import init_server, main, serve_log_config
 from bpc.server.config import ServerConfig
 
@@ -63,7 +64,9 @@ def test_only_the_named_proxy_may_supply_the_client_address(served):
 
 _LOG_CHILD = """
 import logging, logging.config
+import bpc.server.cli
 from bpc.server.cli import serve_log_config
+print(bpc.server.cli.__file__)
 logging.config.dictConfig(serve_log_config())
 logging.getLogger("bpcd.portal").info("signed in: %r from %r", "a@acme.test", "127.0.0.1")
 logging.getLogger("bpcd.portal").debug("not shown")
@@ -84,7 +87,8 @@ def test_serve_logs_bpcds_info_lines_with_their_time(served):
     assert re.search(stamp + r"INFO bpcd\.portal: signed in: 'a@acme\.test' from '127\.0\.0\.1'$", proc.stderr,
                      re.M), proc.stderr
     assert re.search(stamp + r"WARNING bpc\.controls: control file skipped: x\.yaml$", proc.stderr, re.M), proc.stderr
-    assert "not shown" not in proc.stderr and proc.stdout == ""
+    assert "not shown" not in proc.stderr
+    assert proc.stdout == bpc.server.cli.__file__ + "\n"  # the child ran the same bpc as this test
 
 
 def test_serve_log_config_leaves_uvicorns_own_unchanged():
@@ -93,11 +97,11 @@ def test_serve_log_config_leaves_uvicorns_own_unchanged():
     from uvicorn.config import LOGGING_CONFIG
 
     config = serve_log_config()
-    assert "bpcd" not in LOGGING_CONFIG["formatters"] and "bpcd" not in LOGGING_CONFIG["loggers"]
+    assert "bpcd" not in LOGGING_CONFIG["formatters"] and "bpcd" not in LOGGING_CONFIG["handlers"]  # a deep copy:
+    assert "bpcd" not in LOGGING_CONFIG["loggers"] and "bpc" not in LOGGING_CONFIG["loggers"]  # checked before the pops
     assert config["formatters"].pop("bpcd") == {"format": "%(asctime)s %(levelname)s %(name)s: %(message)s"}
     assert config["handlers"].pop("bpcd") == {"class": "logging.StreamHandler", "formatter": "bpcd",
                                               "stream": "ext://sys.stderr"}
     for name in ("bpcd", "bpc"):
         assert config["loggers"].pop(name) == {"handlers": ["bpcd"], "level": "INFO", "propagate": False}
     assert config == LOGGING_CONFIG
-    assert "bpcd" not in LOGGING_CONFIG["handlers"] and "bpc" not in LOGGING_CONFIG["loggers"]  # a deep copy
