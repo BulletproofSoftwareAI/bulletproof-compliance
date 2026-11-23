@@ -11,7 +11,7 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
   attempt logs `ref <12 hex>`, a keyed hash (HMAC-SHA256, key random per process) of the
   normalised identifier; a sign-in logs `user <id> (ref …)` and a sign-out `user <id>`. The
   outcome, time and client address are unchanged. Tests: a password typed into the email field
-  appears in no captured record of any logger at any level, whole, normalised or as any six
+  appears in no captured record of any propagating logger at any level, whole, normalised or as any six
   characters of it; the reference is stable within a run, differs between accounts and is not a
   plain hash.
 - Tests: the `bpcd serve` logging test applies the configuration in a child process, since
@@ -19,8 +19,7 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
   `bpc.controls` line. A new test proves uvicorn's part of the configuration is uvicorn's own
   `LOGGING_CONFIG`, unchanged.
 - SECURITY.md: bpcd's own lines and uvicorn's error log go to stderr, uvicorn's access log to
-  stdout; the logged email is described as entered (trimmed, lowercased, at most 320
-  characters).
+  stdout.
 
 ## 0.1.0.dev12 — 2026-11-23 Code Hardener scan fixes: sign-in audit log, a signed-out test for every route
 

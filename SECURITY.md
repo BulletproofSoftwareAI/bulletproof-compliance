@@ -73,7 +73,8 @@ Accepted for now, each with the file it lives in and why.
   the account's id. Nothing typed reaches the log, so a password typed into the email field
   does not. The limit: a reference correlates the attempts of one run only (a restart draws a
   new key), and it cannot be turned back into an email, so tracing an attack to a named account
-  needs the account's id from a later sign-in, or the client address. Throttled requests log
+  needs a later sign-in by that account in the same run; otherwise only the client address is
+  known. Throttled requests log
   one line each, without a limit, so a client that keeps sending them can grow the log.
   The address is quoted (`%r`). bpcd's own lines and
   uvicorn's error log go to stderr, and uvicorn's access log goes to stdout, so capping and

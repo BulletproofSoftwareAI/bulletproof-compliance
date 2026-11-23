@@ -66,7 +66,9 @@ def test_sign_in_and_sign_out_name_the_account_id_and_no_secret(server, caplog):
 
 def test_a_password_typed_into_the_email_field_never_reaches_the_log(server, caplog):
     """The case compliance's SECURITY.md recorded for v0.1.0.dev12: the user puts the password in the
-    email field. Refused, then throttled, at every level and for every logger, the value never appears:
+    email field. Refused, then throttled, at every level and for every propagating logger (caplog sees
+    the portal's records; under `bpcd serve` bpcd's loggers do not propagate, and uvicorn's access log
+    holds the method and path only), the value never appears:
     not whole, not normalised (stripped, lower-cased), and not any 6-character run of it."""
     secret = "  Tr0ub4dor&3-Horse-Battery  "
     c = fresh_client(server)
@@ -83,16 +85,24 @@ def test_a_password_typed_into_the_email_field_never_reaches_the_log(server, cap
     assert not [r for r in runs if r in text.lower()], "part of the typed value reached the log"
 
 
-def test_the_reference_is_stable_within_a_run_and_keyed(server, caplog):
+def test_the_reference_is_stable_within_a_run_and_keyed(monkeypatch):
     """One identifier gives one reference, so the attempts on one account can be counted; another
-    identifier gives another; and the reference is not a plain hash anyone could recompute."""
+    identifier gives another; the reference is not a plain hash anyone could recompute; and it
+    depends on the process's key, so a constant key (refs computable from a guessed email) fails."""
     import hashlib
+
+    from bpc.server import portal
 
     assert log_ref("dev@acme.test") == log_ref("dev@acme.test")
     assert log_ref("dev@acme.test") != log_ref("ops@acme.test")
     assert REF.fullmatch(log_ref("dev@acme.test"))
     plain = {hashlib.sha256(b"dev@acme.test").hexdigest()[:12], hashlib.md5(b"dev@acme.test").hexdigest()[:12]}
     assert log_ref("dev@acme.test") not in plain
+    monkeypatch.setattr(portal, "_LOG_REF_KEY", b"\x01" * 32)
+    first = log_ref("dev@acme.test")
+    monkeypatch.setattr(portal, "_LOG_REF_KEY", b"\x02" * 32)
+    assert log_ref("dev@acme.test") != first, "the reference does not depend on the key"
+    assert len(portal._LOG_REF_KEY) == 32
 
 
 def test_a_typed_identifier_cannot_forge_a_log_line(server, caplog):

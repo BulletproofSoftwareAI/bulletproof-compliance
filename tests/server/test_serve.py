@@ -68,7 +68,7 @@ import bpc.server.cli
 from bpc.server.cli import serve_log_config
 print(bpc.server.cli.__file__)
 logging.config.dictConfig(serve_log_config())
-logging.getLogger("bpcd.portal").info("signed in: %r from %r", "a@acme.test", "127.0.0.1")
+logging.getLogger("bpcd.portal").info("signed in: user %r (ref %s) from %r", "0" * 32, "a" * 12, "127.0.0.1")
 logging.getLogger("bpcd.portal").debug("not shown")
 logging.getLogger("bpc.controls").warning("control file skipped: %s", "x.yaml")
 """
@@ -84,7 +84,7 @@ def test_serve_logs_bpcds_info_lines_with_their_time(served):
     proc = subprocess.run([sys.executable, "-c", _LOG_CHILD], capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, proc.stderr
     stamp = r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d{3} "
-    assert re.search(stamp + r"INFO bpcd\.portal: signed in: 'a@acme\.test' from '127\.0\.0\.1'$", proc.stderr,
+    assert re.search(stamp + r"INFO bpcd\.portal: signed in: user '0{32}' \(ref a{12}\) from '127\.0\.0\.1'$", proc.stderr,
                      re.M), proc.stderr
     assert re.search(stamp + r"WARNING bpc\.controls: control file skipped: x\.yaml$", proc.stderr, re.M), proc.stderr
     assert "not shown" not in proc.stderr
