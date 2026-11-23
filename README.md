@@ -187,19 +187,21 @@ bpc witness https://compliance.acme.com --origin compliance.acme.com/acme --anch
 
 [bulletproofsoftware](https://github.com/BulletproofSoftwareAI/bulletproofsoftware) installs
 the whole Bulletproof toolset as one Docker Compose stack, and bpcd is one of its services.
-That suite's release one is in progress and not published yet.
+That suite's release one is in progress and has no tag yet. What the suite's `main` records
+today:
 
-- The suite's `components.lock` pins this repo at tag `v0.1.0.dev11`, commit
-  `ff7c5f316434c0a7c34143e712509486ec6217cd`, for its `python-services` and `workspace`
-  images: bpcd in `python-services`, and `bpc` with its MCP server in `workspace` for the
-  plugin. At the suite's `main` (`2ce8910`), only the bpcd part is built
-  (`build/components/compliance.sh`); no file under its `images/workspace/` names this repo yet.
-- In the suite's `compose.yaml` bpcd runs in its own container,
-  `bulletproofsoftware-compliance`, with its ledger, keys and documents on the
+- `components.lock` pins this repo at tag `v0.1.0.dev13`, commit
+  `2e5ef708cfa3f9ef00bfa07e200ad37111b9fe80` (this repo's `main`), for its `python-services`
+  and `workspace` images. Only the bpcd part is built (`build/components/compliance.sh`); no
+  file under the suite's `images/workspace/` names this repo yet.
+- In the suite's `compose.yaml` bpcd is the `compliance` service, in its own container
+  (`bulletproofsoftware-compliance` by default), with its ledger, keys and documents on the
   `compliance-data` volume. The suite's `compliance-init` runs `bpcd init` with
-  `--no-timestamping`, and its service run script unsets `BPC_GITHUB_TOKEN` before bpcd starts.
+  `--no-timestamping`, and the service's run script unsets `BPC_GITHUB_TOKEN` before bpcd
+  starts.
 - The stack's front door passes on only `GET` and `HEAD` of `/api/compliance/readyz` and
-  `/api/compliance/v1/summary`, and only to a session signed in to the stack's home page.
-- `main` is one commit ahead of that pin: `9f30fdd` moves the setup pins in this README,
-  `action/witness/witness-workflow.yml` and `src/bpc/release.py` from `v0.1.0.dev10` to
-  `v0.1.0.dev11`, and notes that in `CHANGELOG.md`.
+  `/api/compliance/v1/summary`, and only for a session signed in to the stack's home page.
+  The portal itself is not shown inside the stack yet; that page is being built.
+- The setup instructions in this README still pin the client install and the Action to the
+  commit of `v0.1.0.dev12`. The pin moves to `v0.1.0.dev13` in a commit made after that
+  release (`CHANGELOG.md`, 0.1.0.dev13).
