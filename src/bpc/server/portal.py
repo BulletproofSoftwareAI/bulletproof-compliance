@@ -59,7 +59,7 @@ POSTURE = ("satisfied", "risk_accepted", "stale", "failing", "no_population")  #
 GAP_STATUSES = ("failing", "stale")
 
 # Sign-in and sign-out outcomes, for the operator's audit trail. Never a password or a code;
-# the email is the one typed, quoted with %r so it cannot forge a log line.
+# the email (as typed) and the address are quoted with %r, so neither can forge a log line.
 log = logging.getLogger("bpcd.portal")
 
 DOC_FILES = {"md": "text/markdown; charset=utf-8", "oscal.json": "application/json",
@@ -140,7 +140,7 @@ def mount_portal(app: FastAPI) -> None:
             return render(request, "login.html", {"csrf": cookie, "error": msg, "user": None, "email": email}, status)
 
         if throttle.blocked(ip_key) or email_throttle.blocked(email_key):
-            log.warning("sign-in throttled: %r from %s", email, ip)
+            log.warning("sign-in throttled: %r from %r", email, ip)
             return fail("Too many failed attempts. Wait 15 minutes and try again.", 429)
 
         def check() -> str | None:
@@ -157,7 +157,7 @@ def mount_portal(app: FastAPI) -> None:
         if user_id is None:
             throttle.hit(ip_key)
             email_throttle.hit(email_key)
-            log.warning("sign-in refused: %r from %s", email, ip)
+            log.warning("sign-in refused: %r from %r", email, ip)
             return fail()
         sid, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         expires = (dt.datetime.now(dt.UTC) + dt.timedelta(hours=svc.cfg.session_hours)).strftime(TS_FORMAT)
@@ -166,7 +166,7 @@ def mount_portal(app: FastAPI) -> None:
         resp.set_cookie(SESSION_COOKIE, sid, httponly=True, samesite="strict", secure=svc.cfg.cookie_secure,
                         max_age=svc.cfg.session_hours * 3600)
         resp.delete_cookie(LOGIN_COOKIE)
-        log.info("signed in: %r from %s", email, ip)
+        log.info("signed in: %r from %r", email, ip)
         return resp
 
     @app.post("/logout")

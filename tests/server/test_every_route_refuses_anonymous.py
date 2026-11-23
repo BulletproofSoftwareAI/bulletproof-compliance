@@ -59,7 +59,7 @@ def test_every_route_but_the_public_ones_refuses_the_anonymous_caller(server):
             assert (r.status_code, r.headers.get("location")) == (303, "/login"), (method, path, r.status_code)
         else:
             r = anon.post(url, data={"csrf": "x"}, follow_redirects=False)
-            assert r.status_code == 401, (method, path, r.status_code)
+            assert r.status_code == 401 and "Sign in first." in r.text, (method, path, r.status_code)
         checked.append((method, path))
     assert len(checked) == 32, checked
     assert server.svc.ledger.size("api") == size  # nothing was written for anyone
