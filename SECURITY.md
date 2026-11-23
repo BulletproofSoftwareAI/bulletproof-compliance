@@ -66,10 +66,12 @@ Accepted for now, each with the file it lives in and why.
   shuts down** (`src/bpc/server/app.py`, `open_services`). It stays open, with its
   `server.sqlite-wal` and `server.sqlite-shm` files, until the process ends. Accepted:
   `bpcd` exits right after either event, and the next start settles the files.
-- **A refused sign-in logs the email as typed** (`src/bpc/server/portal.py`, `login`). If a
+- **A refused sign-in logs the email as entered** (trimmed, lowercased, at most 320
+  characters; `src/bpc/server/portal.py`, `login`). If a
   user types their password into the email field, it reaches the log at WARNING. Throttled
   requests also log one line each, without a limit, so a client that keeps sending them can
   grow the log. Accepted: the operator needs the attempted account to trace an attack. The
-  line is quoted (`%r`) and the email is capped at 320 characters. bpcd writes its log to
-  stderr, so capping and rotating it is left to whatever collects stderr (Docker's log
-  driver, journald).
+  line is quoted (`%r`) and the email is capped at 320 characters. bpcd's own lines and
+  uvicorn's error log go to stderr, and uvicorn's access log goes to stdout, so capping and
+  rotating them is left to whatever collects the process output (Docker's log driver,
+  journald).
