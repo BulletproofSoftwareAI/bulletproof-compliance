@@ -66,6 +66,20 @@ Accepted for now, each with the file it lives in and why.
   shuts down** (`src/bpc/server/app.py`, `open_services`). It stays open, with its
   `server.sqlite-wal` and `server.sqlite-shm` files, until the process ends. Accepted:
   `bpcd` exits right after either event, and the next start settles the files.
+- **In the identity mode, every page on the frame's origin can use the portal's session**
+  (`src/bpc/server/frame.py`, `docs/deploy.md` "Inside another product's frame"). The portal shares
+  its origin with the frame and the other products the frame shows. `Path=/compliance/`,
+  `SameSite=Strict` and `HttpOnly` do not separate pages of one origin: a script injected into any
+  of them, together with the frame's own sign-in, could load portal pages, read their CSRF tokens
+  and submit their forms. Accepted for the framed deployment by its owner (one sign-in, one
+  origin). The limit is the TOTP step-up: no `human_mfa` record (gate decisions, signatures, risk
+  acceptances, policy approvals, sign-offs, assignments) is written without a code from the
+  authenticator in the same request, and "Connect a project" is off in this mode.
+- **With `--step-up-totp-secret-file`, one TOTP code can pass twice: once at the frame's sign-in
+  and once at a portal step-up** (`src/bpc/server/stepup.py`). Each side refuses a code it has
+  already accepted, but they do not share that record, so within the code's 30-second step it can
+  be used once on each side. Accepted by the owner (one authenticator entry for both, 2026-11-23):
+  the code is still the same person's, and still proves the authenticator.
 - **The sign-in log names an attempted account only by a per-process reference**
   (`src/bpc/server/portal.py`, `log_ref`, `login`, `logout`). A refused or throttled attempt logs
   `ref <12 hex>`, the HMAC-SHA256 of the normalised identifier under a key that is random per

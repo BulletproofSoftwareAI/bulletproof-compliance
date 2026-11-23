@@ -2,23 +2,23 @@
 {% block title %}Document {{ rec.attrs.doc_id }}{% endblock %}
 {% block main %}
 {% set a = rec.attrs %}
-<p class="crumbs"><a href="/">Overview</a> / <a href="/projects/{{ project }}">{{ project }}</a> / document</p>
+<p class="crumbs"><a href="{{ base }}/">Overview</a> / <a href="{{ base }}/projects/{{ project }}">{{ project }}</a> / document</p>
 <h1>{% if a.title %}{{ a.title }}{% else %}AI provenance record · {{ a.subject.repo }}#{{ a.subject.pr }}{% endif %} <span class="badge">v{{ a.version }}</span></h1>
 <p class="label">Management self-assessment generated from the evidence ledger.</p>
 <section class="card">
   <h2>Download</h2>
   <ul class="downloads">
     {% set labels = {"pdf": "PDF (sealed)", "md": "Markdown", "oscal.json": "OSCAL assessment results"} %}
-    {% for name in ["pdf", "md", "oscal.json"] if name in a.outputs %}<li><a href="/projects/{{ project }}/documents/{{ a.doc_id }}/files/{{ name }}">{{ labels[name] }}</a></li>{% endfor %}
-    {% for name in a.outputs | sort if name not in labels %}<li><a href="/projects/{{ project }}/documents/{{ a.doc_id }}/files/{{ name }}">{{ name }}</a></li>{% endfor %}
-    <li><a href="/projects/{{ project }}/documents/{{ a.doc_id }}/files/manifest">Signed manifest</a></li>
+    {% for name in ["pdf", "md", "oscal.json"] if name in a.outputs %}<li><a href="{{ base }}/projects/{{ project }}/documents/{{ a.doc_id }}/files/{{ name }}">{{ labels[name] }}</a></li>{% endfor %}
+    {% for name in a.outputs | sort if name not in labels %}<li><a href="{{ base }}/projects/{{ project }}/documents/{{ a.doc_id }}/files/{{ name }}">{{ name }}</a></li>{% endfor %}
+    <li><a href="{{ base }}/projects/{{ project }}/documents/{{ a.doc_id }}/files/manifest">Signed manifest</a></li>
   </ul>
 </section>
 {% if poam_items and can_assign %}
 <section class="card">
   <h2>Assign an owner and due date</h2>
   <p class="muted">Items only propose the control's owner. Assigning is recorded in the ledger with your authenticator code and appears in the next POA&amp;M version.</p>
-  <form method="post" action="/projects/{{ project }}/documents/{{ a.doc_id }}/assign" class="stack">
+  <form method="post" action="{{ base }}/projects/{{ project }}/documents/{{ a.doc_id }}/assign" class="stack">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label>Item <select name="item_id">{% for i in poam_items %}<option value="{{ i }}">{{ i }}</option>{% endfor %}</select></label>
     <label>Owner <input name="owner" maxlength="200" required></label>
@@ -35,7 +35,7 @@
   <p>Signed by <strong>{{ a.signer.name }}</strong>, {{ a.signer.title }}, on {{ a.signer.date }}.</p>
   {% elif cisa.signable and cisa.can_sign %}
   <p>Read the draft (PDF above) and its evidence annex. Tick only what you attest to. You are signing on behalf of {{ a.producer.company }}.</p>
-  <form method="post" action="/projects/{{ project }}/documents/{{ a.doc_id }}/sign" class="stack">
+  <form method="post" action="{{ base }}/projects/{{ project }}/documents/{{ a.doc_id }}/sign" class="stack">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="decision" value="signed">
     {% for it in cisa["items"] %}
@@ -47,7 +47,7 @@
     <label>Authenticator code <input type="text" name="totp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label>
     <button type="submit">Sign the attestation</button>
   </form>
-  <form method="post" action="/projects/{{ project }}/documents/{{ a.doc_id }}/sign" class="stack">
+  <form method="post" action="{{ base }}/projects/{{ project }}/documents/{{ a.doc_id }}/sign" class="stack">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="decision" value="declined">
     <label>Or decline, and say which items cannot be attested <textarea name="reason" rows="3" maxlength="2000" required></textarea></label>

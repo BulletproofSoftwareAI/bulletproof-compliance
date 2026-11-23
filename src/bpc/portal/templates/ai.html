@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}AI activity: {{ project.name }}{% endblock %}
 {% block main %}
-<p class="crumbs"><a href="/">Overview</a> / <a href="/projects/{{ project.id }}">{{ project.name }}</a> / AI activity</p>
+<p class="crumbs"><a href="{{ base }}/">Overview</a> / <a href="{{ base }}/projects/{{ project.id }}">{{ project.name }}</a> / AI activity</p>
 <h1>AI activity</h1>
 <p class="muted">Agent records are declared by the agents' own tooling; approvals and merges come from bpcd's GitHub sync. Whole project, up to the newest ledger record.</p>
 
@@ -29,7 +29,7 @@
     {% endfor %}
     </tbody>
   </table>
-  <p class="muted"><a href="/projects/{{ project.id }}/controls">All controls and risk acceptances</a></p>
+  <p class="muted"><a href="{{ base }}/projects/{{ project.id }}/controls">All controls and risk acceptances</a></p>
 </section>
 
 <section class="card">
@@ -42,7 +42,7 @@
     <tbody>
     {% for c in changes %}
       <tr data-change="{{ c.repo }}#{{ c.pr }}">
-        <td><a href="/projects/{{ project.id }}/records/{{ c.seq }}"><code>{{ c.repo }}#{{ c.pr }}</code></a> {{ c.title }}</td>
+        <td><a href="{{ base }}/projects/{{ project.id }}/records/{{ c.seq }}"><code>{{ c.repo }}#{{ c.pr }}</code></a> {{ c.title }}</td>
         <td>{{ c.merged[:16] | replace("T", " ") }}</td>
         <td>{{ c.signals | join("; ") }}{% if c.models %}<br><span class="muted">{{ c.models | join(", ") }}</span>{% endif %}</td>
         <td>{% if c.reviewed %}<span class="badge approved">yes</span> {{ c.reviewers | join(", ") }}{% else %}<span class="badge rejected">no</span>{% endif %}</td>
@@ -110,7 +110,7 @@
     <tbody>
     {% for s in sessions %}
       <tr data-session="{{ s.session_id }}">
-        <td><a href="/projects/{{ project.id }}/records/{{ s.seq }}">{{ s.started[:19] | replace("T", " ") }}</a></td>
+        <td><a href="{{ base }}/projects/{{ project.id }}/records/{{ s.seq }}">{{ s.started[:19] | replace("T", " ") }}</a></td>
         <td><code>{{ s.agent }}</code></td>
         <td>{% if s.model %}<code>{{ s.model }}</code>{% else %}<span class="muted">not sent</span>{% endif %}</td>
         <td>{{ s.actor }}</td>

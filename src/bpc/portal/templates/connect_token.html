@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Connect {{ project.name }}{% endblock %}
 {% block main %}
-<p class="crumbs"><a href="/">Overview</a> / <a href="/connect">Connect a project</a> / {{ project.id }}</p>
+<p class="crumbs"><a href="{{ base }}/">Overview</a> / <a href="{{ base }}/connect">Connect a project</a> / {{ project.id }}</p>
 <h1>Connect {{ project.name }}</h1>
 {% if created %}<p class="muted">Created project <code>{{ project.id }}</code>{% if project.repos %} for {{ project.repos | join(", ") }}{% endif %}.</p>{% endif %}
 
@@ -39,5 +39,5 @@
   {% endif %}
 </section>
 
-<p><a href="/connect/{{ project.id }}">Check for the first event</a></p>
+<p><a href="{{ base }}/connect/{{ project.id }}">Check for the first event</a></p>
 {% endblock %}

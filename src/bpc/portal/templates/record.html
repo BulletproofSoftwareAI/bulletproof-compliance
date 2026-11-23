@@ -2,9 +2,9 @@
 {% block title %}Record {{ project.id }}#{{ rec.seq }}{% endblock %}
 {% block main %}
 {% if is_org %}
-<p class="crumbs"><a href="/">Overview</a> / <a href="/policies">Organisation</a> / Record {{ rec.seq }}</p>
+<p class="crumbs"><a href="{{ base }}/">Overview</a> / <a href="{{ base }}/policies">Organisation</a> / Record {{ rec.seq }}</p>
 {% else %}
-<p class="crumbs"><a href="/">Overview</a> / <a href="/projects/{{ project.id }}">{{ project.name }}</a> / <a href="/projects/{{ project.id }}/controls">Controls</a> / Record {{ rec.seq }}</p>
+<p class="crumbs"><a href="{{ base }}/">Overview</a> / <a href="{{ base }}/projects/{{ project.id }}">{{ project.name }}</a> / <a href="{{ base }}/projects/{{ project.id }}/controls">Controls</a> / Record {{ rec.seq }}</p>
 {% endif %}
 <h1><code>{{ rec.type }}</code> · {% if is_org %}org{% else %}{{ project.id }}{% endif %}#{{ rec.seq }} <span class="assurance {{ rec.assurance }}">{{ rec.assurance | replace("_", " ") }}</span></h1>
 
@@ -19,7 +19,7 @@
     <dt>Assurance</dt><dd><span class="assurance {{ rec.assurance }}">{{ rec.assurance | replace("_", " ") }}</span> {{ assurance_meaning }}</dd>
     <dt>Classification</dt><dd>{{ rec.classification }}</dd>
     <dt>Hash</dt><dd><code>{{ rec.hash }}</code></dd>
-    <dt>Previous hash</dt><dd>{% if rec.seq > 1 %}<a href="/projects/{{ project.id }}/records/{{ rec.seq - 1 }}"><code>{{ rec.prev_hash }}</code></a>{% else %}<code>{{ rec.prev_hash }}</code> <span class="muted">(start of the chain)</span>{% endif %}</dd>
+    <dt>Previous hash</dt><dd>{% if rec.seq > 1 %}<a href="{{ base }}/projects/{{ project.id }}/records/{{ rec.seq - 1 }}"><code>{{ rec.prev_hash }}</code></a>{% else %}<code>{{ rec.prev_hash }}</code> <span class="muted">(start of the chain)</span>{% endif %}</dd>
   </dl>
 </section>
 
@@ -40,7 +40,7 @@
     <dt>Commitment</dt><dd><code>{{ rec.payload_commit }}</code></dd>
   </dl>
   {% elif payload.state == "erased" %}
-  <p>Erased by <a href="/projects/{{ project.id }}/records/{{ payload.by_seq }}">record {{ payload.by_seq }}</a>{% if payload.reason %}: {{ payload.reason }}{% endif %}{% if payload.legal_basis %} ({{ payload.legal_basis }}){% endif %}. The commitment <code>{{ rec.payload_commit }}</code> stays in the chain but can no longer be linked to the data.</p>
+  <p>Erased by <a href="{{ base }}/projects/{{ project.id }}/records/{{ payload.by_seq }}">record {{ payload.by_seq }}</a>{% if payload.reason %}: {{ payload.reason }}{% endif %}{% if payload.legal_basis %} ({{ payload.legal_basis }}){% endif %}. The commitment <code>{{ rec.payload_commit }}</code> stays in the chain but can no longer be linked to the data.</p>
   {% elif payload.state == "missing" %}
   <p class="error" role="alert">The payload is missing from storage and no erasure was recorded.</p>
   {% else %}

@@ -168,6 +168,48 @@ docker compose -f compose.host-proxy.yaml up -d
 - **nginx.** `deploy/nginx-site.conf` is the nginx site. Replace the host name, then run `certbot --nginx -d <name>`. The site **sets** `X-Forwarded-For` to the peer address instead of appending to it, because bpcd trusts that header for the sign-in throttle.
 - **After a reload,** check that the site answers or that nginx's error log has no new `emerg` line. A failed reconfigure can still exit 0.
 
+## Inside another product's frame
+
+bpcd's portal can be shown inside another product's page, on that product's origin and behind its
+sign-in (the BPS.ai dashboard shows it at `/compliance/`). Everything is a `bpcd serve` option; none
+is stored in `bpcd.json`, and with none of them bpcd is unchanged (`src/bpc/server/frame.py`).
+
+```bash
+bpcd serve --host 127.0.0.1 --port 8740 --public-url http://localhost:8080 --base-path /compliance \
+  --frame-ancestors self --identity-key-file /secrets/compliance/identity-key \
+  --identity-user admin@localhost --step-up-totp-secret-file /secrets/step-up/totp-secret
+```
+
+- **`--public-url`** overrides `bpcd.json`'s `public_url` for this run: the `Origin` a portal form
+  must come from. Use it when the address can change between runs; `bpcd init` keeps comparing
+  its own `--public-url` with the stored one, so keep that one fixed.
+- **`--base-path /compliance`.** The proxy strips the prefix (Caddy `handle_path /compliance/*`),
+  so bpcd's routes are unchanged; bpcd writes the prefix into every link, form and redirect, and
+  sets its cookies with `Path=/compliance/`.
+- **`--frame-ancestors self`** sends `frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN`
+  instead of `'none'` and `DENY`. Only pages on the same origin can frame the portal.
+- **The identity mode** (`--identity-key-file` with `--identity-user`). The frame's sign-in
+  replaces the portal's: every portal request must carry exactly one header
+
+      X-Bp-Identity: v1.<exp>.<subject>.<mac>
+
+  where `exp` is unix seconds, at most 60 s ahead and not past (5 s of clock skew allowed ahead),
+  `subject` is the base64url (unpadded) of `--identity-user`, and `mac` the base64url of
+  HMAC-SHA256 under the key over `bp-identity/v1\ncompliance\n<exp>\n<subject as text>`. The key
+  file holds 32 random bytes as unpadded base64url, under the same file rules as the other
+  secrets (no link, nothing for others, no group write). `--identity-user` must be an active
+  admin account, or bpcd does not start. Without a valid header a request has no session,
+  whatever cookie it sends, so a sign-out in the frame ends access here within a minute. The
+  password sign-in, sign-out and "Connect a project" answer 401, 403 and 404 in this mode.
+  The header must come only from the frame's own sign-in: the proxy removes any `X-Bp-Identity`
+  a client sent before it adds its own.
+- **The step-up stays.** The header stands in for the session only. A gate decision, signature,
+  risk acceptance or any other `human_mfa` record still needs a TOTP code in the same request.
+  `--step-up-totp-secret-file` checks those codes against the frame's TOTP secret (RFC 4648
+  base32, 16 to 64 bytes) instead of the account's own, so one authenticator entry serves both.
+  The file is read at every step-up: while it is absent (the frame's setup is not finished) the
+  step-up is refused with "Finish setup at the dashboard first" and counts no failure.
+
 ## Back up
 
 Everything is in the `bpcd_data` volume: `ledger.sqlite`, `server.sqlite`, `blobs/`, `documents/`,
