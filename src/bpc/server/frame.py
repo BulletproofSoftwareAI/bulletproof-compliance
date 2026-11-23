@@ -16,7 +16,8 @@ it was: served at /, never framed, with its own password and TOTP sign-in.
   The MAC is over `bp-identity/v1\\ncompliance\\n<exp>\\n<subject>` under a 32-byte key that only the
   frame and bpcd hold. `exp` is unix seconds, at most 60 s ahead (plus `CLOCK_SKEW_S`), and not past.
   The subject must be `--identity-user`, bpcd's one admin account. A request without a valid assertion
-  has no session, whatever cookie it sends, so signing out of the frame ends access here within 60 s.
+  has no session, whatever cookie it sends, so signing out of the frame ends access here within 65 s
+  (the 60 s lifetime plus CLOCK_SKEW_S).
   bpcd still keeps its own session row (and cookie) per browser, for the CSRF token of its forms.
 
   The assertion stands in for the *session* only. It never records a human decision: every

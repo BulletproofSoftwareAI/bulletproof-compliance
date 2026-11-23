@@ -11,7 +11,7 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
   - `--base-path`: every link, form, redirect and cookie Path carries the prefix the proxy strips;
   - `--frame-ancestors self`: `frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN`;
   - `--identity-key-file` with `--identity-user`: the identity mode, where a signed,
-    short-lived `X-Bp-Identity` header (HMAC-SHA256, at most 60 s) from the frame's sign-in is the
+    short-lived `X-Bp-Identity` header (HMAC-SHA256, at most 60 s plus 5 s skew) from the frame's sign-in is the
     only way to a session, for one admin account; password sign-in, sign-out and "Connect a
     project" are refused;
   - `--step-up-totp-secret-file`: the TOTP step-up checks codes against the frame's secret, read

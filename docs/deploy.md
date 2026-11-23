@@ -212,7 +212,9 @@ bpcd serve --host 127.0.0.1 --port 8740 --public-url http://localhost:8080 --bas
   `--step-up-totp-secret-file` checks those codes against the frame's TOTP secret (RFC 4648
   base32, 16 to 64 bytes) instead of the account's own, so one authenticator entry serves both.
   The file is read at every step-up: while it is absent (the frame's setup is not finished) the
-  step-up is refused with "Finish setup at the dashboard first" and counts no failure.
+  step-up is refused with "Finish setup at the dashboard first" and counts no failure. After too
+  many wrong codes the step-up is refused for the account until the failures age out (15 minutes);
+  in this mode that, not the end of the session, is the lockout, since a valid header opens a new one.
 
 ## Back up
 

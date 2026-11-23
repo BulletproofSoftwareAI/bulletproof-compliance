@@ -14,6 +14,10 @@ frame's TOTP secret instead of the account's own: one authenticator entry for th
 this portal. The file is read at every step-up, because the dashboard writes it only when its setup
 is finished, and removes it on an admin reset. Without it the step-up is refused (StepUpUnavailable)
 and no failure is counted. Replay protection stays this account's (`totp_last_step`).
+
+In the identity mode, ending the session at the limit does not end access: the next request with
+a valid header opens a new session. The per-user throttle is then the lockout: every step-up for
+the account is refused until the failures age out, so no `human_mfa` record passes the limit.
 """
 
 from __future__ import annotations

@@ -75,6 +75,15 @@ Accepted for now, each with the file it lives in and why.
   origin). The limit is the TOTP step-up: no `human_mfa` record (gate decisions, signatures, risk
   acceptances, policy approvals, sign-offs, assignments) is written without a code from the
   authenticator in the same request, and "Connect a project" is off in this mode.
+- **In the identity mode, the step-up lockout does not end access, and anyone with the frame's
+  session can push other browsers' portal sessions out** (`src/bpc/server/stepup.py`,
+  `src/bpc/server/store.py` `trim_sessions`; review c14 round 2, LOW 1 and 3). At the failure limit
+  the session row is deleted, but the next request with a valid header opens a new one; the
+  per-user throttle still refuses every step-up until the failures age out, so no `human_mfa` record
+  passes the limit. The account keeps at most 20 live sessions, so 20 requests without the cookie
+  replace the oldest browsers' rows: their open forms then fail the CSRF check and they get a new
+  row on the next page. Accepted: both fail closed, and that client already holds the frame's
+  sign-in, so the cost is availability only.
 - **With `--step-up-totp-secret-file`, one TOTP code can pass twice: once at the frame's sign-in
   and once at a portal step-up** (`src/bpc/server/stepup.py`). Each side refuses a code it has
   already accepted, but they do not share that record, so within the code's 30-second step it can
