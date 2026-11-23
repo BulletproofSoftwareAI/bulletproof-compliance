@@ -5,15 +5,20 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 
 ## 0.1.0.dev12 — 2026-11-23 Code Hardener scan fixes: sign-in audit log, a signed-out test for every route
 
+After the release (2026-11-23): the setup instructions now pin v0.1.0.dev12. `src/bpc/release.py`, the README install line and Action reference, and `action/witness/witness-workflow.yml` name commit `5dee791cf035cdcaa9f4c07e0ee4928bad8487e1`.
+
 - The portal logs every sign-in outcome (logger `bpcd.portal`): sign-in refused, sign-in
-  throttled, signed in and signed out, with the typed email and the client address quoted
-  (`%r`), never the password, the code, the session id or the CSRF token (#14).
+  throttled and signed in with the typed email and the client address, signed out with the
+  account's email, each quoted (`%r`); never the password, the code, the session id or the
+  CSRF token (#14).
 - `bpcd serve` now configures logging: bpcd's own loggers (`bpcd`, `bpc`) write INFO and above
   to stderr with time, level and logger, next to uvicorn's own log (#14). Before, bpcd's INFO
   lines were dropped and its warnings were printed bare.
 - Tests: every route the app defines refuses a caller with no credential, except the nine public
-  by design; the list comes from `app.routes` (#14). Unused imports removed.
-- SECURITY.md, known limitations: a refused sign-in logs the email as typed.
+  by design; the list comes from `app.routes` (#14). Lint fixes: unused imports removed, an f-string without placeholders made plain.
+- SECURITY.md, known limitations: a refused sign-in logs the email as typed; throttled requests
+  log one line each, without a limit; capping and rotating the log is left to whatever collects
+  stderr.
 
 ### Known limitation of this release
 
