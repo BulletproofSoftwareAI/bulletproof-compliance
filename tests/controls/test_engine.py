@@ -13,7 +13,7 @@ from bpc.controls.engine import (ORG_PROJECT, ControlError, default_controls, ev
 from bpc.core.timefmt import TS_FORMAT
 from bpc.server.github import GitHubSync
 
-from ..docs.test_provenance import HEAD, P, REPO, agent, ci, make_pr
+from ..docs.test_provenance import P, REPO, agent, ci, make_pr
 from ..fake_github import API, FakeGitHub, FakePR, commit, review
 
 

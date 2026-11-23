@@ -9,9 +9,7 @@ it.
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
-import stat
 import threading
 import uuid
 from dataclasses import dataclass

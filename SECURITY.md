@@ -66,3 +66,17 @@ Accepted for now, each with the file it lives in and why.
   shuts down** (`src/bpc/server/app.py`, `open_services`). It stays open, with its
   `server.sqlite-wal` and `server.sqlite-shm` files, until the process ends. Accepted:
   `bpcd` exits right after either event, and the next start settles the files.
+- **The sign-in log names an attempted account only by a per-process reference**
+  (`src/bpc/server/portal.py`, `log_ref`, `login`, `logout`). A refused or throttled attempt logs
+  `ref <12 hex>`, the HMAC-SHA256 of the normalised identifier under a key that is random per
+  process and held nowhere else; a sign-in logs the account's id and that reference, a sign-out
+  the account's id. Nothing typed reaches the log, so a password typed into the email field
+  does not. The limit: a reference correlates the attempts of one run only (a restart draws a
+  new key), and it cannot be turned back into an email, so tracing an attack to a named account
+  needs a later sign-in by that account in the same run; otherwise only the client address is
+  known. Throttled requests log
+  one line each, without a limit, so a client that keeps sending them can grow the log.
+  The address is quoted (`%r`). bpcd's own lines and
+  uvicorn's error log go to stderr, and uvicorn's access log goes to stdout, so capping and
+  rotating them is left to whatever collects the process output (Docker's log driver,
+  journald).

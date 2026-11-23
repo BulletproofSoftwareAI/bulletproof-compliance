@@ -3,6 +3,57 @@
 All notable changes to bulletproof-compliance. Versions follow [PEP 440](https://peps.python.org/pep-0440/)
 (`pyproject.toml` is the version source).
 
+## 0.1.0.dev13 — 2026-11-23 The sign-in log holds no typed identifier
+
+### Known limitation of this release
+
+- The setup instructions (connect page, README, witness template) still pin the Actions and the
+  client install to the commit of v0.1.0.dev12. The pin moves to v0.1.0.dev13 in a commit made
+  after this release is tagged, as for dev12.
+
+### Changes
+
+- **The sign-in log no longer holds what was typed.** In 0.1.0.dev12, refused, throttled and
+  successful sign-ins logged the email as entered, and signed-out lines the account's email, so a
+  password typed into the email field reached the log at WARNING. Now a refused or throttled
+  attempt logs `ref <12 hex>`, a keyed hash (HMAC-SHA256, key random per process) of the
+  normalised identifier; a sign-in logs `user <id> (ref …)` and a sign-out `user <id>`. The
+  outcome, time and client address are unchanged. Tests: a password typed into the email field
+  appears in no captured record of any propagating logger at any level, whole, normalised or as any six
+  characters of it; the reference is stable within a run, differs between accounts and is not a
+  plain hash.
+- Tests: the `bpcd serve` logging test applies the configuration in a child process, since
+  `logging.config.dictConfig` closes every live handler, pytest's included; it now also checks a
+  `bpc.controls` line. A new test proves uvicorn's part of the configuration is uvicorn's own
+  `LOGGING_CONFIG`, unchanged.
+- SECURITY.md: bpcd's own lines and uvicorn's error log go to stderr, uvicorn's access log to
+  stdout.
+
+## 0.1.0.dev12 — 2026-11-23 Code Hardener scan fixes: sign-in audit log, a signed-out test for every route
+
+After the release (2026-11-23): the setup instructions now pin v0.1.0.dev12. `src/bpc/release.py`, the README install line and Action reference, and `action/witness/witness-workflow.yml` name commit `5dee791cf035cdcaa9f4c07e0ee4928bad8487e1` (the commit tag v0.1.0.dev12 peels to). The text below that says the pins still name v0.1.0.dev11 describes the release as tagged.
+
+- The portal logs every sign-in outcome (logger `bpcd.portal`): sign-in refused, sign-in
+  throttled and signed in with the email as entered (trimmed, lowercased, at most 320
+  characters) and the client address, signed out with the
+  account's email, each quoted (`%r`); never the password, the code, the session id or the
+  CSRF token (#14).
+- `bpcd serve` now configures logging: bpcd's own loggers (`bpcd`, `bpc`) write INFO and above
+  to stderr with time, level and logger, next to uvicorn's own log (#14). Before, bpcd's INFO
+  lines were dropped and its warnings were printed bare.
+- Tests: every route the app defines refuses a caller with no credential, except the nine public
+  by design; the list comes from `app.routes` (#14). Lint fixes: unused imports removed, an f-string without placeholders made plain.
+- SECURITY.md, known limitations: a refused sign-in logs the email as typed; throttled requests
+  log one line each, without a limit; capping and rotating the log is left to whatever collects
+  stderr. (Superseded under Unreleased: the sign-in log no longer holds the email; uvicorn's
+  access log goes to stdout.)
+
+### Known limitation of this release
+
+- The setup instructions (connect page, README, witness template) still pin the Actions and the
+  client install to the commit of v0.1.0.dev11. The pin moves to v0.1.0.dev12 in a commit made
+  after this release is tagged, as for dev11.
+
 ## 0.1.0.dev11 — 2026-11-17 Stack integration: unattended resumable init, owner-only data directory, an established ledger is never replaced
 
 After the release (2026-11-17): the setup instructions now pin v0.1.0.dev11. `src/bpc/release.py`, the README install line and Action reference, and `action/witness/witness-workflow.yml` name commit `ff7c5f316434c0a7c34143e712509486ec6217cd` (the commit tag v0.1.0.dev11 peels to). The text below that says the pins still name v0.1.0.dev10 describes the release as tagged.

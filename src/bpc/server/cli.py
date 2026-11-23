@@ -360,6 +360,22 @@ def _ensure_pdf_renderer(*, reexec: bool) -> None:
     raise CliError(problem)
 
 
+def serve_log_config() -> dict:
+    """uvicorn's own logging configuration plus bpcd's loggers ("bpcd", e.g. bpcd.portal's sign-in outcomes,
+    and "bpc") at INFO on stderr, each line with its time, level and logger. Without it uvicorn configures only
+    its own loggers, so bpcd's INFO lines were dropped and its warnings came out bare."""
+    import copy
+
+    from uvicorn.config import LOGGING_CONFIG
+
+    config = copy.deepcopy(LOGGING_CONFIG)
+    config["formatters"]["bpcd"] = {"format": "%(asctime)s %(levelname)s %(name)s: %(message)s"}
+    config["handlers"]["bpcd"] = {"class": "logging.StreamHandler", "formatter": "bpcd", "stream": "ext://sys.stderr"}
+    for name in ("bpcd", "bpc"):
+        config["loggers"][name] = {"handlers": ["bpcd"], "level": "INFO", "propagate": False}
+    return config
+
+
 def _run(cfg: ServerConfig, args: argparse.Namespace) -> int:
     if args.cmd == "serve":
         import uvicorn
@@ -375,7 +391,7 @@ def _run(cfg: ServerConfig, args: argparse.Namespace) -> int:
         # address must come from the proxy, and only from it: anyone else could forge the header.
         uvicorn.run(create_app(cfg), host=args.host, port=args.port, workers=1,
                     proxy_headers=bool(args.trusted_proxy), forwarded_allow_ips=args.trusted_proxy or None,
-                    server_header=False)
+                    server_header=False, log_config=serve_log_config())
         return 0
     from .app import directory_problems
 

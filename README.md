@@ -5,7 +5,7 @@ with AI coding agents. Projects send evidence to one server. The server keeps it
 in a tamper-evident ledger and generates standards-based compliance documents:
 NIST SSDF, SOC 2 change management, AI provenance, SBOM/VEX, and OSCAL.
 
-Status: pre-release (0.1.0.dev11), not yet published. The design is in
+Status: pre-release (0.1.0.dev13), not yet published. The design is in
 [`docs/design/2026-10-24-bulletproof-compliance-design.md`](docs/design/2026-10-24-bulletproof-compliance-design.md).
 
 ## What works today: the evidence ledger (`bpc.core`)
@@ -155,8 +155,8 @@ The sample is the `size` items with the smallest sha256(seed ‖ item key). The 
 The `bpc` client needs only `cryptography`. It never blocks on the server. Records go to a local spool first (`~/.local/state/bpc/spool/`), and the server's signed receipt for each one is kept, so `bpc audit-receipts` can later prove the server kept everything it acknowledged.
 
 ```bash
-# pinned to the commit of release v0.1.0.dev11; the [mcp] extra adds the MCP server
-pip install 'bulletproof-compliance @ git+https://github.com/BulletproofSoftwareAI/bulletproof-compliance@ff7c5f316434c0a7c34143e712509486ec6217cd'
+# pinned to the commit of release v0.1.0.dev12; the [mcp] extra adds the MCP server
+pip install 'bulletproof-compliance @ git+https://github.com/BulletproofSoftwareAI/bulletproof-compliance@5dee791cf035cdcaa9f4c07e0ee4928bad8487e1'
 bpc connect https://compliance.acme.com --project payments --repo .   # asks for the ingest token
 bpc log "rotated the staging DB password" --attr ticket=OPS-12
 bpc evidence add pentest-2026.pdf --name "annual pentest"
@@ -175,7 +175,7 @@ bpc status
 
 **MCP server** (`bpc mcp`, stdio). Tools: `audit_log`, `evidence_add` (files inside the project only), `incident_report`, `gate_request`, `gate_status`, `compliance_status`, `controls_status`, `requirement_status`, `docs_list`, `doc_get`. There is no tool to decide a gate, and the server refuses a decision sent with an ingest token anyway.
 
-**GitHub Action** (`action/ingest`). Sends test results, scans, SBOMs and builds using the run's GitHub OIDC token. The records are stored as `ci_verified`, with the repository, workflow, ref and commit taken from the signed token. The job needs `permissions: id-token: write`. A valid token is not enough: anyone who can push a branch can add a workflow to it, so the server also checks the token against the project's CI policy and answers 403 when it fails. By default it trusts only a workflow file of the connected repository itself running on `refs/heads/main` or `refs/heads/master`, so send evidence from pushes to that branch, not from pull requests. `bpcd project ci-policy PROJECT` shows the policy; `--ref PATTERN` and `--workflow PATTERN` (repeatable, `*` wildcard, matched against the token's `ref`, `workflow_ref` and `job_workflow_ref`) replace it, for example `--ref 'refs/tags/v*'` or one named workflow file. Trusting a pull-request ref (`refs/pull/*/merge`) lets every PR author mint `ci_verified` evidence, so leave it out unless that is what you want. The server also records each repository's GitHub id from the first trusted token and refuses a later repository that only reuses the name (`--forget-repository-ids` after a deliberate rename or transfer). In your workflows, pin the Action by commit, as the connect page shows: `uses: BulletproofSoftwareAI/bulletproof-compliance/action/ingest@ff7c5f316434c0a7c34143e712509486ec6217cd  # v0.1.0.dev11`.
+**GitHub Action** (`action/ingest`). Sends test results, scans, SBOMs and builds using the run's GitHub OIDC token. The records are stored as `ci_verified`, with the repository, workflow, ref and commit taken from the signed token. The job needs `permissions: id-token: write`. A valid token is not enough: anyone who can push a branch can add a workflow to it, so the server also checks the token against the project's CI policy and answers 403 when it fails. By default it trusts only a workflow file of the connected repository itself running on `refs/heads/main` or `refs/heads/master`, so send evidence from pushes to that branch, not from pull requests. `bpcd project ci-policy PROJECT` shows the policy; `--ref PATTERN` and `--workflow PATTERN` (repeatable, `*` wildcard, matched against the token's `ref`, `workflow_ref` and `job_workflow_ref`) replace it, for example `--ref 'refs/tags/v*'` or one named workflow file. Trusting a pull-request ref (`refs/pull/*/merge`) lets every PR author mint `ci_verified` evidence, so leave it out unless that is what you want. The server also records each repository's GitHub id from the first trusted token and refuses a later repository that only reuses the name (`--forget-repository-ids` after a deliberate rename or transfer). In your workflows, pin the Action by commit, as the connect page shows: `uses: BulletproofSoftwareAI/bulletproof-compliance/action/ingest@5dee791cf035cdcaa9f4c07e0ee4928bad8487e1  # v0.1.0.dev12`.
 
 **Witness** (`action/witness`, template `witness-workflow.yml`). Run it on a schedule from a separate repository with branch protection. Each run checks that the newest global checkpoint is signed by the pinned key and is consistent with the last one witnessed, then commits it with its TSA token. A rollback, a fork or rewritten history fails the run. Auditors read checkpoints from the witness repository, not from the server. The same check runs locally:
 
