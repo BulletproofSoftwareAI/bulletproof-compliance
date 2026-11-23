@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hmac
+import logging
 import secrets
 from collections import Counter
 from importlib import resources
@@ -56,6 +57,11 @@ DECIDE_ROLES = ("authorised_official", "compliance_officer")
 ISSUE_ROLES = ("compliance_officer",)
 POSTURE = ("satisfied", "risk_accepted", "stale", "failing", "no_population")  # bar order, best first
 GAP_STATUSES = ("failing", "stale")
+
+# Sign-in and sign-out outcomes, for the operator's audit trail. Never a password or a code;
+# the email is the one typed, quoted with %r so it cannot forge a log line.
+log = logging.getLogger("bpcd.portal")
+
 DOC_FILES = {"md": "text/markdown; charset=utf-8", "oscal.json": "application/json",
              "pdf": "application/pdf", "manifest": "application/json"}
 _DUMMY_HASH = hash_password(secrets.token_urlsafe(16))  # equalises timing for unknown emails
@@ -134,6 +140,7 @@ def mount_portal(app: FastAPI) -> None:
             return render(request, "login.html", {"csrf": cookie, "error": msg, "user": None, "email": email}, status)
 
         if throttle.blocked(ip_key) or email_throttle.blocked(email_key):
+            log.warning("sign-in throttled: %r from %s", email, ip)
             return fail("Too many failed attempts. Wait 15 minutes and try again.", 429)
 
         def check() -> str | None:
@@ -150,6 +157,7 @@ def mount_portal(app: FastAPI) -> None:
         if user_id is None:
             throttle.hit(ip_key)
             email_throttle.hit(email_key)
+            log.warning("sign-in refused: %r from %s", email, ip)
             return fail()
         sid, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         expires = (dt.datetime.now(dt.UTC) + dt.timedelta(hours=svc.cfg.session_hours)).strftime(TS_FORMAT)
@@ -158,6 +166,7 @@ def mount_portal(app: FastAPI) -> None:
         resp.set_cookie(SESSION_COOKIE, sid, httponly=True, samesite="strict", secure=svc.cfg.cookie_secure,
                         max_age=svc.cfg.session_hours * 3600)
         resp.delete_cookie(LOGIN_COOKIE)
+        log.info("signed in: %r from %s", email, ip)
         return resp
 
     @app.post("/logout")
@@ -168,6 +177,7 @@ def mount_portal(app: FastAPI) -> None:
         if await checked_form(request, s[1]) is None:
             return forbidden(request, "Sign-out request was not from this portal.")
         svc_of(request).store.delete_session(request.cookies[SESSION_COOKIE])
+        log.info("signed out: %r", s[0].email)
         resp = RedirectResponse("/login", status_code=303)
         resp.delete_cookie(SESSION_COOKIE)
         return resp

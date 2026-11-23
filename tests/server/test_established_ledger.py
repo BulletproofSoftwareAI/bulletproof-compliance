@@ -27,7 +27,6 @@ from bpc.core.ledger import Ledger, LedgerError
 from bpc.core.signing import FileSigner
 from bpc.server.cli import main
 from bpc.server.config import ServerConfig
-from bpc.server.store import Store
 
 from .test_check_serve_parity import SERVE_ONCE, _env, listing, run_check, run_serve
 from .test_data_dir_directories import PASSWORD, finished, init_args
