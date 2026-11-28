@@ -276,11 +276,12 @@ the vendored CycloneDX 1.7 schema) and scanned with Grype 0.121.0:
 
 **Update 2026-10-29.** The Debian bullet above no longer holds as written: Debian later fixed
 CVE-2026-84782 in openssl/libssl3 (`3.0.22-1~deb12u2`). The Dockerfile now runs `apt-get upgrade` at
-build time, so every OS fix Debian has published lands in the image. The current HIGH/CRITICAL list for the
-release image (Trivy) is in [SECURITY-ACCEPTED-RISK.md](SECURITY-ACCEPTED-RISK.md): 70 OS findings
-(3 critical, 67 high) with no fixed package, and none in the Python dependencies. Rebuild the image to pick
-up new fixes.
+build time, so every OS fix Debian has published lands in the image. The current HIGH/CRITICAL list
+(Trivy, 2026-11-28, the 0.1.0.dev14 image) is in [SECURITY-ACCEPTED-RISK.md](SECURITY-ACCEPTED-RISK.md):
+111 OS findings (3 critical, 108 high) with no fixed package, and none in the Python dependencies (it was
+70 on 2026-10-29). Rebuild the image to pick up new fixes.
 
 The SBOM/VEX bundle document only accepts SBOMs uploaded by CI with a GitHub OIDC token, so the
-product's own SBOM/VEX bundle and SSDF conformance report are produced by
-`.github/workflows/compliance.yml` once this repository is on GitHub and connected to a running bpcd.
+product's own SBOM/VEX bundle and SSDF conformance report come from `.github/workflows/compliance.yml`:
+on each push to `main` it sends its test run, SBOM and scan to the bpcd named by the repository
+variables `BPC_SERVER` and `BPC_PROJECT`, and skips sending while `BPC_SERVER` is empty.
