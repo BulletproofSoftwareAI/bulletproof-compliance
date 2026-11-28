@@ -5,6 +5,8 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 
 ## 0.1.0.dev14 — 2026-11-23 The portal inside another product's frame
 
+After the release (2026-11-28): the setup instructions now pin v0.1.0.dev14. `src/bpc/release.py`, the README install line and Action reference, and `action/witness/witness-workflow.yml` name commit `74d6417de2d900cbad55edcc4acf11c4d0b127ae` (the commit tag v0.1.0.dev14 peels to). The text below that says the pins still name v0.1.0.dev12 describes the release as tagged. The same commit adds `deploy/compose.local.yaml`, a one-machine Docker quick start on `127.0.0.1:8740` (README "Try it on one machine"), and the plugin's install path through the suite catalog, `bulletproof-compliance@bulletproof`.
+
 ### Known limitations of this release
 
 - The setup instructions (connect page, README, witness template) still pin the Actions and the
