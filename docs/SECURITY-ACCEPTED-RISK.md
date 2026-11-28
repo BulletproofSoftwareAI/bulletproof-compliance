@@ -1,7 +1,11 @@
 # Accepted security risk — container image — bulletproof-compliance
 
-Generated 2026-11-28 by `image-risk.py` from `trivy image --severity HIGH,CRITICAL` on the release image.
-Base OS: debian 12.15.
+Generated 2026-11-28 by `image-risk.py` from `trivy image --severity HIGH,CRITICAL` (Trivy 0.69.1) on the
+release image of 0.1.0.dev15 (`deploy/Dockerfile`, `docker build --pull --no-cache`, linux/amd64 and
+linux/arm64; both platforms report the same findings; the 0.1.0.dev14 code on `main` gave the same list).
+Base OS: debian 12.15. The previous list, of 2026-10-29, accepted 70 (CRITICAL 3, HIGH 67); the increase is
+new CVEs without a Debian fix, mostly in Kerberos (`libkrb5-3`, `libgssapi-krb5-2`, `libk5crypto3`,
+`libkrb5support0`), `libexpat1` and `libsqlite3-0`.
 
 These HIGH/CRITICAL findings are in **base operating-system packages for which the distribution has published no fixed version**. They cannot be removed by upgrading. They are accepted until a fix ships; rebuilding the image picks the fix up automatically if the Dockerfile upgrades OS packages at build time (check that it does).
 Any vulnerability that HAS a fix, and any vulnerability in an application (language) dependency, blocks a release instead and is never listed here.
