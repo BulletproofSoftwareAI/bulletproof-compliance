@@ -21,10 +21,8 @@ services:
       - caddy_config:/config
 
   bpcd:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile
-    image: bulletproof-compliance:0.1.0.dev15
+    # The published release image, pinned by digest (built from this repo's release tag).
+    image: ghcr.io/bulletproofsoftware-ai/bulletproof-compliance:0.1.0.dev15@sha256:bcea41b0531e9b13751cecf398d24c333dd0123e5f2a92df1e26772d77a02191
     restart: unless-stopped
     network_mode: service:caddy
     depends_on:

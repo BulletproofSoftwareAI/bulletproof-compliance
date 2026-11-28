@@ -20,7 +20,7 @@ Both base images are pinned by digest: `python:3.12-slim-bookworm` (Python 3.12.
 ```bash
 cd deploy
 export BPCD_DOMAIN=compliance.acme.com          # the DNS name of this host
-docker compose build
+docker compose pull     # the release image, pinned by digest in the compose file
 docker compose run --rm bpcd init --origin compliance.acme.com/acme --org "Acme Ltd" \
     --public-url https://compliance.acme.com --admin-email you@acme.com
 ```
@@ -160,7 +160,7 @@ If the host already serves other sites through nginx (or another proxy) on ports
 
 ```bash
 cd deploy
-docker compose -f compose.host-proxy.yaml build
+docker compose -f compose.host-proxy.yaml pull
 docker compose -f compose.host-proxy.yaml run --rm bpcd init ...   # as in First run
 docker compose -f compose.host-proxy.yaml up -d
 ```
@@ -239,7 +239,7 @@ publish it somewhere independent of the server, for example in the witness repos
 
 ```bash
 git pull
-docker compose build
+docker compose pull     # the release image, pinned by digest in the compose file
 docker compose up -d
 ```
 
