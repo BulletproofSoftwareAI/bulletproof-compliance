@@ -1,0 +1,39 @@
+# bpcd on one machine, for trying it out or for a laptop: no domain, no TLS proxy.
+# From this directory:
+#   docker compose -f compose.local.yaml build
+#   docker compose -f compose.local.yaml run --rm bpcd init --origin localhost/acme --org "Acme Ltd" \
+#       --public-url http://localhost:8740 --admin-email you@acme.com --no-timestamping
+#   docker compose -f compose.local.yaml up -d
+#   curl -s http://127.0.0.1:8740/readyz
+#
+# bpcd is published on 127.0.0.1 only. Set BPCD_PORT to move it (port table:
+# https://github.com/BulletproofSoftwareAI/bulletproof-marketplace/blob/main/PORTS.md), and give
+# init the same port in --public-url: portal forms must come from that origin. Plain http is accepted
+# only for localhost, 127.0.0.1 and [::1]. For a server other people reach, use compose.yaml (Caddy
+# and TLS) or compose.host-proxy.yaml instead.
+
+services:
+  bpcd:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: bulletproof-compliance:0.1.0.dev14
+    restart: unless-stopped
+    # The image's CMD serves on 0.0.0.0:8740 inside the container; the host side is loopback only.
+    ports:
+      - "127.0.0.1:${BPCD_PORT:-8740}:8740"
+    environment:
+      # Read-only GitHub token for the sync (optional). Pass it from your secrets manager; never commit it.
+      BPC_GITHUB_TOKEN: ${BPC_GITHUB_TOKEN:-}
+    volumes:
+      - bpcd_data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  bpcd_data:

@@ -10,6 +10,7 @@ your decision; the files assume only Docker and a DNS name pointing at the host.
 | `deploy/constraints.txt` | every Python dependency pinned to the version the image was tested with |
 | `deploy/compose.yaml` | Caddy plus bpcd; bpcd shares Caddy's network namespace and listens on 127.0.0.1 only |
 | `deploy/Caddyfile` | one site, `{$BPCD_DOMAIN}`, reverse-proxied to bpcd |
+| `deploy/compose.local.yaml` | bpcd alone on one machine, published on `127.0.0.1:${BPCD_PORT:-8740}`, no TLS proxy (README, "Try it on one machine") |
 
 Both base images are pinned by digest: `python:3.12-slim-bookworm` (Python 3.12.16, published 2026-11-05) and
 `caddy:2-alpine` (Caddy 2.11.7, as published on 2026-10-21).
