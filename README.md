@@ -41,6 +41,23 @@ BPC_GITHUB_TOKEN=<read-only token> bpcd --data-dir /srv/bpcd serve --port 8740
 
 `init` asks for the admin password and shows an `otpauth://` URI to add to an authenticator app. Then it checks one code from the app before it saves anything. Put `serve` behind a TLS proxy, and pass `--trusted-proxy <proxy address>` so the sign-in throttle sees real client addresses. [`docs/deploy.md`](docs/deploy.md) runs it as one Docker image behind Caddy.
 
+### Try it on one machine (Docker, no domain)
+
+`deploy/compose.local.yaml` runs bpcd alone, published on `127.0.0.1:8740`, with no TLS proxy. It needs only Docker (Docker Desktop on macOS or Windows works):
+
+```bash
+git clone https://github.com/BulletproofSoftwareAI/bulletproof-compliance.git
+cd bulletproof-compliance/deploy
+docker compose -f compose.local.yaml build
+docker compose -f compose.local.yaml run --rm bpcd init --origin localhost/acme --org "Acme Ltd" \
+     --public-url http://localhost:8740 --admin-email you@acme.com --no-timestamping
+docker compose -f compose.local.yaml run --rm bpcd project add payments --name "Payments API" --repo acme/payments
+docker compose -f compose.local.yaml up -d
+curl -s http://127.0.0.1:8740/readyz        # {"ok":true,"origin":"localhost/acme","ledger":"readable",...}
+```
+
+`init` asks for the password and the authenticator code as above. Then sign in at `http://localhost:8740/`, and mint a token for the client with `docker compose -f compose.local.yaml exec bpcd bpcd token mint payments --label laptop`. Port 8740 is bpcd's entry in the suite's [port table](https://github.com/BulletproofSoftwareAI/bulletproof-marketplace/blob/main/PORTS.md); if it is taken, set `BPCD_PORT` (for example `export BPCD_PORT=18740`) before these commands and give `init` the same port in `--public-url`. Stop it with `docker compose -f compose.local.yaml down` (add `-v` to delete the ledger too). For a server your team reaches over the network, use `deploy/compose.yaml` (Caddy and TLS) as [`docs/deploy.md`](docs/deploy.md) describes.
+
 Without a terminal (a container platform), `init` takes the password and the authenticator secret from files with `--admin-password-file` and `--totp-secret-file`, a rerun finishes a setup that was killed part-way, a rerun on a finished setup exits 0 without changes, and `bpcd init --check` exits 0 only for a finished setup. `bpcd token generate` and `bpcd token register` hand ingest tokens over as files. [`docs/deploy.md`](docs/deploy.md#unattended-setup) has the file formats and the full sequence. `GET /healthz` answers while the process runs; `GET /readyz` also reads the ledger and checks the newest checkpoint's signature.
 
 Who may write what is fixed by the credential, never by the request:
@@ -155,8 +172,8 @@ The sample is the `size` items with the smallest sha256(seed ‖ item key). The 
 The `bpc` client needs only `cryptography`. It never blocks on the server. Records go to a local spool first (`~/.local/state/bpc/spool/`), and the server's signed receipt for each one is kept, so `bpc audit-receipts` can later prove the server kept everything it acknowledged.
 
 ```bash
-# pinned to the commit of release v0.1.0.dev12; the [mcp] extra adds the MCP server
-pip install 'bulletproof-compliance @ git+https://github.com/BulletproofSoftwareAI/bulletproof-compliance@5dee791cf035cdcaa9f4c07e0ee4928bad8487e1'
+# pinned to the commit of release v0.1.0.dev14; the [mcp] extra adds the MCP server
+pip install 'bulletproof-compliance @ git+https://github.com/BulletproofSoftwareAI/bulletproof-compliance@74d6417de2d900cbad55edcc4acf11c4d0b127ae'
 bpc connect https://compliance.acme.com --project payments --repo .   # asks for the ingest token
 bpc log "rotated the staging DB password" --attr ticket=OPS-12
 bpc evidence add pentest-2026.pdf --name "annual pentest"
@@ -173,9 +190,20 @@ bpc status
 
 **Claude Code plugin** (`plugin/`). It records session start and stop with the model, and each tool call with the tool name and repo-relative file paths. Shell commands are recorded only as a salted hash, never as text. Records are `declared` and go to the spool; a detached `bpc flush` sends them at session start and stop. The hook always exits 0. Last measured in the end-to-end run (2026-10-26) on an idle Apple M4 Max: p95 42.7 ms warm, 127.8 ms cold (target: under 50 ms warm, under 150 ms cold); a loaded machine is slower. On machines that force `PYTHONPYCACHEPREFIX` to a directory the user can't write, Python recompiles every import on every run and the hook takes about 100 ms.
 
+Install it from the Bulletproof plugin catalog. That installs this plugin alone; no other Bulletproof product is needed. Its hook and MCP server run `bpc`, so install the client with the `[mcp]` extra first and `bpc connect` the project:
+
+```bash
+pip install 'bulletproof-compliance[mcp] @ git+https://github.com/BulletproofSoftwareAI/bulletproof-compliance@74d6417de2d900cbad55edcc4acf11c4d0b127ae'
+```
+
+```
+/plugin marketplace add BulletproofSoftwareAI/bulletproof-marketplace
+/plugin install bulletproof-compliance@bulletproof
+```
+
 **MCP server** (`bpc mcp`, stdio). Tools: `audit_log`, `evidence_add` (files inside the project only), `incident_report`, `gate_request`, `gate_status`, `compliance_status`, `controls_status`, `requirement_status`, `docs_list`, `doc_get`. There is no tool to decide a gate, and the server refuses a decision sent with an ingest token anyway.
 
-**GitHub Action** (`action/ingest`). Sends test results, scans, SBOMs and builds using the run's GitHub OIDC token. The records are stored as `ci_verified`, with the repository, workflow, ref and commit taken from the signed token. The job needs `permissions: id-token: write`. A valid token is not enough: anyone who can push a branch can add a workflow to it, so the server also checks the token against the project's CI policy and answers 403 when it fails. By default it trusts only a workflow file of the connected repository itself running on `refs/heads/main` or `refs/heads/master`, so send evidence from pushes to that branch, not from pull requests. `bpcd project ci-policy PROJECT` shows the policy; `--ref PATTERN` and `--workflow PATTERN` (repeatable, `*` wildcard, matched against the token's `ref`, `workflow_ref` and `job_workflow_ref`) replace it, for example `--ref 'refs/tags/v*'` or one named workflow file. Trusting a pull-request ref (`refs/pull/*/merge`) lets every PR author mint `ci_verified` evidence, so leave it out unless that is what you want. The server also records each repository's GitHub id from the first trusted token and refuses a later repository that only reuses the name (`--forget-repository-ids` after a deliberate rename or transfer). In your workflows, pin the Action by commit, as the connect page shows: `uses: BulletproofSoftwareAI/bulletproof-compliance/action/ingest@5dee791cf035cdcaa9f4c07e0ee4928bad8487e1  # v0.1.0.dev12`.
+**GitHub Action** (`action/ingest`). Sends test results, scans, SBOMs and builds using the run's GitHub OIDC token. The records are stored as `ci_verified`, with the repository, workflow, ref and commit taken from the signed token. The job needs `permissions: id-token: write`. A valid token is not enough: anyone who can push a branch can add a workflow to it, so the server also checks the token against the project's CI policy and answers 403 when it fails. By default it trusts only a workflow file of the connected repository itself running on `refs/heads/main` or `refs/heads/master`, so send evidence from pushes to that branch, not from pull requests. `bpcd project ci-policy PROJECT` shows the policy; `--ref PATTERN` and `--workflow PATTERN` (repeatable, `*` wildcard, matched against the token's `ref`, `workflow_ref` and `job_workflow_ref`) replace it, for example `--ref 'refs/tags/v*'` or one named workflow file. Trusting a pull-request ref (`refs/pull/*/merge`) lets every PR author mint `ci_verified` evidence, so leave it out unless that is what you want. The server also records each repository's GitHub id from the first trusted token and refuses a later repository that only reuses the name (`--forget-repository-ids` after a deliberate rename or transfer). In your workflows, pin the Action by commit, as the connect page shows: `uses: BulletproofSoftwareAI/bulletproof-compliance/action/ingest@74d6417de2d900cbad55edcc4acf11c4d0b127ae  # v0.1.0.dev14`.
 
 **Witness** (`action/witness`, template `witness-workflow.yml`). Run it on a schedule from a separate repository with branch protection. Each run checks that the newest global checkpoint is signed by the pinned key and is consistent with the last one witnessed, then commits it with its TSA token. A rollback, a fork or rewritten history fails the run. Auditors read checkpoints from the witness repository, not from the server. The same check runs locally:
 
@@ -190,8 +218,8 @@ the whole Bulletproof toolset as one Docker Compose stack, and bpcd is one of it
 That suite's release one is in progress and has no tag yet. What the suite's `main` records
 today:
 
-- `components.lock` pins this repo at tag `v0.1.0.dev13`, commit
-  `2e5ef708cfa3f9ef00bfa07e200ad37111b9fe80` (this repo's `main`), for its `python-services`
+- `components.lock` pins this repo at tag `v0.1.0.dev14`, commit
+  `74d6417de2d900cbad55edcc4acf11c4d0b127ae`, for its `python-services`
   and `workspace` images. `build/components/compliance.sh` installs the server into the
   `python-services` image; nothing is built for `workspace` yet: no file under the suite's
   `images/workspace/` names this repo.
@@ -204,6 +232,5 @@ today:
   bpcd still checks its own read-only summary token there. The portal itself is not shown
   inside the stack yet. The suite's design shows each product's own UI inside its frame
   (`docs/dashboard.md`, "Full views inside the frame"); for this portal that is not built yet.
-- The setup instructions in this README still pin the client install and the Action to the
-  commit of `v0.1.0.dev12`. The pin will move to `v0.1.0.dev13` in a commit made after that
-  release (`CHANGELOG.md`, 0.1.0.dev13).
+- The setup instructions in this README pin the client install and the Action to the commit
+  of `v0.1.0.dev14`, the same commit the suite pins (`CHANGELOG.md`, 0.1.0.dev14).
