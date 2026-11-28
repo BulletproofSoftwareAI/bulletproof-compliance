@@ -17,7 +17,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: bulletproof-compliance:0.1.0.dev14
+    image: bulletproof-compliance:0.1.0.dev15
     restart: unless-stopped
     # The image's CMD serves on 0.0.0.0:8740 inside the container; the host side is loopback only.
     ports:
