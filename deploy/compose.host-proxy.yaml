@@ -12,7 +12,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: bulletproof-compliance:0.1.0.dev14
+    image: bulletproof-compliance:0.1.0.dev15
     restart: unless-stopped
     network_mode: host
     command: ["serve", "--host", "127.0.0.1", "--port", "${BPCD_PORT:-8740}", "--trusted-proxy", "127.0.0.1"]
