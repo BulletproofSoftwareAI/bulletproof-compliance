@@ -5,7 +5,7 @@ with AI coding agents. Projects send evidence to one server. The server keeps it
 in a tamper-evident ledger and generates standards-based compliance documents:
 NIST SSDF, SOC 2 change management, AI provenance, SBOM/VEX, and OSCAL.
 
-Status: pre-release (0.1.0.dev14), not yet published. The design is in
+Status: pre-release (0.1.0.dev14), not on PyPI; install it from this repository (below). The design is in
 [`docs/design/2026-10-24-bulletproof-compliance-design.md`](docs/design/2026-10-24-bulletproof-compliance-design.md).
 
 ## What works today: the evidence ledger (`bpc.core`)
@@ -187,12 +187,13 @@ bpc witness https://compliance.acme.com --origin compliance.acme.com/acme --anch
 
 [bulletproofsoftware](https://github.com/BulletproofSoftwareAI/bulletproofsoftware) installs
 the whole Bulletproof toolset as one Docker Compose stack, and bpcd is one of its services.
-That suite's release one is in progress and has no tag yet. What the suite's `main` records
-today:
+That suite's release one,
+[v1.0.0](https://github.com/BulletproofSoftwareAI/bulletproofsoftware/releases/tag/v1.0.0), was
+published on 2026-11-28 (tag `v1.0.0`, commit `b3fc93e`). What that release records:
 
-- `components.lock` pins this repo at tag `v0.1.0.dev13`, commit
-  `2e5ef708cfa3f9ef00bfa07e200ad37111b9fe80` (this repo's `main`), for its `python-services`
-  and `workspace` images. `build/components/compliance.sh` installs the server into the
+- `components.lock` pins this repo at tag `v0.1.0.dev14`, commit
+  `74d6417de2d900cbad55edcc4acf11c4d0b127ae`, for its `python-services` and `workspace`
+  images. `build/components/compliance.sh` installs the server into the
   `python-services` image; nothing is built for `workspace` yet: no file under the suite's
   `images/workspace/` names this repo.
 - In the suite's `compose.yaml` bpcd is the `compliance` service, in its own container
@@ -201,9 +202,14 @@ today:
   with `--no-timestamping`, and its run script unsets `BPC_GITHUB_TOKEN` before bpcd starts.
 - The stack's front door passes on only `GET` and `HEAD` of `/api/compliance/readyz` and
   `/api/compliance/v1/summary`, and only for a session signed in to the stack's home page;
-  bpcd still checks its own read-only summary token there. The portal itself is not shown
-  inside the stack yet. The suite's design shows each product's own UI inside its frame
-  (`docs/dashboard.md`, "Full views inside the frame"); for this portal that is not built yet.
+  bpcd still checks its own read-only summary token there.
+- The portal itself is shown inside the home app's frame under `/compliance/` (the suite's
+  `docs/dashboard.md`, "Full views inside the frame"), with `bpcd serve --base-path` and
+  `--frame-ancestors self`. Its identity mode stands in for the portal's own sign-in: the front
+  door adds the home app's signed `X-Bp-Identity` assertion for a session signed in to the
+  stack's home page, and step-up codes are checked against the home app's TOTP secret
+  (`--step-up-totp-secret-file`). The portal's ingest API and health paths stay off that
+  route.
 - The setup instructions in this README still pin the client install and the Action to the
   commit of `v0.1.0.dev12`. The pin will move to `v0.1.0.dev13` in a commit made after that
   release (`CHANGELOG.md`, 0.1.0.dev13).
