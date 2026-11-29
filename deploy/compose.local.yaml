@@ -1,6 +1,6 @@
 # bpcd on one machine, for trying it out or for a laptop: no domain, no TLS proxy.
 # From this directory:
-#   docker compose -f compose.local.yaml build
+#   docker compose -f compose.local.yaml pull
 #   docker compose -f compose.local.yaml run --rm bpcd init --origin localhost/acme --org "Acme Ltd" \
 #       --public-url http://localhost:8740 --admin-email you@acme.com --no-timestamping
 #   docker compose -f compose.local.yaml up -d
@@ -14,10 +14,8 @@
 
 services:
   bpcd:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile
-    image: bulletproof-compliance:0.1.0.dev15
+    # The published release image, pinned by digest (built from this repo's release tag).
+    image: ghcr.io/bulletproofsoftware-ai/bulletproof-compliance:0.1.0.dev15@sha256:bcea41b0531e9b13751cecf398d24c333dd0123e5f2a92df1e26772d77a02191
     restart: unless-stopped
     # The image's CMD serves on 0.0.0.0:8740 inside the container; the host side is loopback only.
     ports:

@@ -6,7 +6,7 @@ your decision; the files assume only Docker and a DNS name pointing at the host.
 
 | File | What it is |
 |---|---|
-| `deploy/Dockerfile` | the image: Python 3.12 slim (Debian bookworm), Pango for PDFs, bpcd and its pinned dependencies, run as uid 10001 with pip removed |
+| `deploy/Dockerfile` | the image (the compose files pull the release image built from it, `ghcr.io/bulletproofsoftware-ai/bulletproof-compliance`, pinned by digest): Python 3.12 slim (Debian bookworm), Pango for PDFs, bpcd and its pinned dependencies, run as uid 10001 with pip removed |
 | `deploy/constraints.txt` | every Python dependency pinned to the version the image was tested with |
 | `deploy/compose.yaml` | Caddy plus bpcd; bpcd shares Caddy's network namespace and listens on 127.0.0.1 only |
 | `deploy/Caddyfile` | one site, `{$BPCD_DOMAIN}`, reverse-proxied to bpcd |
@@ -20,7 +20,7 @@ Both base images are pinned by digest: `python:3.12-slim-bookworm` (Python 3.12.
 ```bash
 cd deploy
 export BPCD_DOMAIN=compliance.acme.com          # the DNS name of this host
-docker compose build
+docker compose pull     # the release image, pinned by digest in the compose file
 docker compose run --rm bpcd init --origin compliance.acme.com/acme --org "Acme Ltd" \
     --public-url https://compliance.acme.com --admin-email you@acme.com
 ```
@@ -160,7 +160,7 @@ If the host already serves other sites through nginx (or another proxy) on ports
 
 ```bash
 cd deploy
-docker compose -f compose.host-proxy.yaml build
+docker compose -f compose.host-proxy.yaml pull
 docker compose -f compose.host-proxy.yaml run --rm bpcd init ...   # as in First run
 docker compose -f compose.host-proxy.yaml up -d
 ```
@@ -239,7 +239,7 @@ publish it somewhere independent of the server, for example in the witness repos
 
 ```bash
 git pull
-docker compose build
+docker compose pull     # the release image, pinned by digest in the compose file
 docker compose up -d
 ```
 
@@ -279,7 +279,7 @@ CVE-2026-84782 in openssl/libssl3 (`3.0.22-1~deb12u2`). The Dockerfile now runs 
 build time, so every OS fix Debian has published lands in the image. The current HIGH/CRITICAL list
 (Trivy, 2026-11-28, the 0.1.0.dev14 image) is in [SECURITY-ACCEPTED-RISK.md](SECURITY-ACCEPTED-RISK.md):
 111 OS findings (3 critical, 108 high) with no fixed package, and none in the Python dependencies (it was
-70 on 2026-10-29). Rebuild the image to pick up new fixes.
+70 on 2026-10-29). A newer release image (or your own build of `deploy/Dockerfile`) picks up new fixes.
 
 The SBOM/VEX bundle document only accepts SBOMs uploaded by CI with a GitHub OIDC token, so the
 product's own SBOM/VEX bundle and SSDF conformance report come from `.github/workflows/compliance.yml`:

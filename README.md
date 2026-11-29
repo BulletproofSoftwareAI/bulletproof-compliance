@@ -48,7 +48,7 @@ BPC_GITHUB_TOKEN=<read-only token> bpcd --data-dir /srv/bpcd serve --port 8740
 ```bash
 git clone https://github.com/BulletproofSoftwareAI/bulletproof-compliance.git
 cd bulletproof-compliance/deploy
-docker compose -f compose.local.yaml build
+docker compose -f compose.local.yaml pull   # the release image, pinned by digest
 docker compose -f compose.local.yaml run --rm bpcd init --origin localhost/acme --org "Acme Ltd" \
      --public-url http://localhost:8740 --admin-email you@acme.com --no-timestamping
 docker compose -f compose.local.yaml run --rm bpcd project add payments --name "Payments API" --repo acme/payments
