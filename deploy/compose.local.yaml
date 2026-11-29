@@ -1,6 +1,6 @@
 # bpcd on one machine, for trying it out or for a laptop: no domain, no TLS proxy.
 # From this directory:
-#   docker compose -f compose.local.yaml build
+#   docker compose -f compose.local.yaml pull
 #   docker compose -f compose.local.yaml run --rm bpcd init --origin localhost/acme --org "Acme Ltd" \
 #       --public-url http://localhost:8740 --admin-email you@acme.com --no-timestamping
 #   docker compose -f compose.local.yaml up -d
