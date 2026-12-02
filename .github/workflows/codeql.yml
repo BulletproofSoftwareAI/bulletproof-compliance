@@ -1,0 +1,94 @@
+name: CodeQL
+
+# Static analysis via GitHub CodeQL.
+#
+# Code scanning is only available on public repositories, or on private ones
+# with GitHub Advanced Security. Where it is not available the analysis cannot
+# upload its results and the job fails, so the `gate` job asks the API whether
+# this repository is private and the analysis is skipped (not failed) while it
+# is. Scanning starts by itself the day the repository becomes public. For a
+# private repository that has Advanced Security, set the repository variable
+# CODEQL_ON_PRIVATE to "true".
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '0 7 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: Code scanning availability
+    # Self-hosted runner when one is configured (compliance.yml uses the sudo variant; this
+    # job needs no root). The analysis job below stays GitHub-hosted: it only runs once the
+    # repository is public, where GitHub-hosted minutes are free.
+    runs-on: ${{ vars.BP_RUNNER_LINUX || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    outputs:
+      enabled: ${{ steps.check.outputs.enabled }}
+    steps:
+      - name: Is code scanning available for this repository?
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          FORCE: ${{ vars.CODEQL_ON_PRIVATE }}
+        run: |
+          set -euo pipefail
+          private=$(gh api "repos/$REPO" --jq '.private')
+          case "$private" in
+            false) enabled=true ;;
+            true)  if [ "$FORCE" = "true" ]; then enabled=true; else enabled=false; fi ;;
+            *)     echo "::error::unexpected visibility answer for $REPO: '$private'"; exit 1 ;;
+          esac
+          echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
+          if [ "$enabled" = "true" ]; then
+            echo "Code scanning is available: CodeQL will run." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::notice::CodeQL skipped: $REPO is private and CODEQL_ON_PRIVATE is not set, so code scanning is not available."
+            echo "CodeQL skipped: this repository is private and code scanning is not available." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  analyze:
+    # No expression in the name: a skipped job is shown with its name unexpanded.
+    # GitHub appends the matrix value by itself, giving "Analyze (python)".
+    name: Analyze
+    needs: gate
+    if: needs.gate.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      security-events: write
+      packages: read
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language:
+          - actions
+          - python
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@3b0bd1d116c0bde30213346b22d4f634d96a2fb0 # v3
+        with:
+          languages: ${{ matrix.language }}
+          queries: security-extended
+
+      - name: Autobuild
+        uses: github/codeql-action/autobuild@3b0bd1d116c0bde30213346b22d4f634d96a2fb0 # v3
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@3b0bd1d116c0bde30213346b22d4f634d96a2fb0 # v3
+        with:
+          category: "/language:${{ matrix.language }}"
