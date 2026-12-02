@@ -56,12 +56,14 @@ from .record import (
 from .signing import (
     Signer,
     UnsafeDirectoryError,
+    UnsafeNameError,
     b64url,
     b64url_decode,
     create_private_database,
     database_link_problem,
     dsse_sign,
     kid_for,
+    child_path,
     directory_problem,
     ensure_directory,
     revocation_statement,
@@ -455,12 +457,18 @@ class Ledger:
     def blob_path(self, project: str, ref: str) -> Path:
         if not matches(PROJECT_RE, project) or len(ref) != 32 or any(c not in "0123456789abcdef" for c in ref):
             raise LedgerError("invalid blob reference")
-        return self.blob_dir / project / ref
+        try:
+            return child_path(self.blob_dir, project, ref)  # and never outside blobs/, whatever the rules allow
+        except UnsafeNameError:
+            raise LedgerError("invalid blob reference") from None
 
     def _project_blob_dir(self, project: str, *, create: bool) -> Path:
         """blobs/<project>, created if asked, and refused unless it is a real directory of bpcd's user that
         only that user can write (blobs/ itself was checked when the ledger opened)."""
-        path = self.blob_dir / project
+        try:
+            path = child_path(self.blob_dir, project)
+        except UnsafeNameError as exc:
+            raise LedgerError(f"refusing the blob directory: {exc}") from None
         try:
             if create:
                 return ensure_directory(path, mode=0o700)

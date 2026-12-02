@@ -39,4 +39,4 @@ runs:
         BPC_NAME: ${{ inputs.name }}
         BPC_STATUS: ${{ inputs.status }}
         BPC_FILE: ${{ inputs.file }}
-      run: python3 "${{ github.action_path }}/send.py"
+      run: python3 "$GITHUB_ACTION_PATH/send.py"  # the runner sets it: no expression in the script

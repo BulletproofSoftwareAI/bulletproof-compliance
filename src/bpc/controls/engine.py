@@ -48,6 +48,12 @@ ORG_PROJECT = "bpc.org"  # organisation-wide records; store refuses projects nam
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
+def _for_log(value: object) -> str:
+    """A value from a request or a record (a project, an agent's repo name) for one log line: line breaks
+    are written escaped, so text an agent chose cannot start a forged log entry."""
+    return str(value).replace("\r", "\\r").replace("\n", "\\n")
+
+
 class ControlError(ValueError):
     pass
 
@@ -209,7 +215,8 @@ class _Context:
             except ProvenanceError as exc:
                 self._models[key] = str(exc)
             except Exception as exc:  # one record must never take the evaluation down: fail this PR only
-                log.exception("provenance model for %s#%s in project %s failed", repo, pr, self.project)
+                log.exception("provenance model for %s#%s in project %s failed", _for_log(repo), _for_log(pr),
+                              _for_log(self.project))
                 self._models[key] = f"the provenance model could not be built ({type(exc).__name__})"
         return self._models[key]
 
@@ -323,7 +330,7 @@ def _judge(ctx: _Context, c: Control) -> ControlResult:
     try:
         return (_pr_check if c.rule["kind"] == "pr_check" else _evidence)(ctx, c)
     except Exception as exc:
-        log.exception("control %s could not be evaluated for project %s", c.id, ctx.project)
+        log.exception("control %s could not be evaluated for project %s", _for_log(c.id), _for_log(ctx.project))
         return ControlResult(c.id, c.title, "failing",
                              f"The control could not be evaluated ({type(exc).__name__}); it counts as failing "
                              "until the server log entry for this error is resolved.")
