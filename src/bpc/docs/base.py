@@ -95,13 +95,18 @@ def line(value: Any) -> str:
     return text or "none"
 
 
-def env(autoescape: bool):  # type: ignore[no-untyped-def]
+def env():  # type: ignore[no-untyped-def]
+    """The document templates. HTML templates (*.html.j2) are always autoescaped; Markdown templates (*.md.j2)
+    are not, since their values go through the `md` filter (md_escape) instead. Any other template, and a
+    template from a string, is escaped: a new kind of template is safe until it is listed here."""
     import jinja2
 
     e = jinja2.Environment(
         loader=jinja2.PackageLoader("bpc.docs", "templates"),
-        autoescape=autoescape, undefined=jinja2.StrictUndefined, keep_trailing_newline=True,
-        trim_blocks=True, lstrip_blocks=True,
+        autoescape=jinja2.select_autoescape(enabled_extensions=("html.j2", "html", "xml"),
+                                            disabled_extensions=("md.j2",), default_for_string=True,
+                                            default=True),
+        undefined=jinja2.StrictUndefined, keep_trailing_newline=True, trim_blocks=True, lstrip_blocks=True,
     )
     e.filters["md"] = md_escape
     e.filters["counts"] = lambda items: ", ".join(f"{md_escape(name)} ({n})" for name, n in items)
@@ -112,12 +117,12 @@ def env(autoescape: bool):  # type: ignore[no-untyped-def]
 
 
 def render_markdown(template: str, model: dict[str, Any]) -> str:
-    return env(False).get_template(template).render(m=model)
+    return env().get_template(template).render(m=model)
 
 
 def render_html(template: str, model: dict[str, Any]) -> str:
     css = resources.files("bpc.docs").joinpath("templates/document.css").read_text()
-    return env(True).get_template(template).render(m=model, css=css)
+    return env().get_template(template).render(m=model, css=css)
 
 
 def json_bytes(doc: dict[str, Any]) -> bytes:

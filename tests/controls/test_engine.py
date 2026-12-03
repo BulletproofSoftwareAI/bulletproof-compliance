@@ -390,3 +390,22 @@ def test_a_control_or_model_that_raises_fails_closed_without_stopping_the_evalua
             assert res.status == "failing" and "could not be evaluated (TypeError)" in res.detail
         else:
             assert res.status == baseline[cid].status
+
+
+def test_a_failure_log_entry_cannot_be_split_by_an_agents_repo_name(ledger, monkeypatch, caplog):
+    """Agents choose a merge record's attrs, so its repo name may hold line breaks. The entry logged when its
+    provenance model (or a control) fails must stay one line: a forged second entry is never written."""
+    forged = "acme/app\n2026-01-01 00:00:00 INFO bpc.portal signed in: user 'admin'"
+    put(ledger, "merge", "declared", repo=forged, pr=7)
+
+    def boom(*a, **kw):
+        raise TypeError("boom")
+
+    monkeypatch.setattr(engine, "build_model", boom)
+    monkeypatch.setattr(engine, "_evidence", boom)
+    with caplog.at_level("ERROR", logger="bpc.controls"):
+        evaluate(ledger, P)
+    messages = [r.getMessage() for r in caplog.records if r.name == "bpc.controls"]
+    assert any("acme/app\\n2026-01-01" in m for m in messages)  # still there, escaped
+    assert any("could not be evaluated" in m for m in messages)
+    assert messages and not any("\n" in m or "\r" in m for m in messages)

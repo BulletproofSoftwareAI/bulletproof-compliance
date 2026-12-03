@@ -109,3 +109,20 @@ def test_failed_insert_removes_the_blob_it_wrote(ledger, monkeypatch):
     monkeypatch.setattr(mod, "record_hash", real)
     assert not any((ledger.blob_dir / "proj-a").glob("*"))
     assert ledger.size("proj-a") == 0
+
+
+@pytest.mark.parametrize("project", ["..", "../elsewhere", "a/b", "/abs", ""])
+def test_the_blob_directory_of_a_name_that_leaves_blobs_is_refused(ledger, project):
+    """blobs/<project> is built from a request's project (through evaluate, read_blob and erase): a name with a
+    separator or `..` must never name a directory outside blobs/, even where no project rule ran first."""
+    for create in (False, True):
+        with pytest.raises(LedgerError, match="refusing the blob directory"):
+            ledger._project_blob_dir(project, create=create)
+    assert not (ledger.blob_dir.parent / "elsewhere").exists()
+
+
+def test_blob_paths_stay_beneath_blobs(ledger):
+    path = ledger.blob_path("proj-a", "0" * 32)
+    assert path.is_absolute() and path.parent.parent == ledger.blob_dir.absolute()
+    with pytest.raises(LedgerError, match="invalid blob reference"):
+        ledger.blob_path("..", "0" * 32)

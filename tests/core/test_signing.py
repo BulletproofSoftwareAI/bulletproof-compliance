@@ -12,6 +12,8 @@ from bpc.core.signing import (
     FileSigner,
     KeyringError,
     Keyring,
+    UnsafeNameError,
+    child_path,
     dsse_sign,
     dsse_verify,
     generate_signer,
@@ -153,3 +155,15 @@ def test_revocation_must_be_signed_by_another_valid_key():
         ring.apply_revocation(
             revocation_statement(old, old.kid, revoked_at="2026-03-01T00:00:00.000000Z", reason="x")
         )
+
+
+def test_child_path_joins_plain_names_beneath_the_base(tmp_path):
+    assert child_path(tmp_path, "p", "doc", "x.md") == tmp_path / "p" / "doc" / "x.md"
+    assert child_path(os.path.relpath(tmp_path), "p").is_absolute()
+
+
+@pytest.mark.parametrize("names", [("..",), ("p", ".."), ("p", "../../etc"), ("a/b",), ("/etc",), ("",), (".",),
+                                   ("x\0y",), ("p", None)])
+def test_child_path_refuses_any_name_that_is_not_one_plain_component(tmp_path, names):
+    with pytest.raises(UnsafeNameError):
+        child_path(tmp_path, *names)

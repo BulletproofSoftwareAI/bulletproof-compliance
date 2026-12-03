@@ -408,6 +408,27 @@ def ensure_directories(base: Path | str, *parts: str, mode: int = 0o700) -> Path
     return path
 
 
+class UnsafeNameError(ValueError):
+    """A name that would place a file outside the directory it belongs in."""
+
+
+def child_path(base: Path | str, *names: str) -> Path:
+    """`base`/names[0]/names[1]/... as an absolute path, refused (UnsafeNameError) unless every name is one
+    plain path component (no separator, not empty, `.` or `..`) and the result lies strictly beneath `base`.
+    Names come from requests and stored records (projects, document ids, file names), so none of them may
+    reach a sibling or a parent. Purely lexical: links are judged where the file is opened, never followed
+    here."""
+    for name in names:
+        if (not isinstance(name, str) or name in ("", ".", "..") or os.sep in name
+                or (os.altsep is not None and os.altsep in name) or "\0" in name):
+            raise UnsafeNameError(f"{name!r} is not a plain file or directory name")
+    root = os.path.abspath(base)
+    candidate = os.path.normpath(os.path.join(root, *names))
+    if not candidate.startswith(os.path.join(root, "")):
+        raise UnsafeNameError(f"{os.path.join(*names) if names else ''!r} would leave {root}")
+    return Path(candidate)
+
+
 # ── DSSE ─────────────────────────────────────────────────────────────────────
 
 

@@ -22,7 +22,7 @@ runs:
   steps:
     - name: Install bpc
       shell: bash
-      run: python3 -m pip install --quiet "${{ github.action_path }}/../.."
+      run: python3 -m pip install --quiet "$GITHUB_ACTION_PATH/../.."  # the runner sets it: no expression in the script
     - name: Witness
       shell: bash
       env:

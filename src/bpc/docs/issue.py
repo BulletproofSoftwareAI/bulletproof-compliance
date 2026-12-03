@@ -24,7 +24,15 @@ from ..controls.engine import ORG_PROJECT, ControlSet
 from ..controls.frameworks import FRAMEWORKS
 from ..core.canonical import canonical_bytes
 from ..core.ledger import Ledger
-from ..core.signing import Signer, directory_problem, dsse_sign, ensure_directories, ensure_directory
+from ..core.signing import (
+    Signer,
+    UnsafeNameError,
+    child_path,
+    directory_problem,
+    dsse_sign,
+    ensure_directories,
+    ensure_directory,
+)
 from ..server.trust import CREDENTIALS, authorise
 from . import changepack, cisa, conformance, provenance
 from .base import OSCAL_VERSION, SELF_ASSESSMENT, CheckpointRef, DocumentError, json_bytes
@@ -78,18 +86,26 @@ def issued_documents(ledger: Ledger, project: str) -> list[dict[str, Any]]:
 
 
 def output_path(docs_dir: Path, project: str, attrs: dict[str, Any], name: str) -> Path:
-    """Where an issued document's output (md, oscal.json, pdf, manifest, ...) is stored."""
+    """Where an issued document's output (md, oscal.json, pdf, manifest, ...) is stored: always
+    docs_dir/project/doc_type/doc_id/file, each of them one plain name (signing.child_path), so neither a
+    request nor a stored record can point it at another project's documents or outside docs_dir."""
     stem = attrs.get("stem") or f"{attrs['subject']['repo'].replace('/', '_')}-pr{attrs['subject']['pr']}"
     filename = f"{stem}.manifest.dsse.json" if name == "manifest" else f"{stem}.{name}"
-    return docs_dir / project / attrs["doc_type"] / attrs["doc_id"] / filename
+    try:
+        return child_path(docs_dir, project, attrs["doc_type"], attrs["doc_id"], filename)
+    except UnsafeNameError as exc:
+        raise DocumentError(f"refusing the document path: {exc}") from None
 
 
 def stored_output(docs_dir: Path, project: str, attrs: dict[str, Any], name: str) -> Path | None:
     """The stored output file (output_path), or None unless every directory from docs_dir down to it passes
     the directory rule (signing.directory_problem) and the file itself is a regular file, judged with lstat:
-    a link planted in its place is never served."""
-    base = Path(docs_dir)
-    path = output_path(base, project, attrs, name)
+    a link planted in its place is never served, nor a name that would leave its document's directory."""
+    base = Path(os.path.abspath(docs_dir))
+    try:
+        path = output_path(base, project, attrs, name)
+    except DocumentError:
+        return None
     parts = path.parent.relative_to(base).parts
     for depth in range(len(parts) + 1):  # docs_dir itself, then each level down to the document's directory
         directory = base.joinpath(*parts[:depth])
@@ -196,7 +212,7 @@ def issue_document(
     # without following a link: a planted link would put the documents (and later reads) elsewhere.
     Path(docs_dir).parent.mkdir(parents=True, exist_ok=True)
     ensure_directory(docs_dir, mode=0o700)
-    ensure_directories(docs_dir, *directory.relative_to(docs_dir).parts, mode=0o700)
+    ensure_directories(docs_dir, *directory.relative_to(os.path.abspath(docs_dir)).parts, mode=0o700)
     files: dict[str, Path] = {}
     for name, data in outputs.items():
         files[name] = output_path(docs_dir, project, attrs, name)
