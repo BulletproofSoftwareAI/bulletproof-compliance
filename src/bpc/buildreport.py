@@ -46,6 +46,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -182,18 +183,38 @@ class Evidence:
     notes: list[str] = field(default_factory=list)  # problems reading the evidence, shown in the report
 
 
-def _read_bytes(path: Path) -> bytes | None:
+def _read_bytes(root: Path, rel: str) -> bytes | None:
+    """A regular file under root, or None when absent. A symbolic link on the way is refused, so the
+    report never reads outside the project directory."""
+    parts = rel.split("/")
+    for i in range(1, len(parts) + 1):
+        if (root.joinpath(*parts[:i])).is_symlink():
+            link = "/".join(parts[:i])
+            raise BuildEvidenceError(f"{link} is a symbolic link; bpc report reads only files in the project",
+                                     [f"{link}: a regular file or directory in the project, not a link"])
+    path = root / rel
     if not path.is_file():
         return None
     if path.stat().st_size > MAX_FILE_BYTES:
-        raise BuildEvidenceError(f"{path.name} is over {MAX_FILE_BYTES // 1024 // 1024} MiB", [])
-    return path.read_bytes()
+        raise BuildEvidenceError(f"{rel} is over {MAX_FILE_BYTES // 1024 // 1024} MiB", [])
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(fd, "rb") as fh:
+        return fh.read()
+
+
+def _loads(text: str) -> Any:
+    """json.loads, with the errors hostile input can raise beyond JSONDecodeError (deep nesting,
+    integers too long to convert) reported as ValueError."""
+    try:
+        return json.loads(text)
+    except RecursionError:
+        raise ValueError("nested too deeply") from None
 
 
 def _json(raw: bytes, name: str) -> Any:
     try:
-        return json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return _loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
         raise BuildEvidenceError(f"{name} is not valid JSON: {exc}", [f"{name}: readable JSON"]) from None
 
 
@@ -212,7 +233,7 @@ def load_evidence(root: Path, build: str | None) -> Evidence:
     root = Path(root)
     if not root.is_dir():
         raise BuildEvidenceError(f"{root} is not a directory", [f"{root}: the project directory"])
-    raw_state = _read_bytes(root / STATE_FILE)
+    raw_state = _read_bytes(root, STATE_FILE)
     if raw_state is None:
         what = f"build {build}" if build else "any build"
         raise BuildEvidenceError(
@@ -231,13 +252,13 @@ def load_evidence(root: Path, build: str | None) -> Evidence:
             [f"{STATE_FILE} for build {build}"])
     ev = Evidence(root, state, None, None, {STATE_FILE: hashlib.sha256(raw_state).hexdigest()})
 
-    raw_brd = _read_bytes(root / BRD_FILE)
+    raw_brd = _read_bytes(root, BRD_FILE)
     ev.files[BRD_FILE] = hashlib.sha256(raw_brd).hexdigest() if raw_brd is not None else None
     if raw_brd is not None:
         brd = _json(raw_brd, BRD_FILE)
         ev.brd = brd if isinstance(brd, dict) else {"requirements": brd} if isinstance(brd, list) else {}
 
-    raw_log = _read_bytes(root / CHANGE_LOG)
+    raw_log = _read_bytes(root, CHANGE_LOG)
     ev.files[CHANGE_LOG] = hashlib.sha256(raw_log).hexdigest() if raw_log is not None else None
     if raw_log is not None:
         started = _ts(state.get("initiated_at"))
@@ -246,8 +267,8 @@ def load_evidence(root: Path, build: str | None) -> Evidence:
             if not line.strip():
                 continue
             try:
-                entry = json.loads(line)
-            except json.JSONDecodeError:
+                entry = _loads(line)
+            except ValueError:
                 bad += 1
                 continue
             if not isinstance(entry, dict):
@@ -268,7 +289,9 @@ def load_evidence(root: Path, build: str | None) -> Evidence:
             ev.notes.append(f"{STATE_FILE}: initiated_at is not a timestamp, so every {CHANGE_LOG} line was counted")
 
     att_dir = root / ATTESTATIONS
-    if att_dir.is_dir() and not att_dir.is_symlink():
+    if (root / "compliance-evidence").is_symlink() or att_dir.is_symlink():
+        ev.notes.append(f"{ATTESTATIONS}: a symbolic link, not read")
+    elif att_dir.is_dir():
         ev.attestations = []
         names = sorted(p for p in att_dir.iterdir() if p.suffix in (".json", ".jsonl"))
         for p in names[:MAX_ATTESTATION_FILES]:
@@ -276,7 +299,7 @@ def load_evidence(root: Path, build: str | None) -> Evidence:
             if p.is_symlink() or not p.is_file():
                 ev.notes.append(f"{rel}: not a regular file, not read")
                 continue
-            raw = _read_bytes(p)
+            raw = _read_bytes(root, rel)
             ev.files[rel] = hashlib.sha256(raw).hexdigest()
             ev.attestations.append((rel, raw))
         if len(names) > MAX_ATTESTATION_FILES:
@@ -306,6 +329,10 @@ def _check_gate(ev: Evidence, gate: str) -> tuple[str, str, list[str], str | Non
     vs = ev.state.get("verification_status")
     value = vs.get(gate) if isinstance(vs, dict) else None
     field_ = f"verification_status.{gate}"
+    if value is not None and not isinstance(value, str):
+        shown = _text(value, 60)
+        return "no_evidence", f"{field_} is {shown}, not a gate result", [], \
+            f"{STATE_FILE}: {field_} = 'pass' (now {shown})"
     if value in GATE_SATISFIED:
         items = []
         if value == "advisory_pass_with_findings":
@@ -410,13 +437,17 @@ def _check_change_log(ev: Evidence) -> tuple[str, str, list[str], str | None]:
 
 def _check_failed_tasks(ev: Evidence) -> tuple[str, str, list[str], str | None]:
     failed = ev.state.get("failed_tasks")
-    failed = [f for f in failed if isinstance(f, dict)] if isinstance(failed, list) else []
-    if failed:
-        items = [f"step {_text(f.get('step'), 10)} {_text(f.get('name') or '?', 60)}: "
-                 f"{_text(f.get('failure_type') or 'failed', 40)}" for f in failed]
-        return "fail", f"{len(failed)} tasks are in failed_tasks", items, None
     if "failed_tasks" not in ev.state:
         return "no_evidence", "no failed_tasks list", [], f"{STATE_FILE}: failed_tasks (missing)"
+    if isinstance(failed, dict):
+        failed = list(failed.values())
+    elif failed is not None and not isinstance(failed, list):
+        failed = [failed]
+    if failed:  # any entry counts, whatever its shape: an unreadable failure is still a failure
+        items = [f"step {_text(f.get('step'), 10)} {_text(f.get('name') or '?', 60)}: "
+                 f"{_text(f.get('failure_type') or 'failed', 40)}" if isinstance(f, dict) else _text(f, 110)
+                 for f in failed]
+        return "fail", f"{len(failed)} tasks are in failed_tasks", items, None
     return "pass", "failed_tasks is empty", [], None
 
 
@@ -436,13 +467,13 @@ def _envelopes(raw: bytes, name: str) -> tuple[list[Any], list[str]]:
     text = raw.decode("utf-8", errors="replace")
     docs: list[Any] = []
     try:
-        docs = [json.loads(text)]
-    except json.JSONDecodeError:
+        docs = [_loads(text)]
+    except ValueError:
         for i, line in enumerate(text.splitlines(), 1):
             if line.strip():
                 try:
-                    docs.append(json.loads(line))
-                except json.JSONDecodeError:
+                    docs.append(_loads(line))
+                except ValueError:
                     return [], [f"{name}: line {i} is not JSON"]
     return [d.get("dsseEnvelope", d) if isinstance(d, dict) else d for d in docs], []
 
@@ -454,7 +485,7 @@ def _provenance(envelope: Any) -> tuple[dict[str, Any] | None, str | None]:
     if envelope["payloadType"] != IN_TOTO_PAYLOAD:
         return None, f"payloadType is {_text(envelope['payloadType'], 60)!r}, not {IN_TOTO_PAYLOAD}"
     try:
-        statement = json.loads(_b64(str(envelope["payload"])))
+        statement = _loads(_b64(str(envelope["payload"])).decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
         return None, "payload is not a base64 in-toto statement"
     if not isinstance(statement, dict) or not str(statement.get("_type", "")).startswith("https://in-toto.io/Statement/"):
@@ -470,7 +501,8 @@ def _provenance(envelope: Any) -> tuple[dict[str, Any] | None, str | None]:
     builder = run.get("builder") if isinstance(run.get("builder"), dict) else pred.get("builder")
     builder_id = builder.get("id") if isinstance(builder, dict) else None
     subjects = []
-    for sub in statement.get("subject") or []:
+    subject = statement.get("subject")
+    for sub in subject if isinstance(subject, list) else []:
         if isinstance(sub, dict):
             digest = sub.get("digest") if isinstance(sub.get("digest"), dict) else {}
             sha = digest.get("sha256")

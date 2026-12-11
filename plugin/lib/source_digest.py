@@ -2,16 +2,22 @@
 
 The plugin is installed from the catalog as the `plugin/` directory alone, so the
 launcher (`plugin/bin/bpc`) fetches the package source at the release tag named in
-`plugin/bpc.lock` and installs it only when this digest of the fetched tree equals
-the digest pinned there. The digest covers everything that decides what gets
-installed and run: `pyproject.toml`, the dependency constraints and every file
-under `src/`. It is the sha256 of a manifest with one line per file,
-"<sha256 of the file>  <path>\\n", sorted by path (the format of `sha256sum`).
-A symbolic link anywhere in that set is refused, so the digest always describes
-the bytes pip will read. `__pycache__` and `*.egg-info` directories, which a
-build or an import leaves in a working tree, are not part of the source.
+`plugin/bpc.lock`. It never installs the fetched tree itself: `--stage` copies the
+files this digest covers, and nothing else, into an empty directory, hashing the
+bytes it writes, and pip installs that copy only when the digest equals the one
+pinned in the lock. Whatever else the tag holds (a `setup.py`, a `setup.cfg`,
+a stray `.pyc`) never reaches pip.
 
-    python3 source_digest.py SOURCE_DIR    # prints the digest; exit 1 if the tree is unusable
+The digest covers what the build reads: `pyproject.toml`, the dependency
+constraints, the readme the package metadata names, the licence files, and every
+file under `src/`. It is the sha256 of a manifest with one line per file,
+"<sha256 of the file>  <path>\\n", sorted by path (the format of `sha256sum`).
+A symbolic link anywhere in that set is refused. `__pycache__` and `*.egg-info`
+directories and `.pyc` files, which a build or an import leaves in a working tree,
+are not source and are never copied.
+
+    python3 source_digest.py SOURCE_DIR                 # prints the digest; exit 1 if the tree is unusable
+    python3 source_digest.py SOURCE_DIR --stage DEST    # also copies those files to DEST (new or empty)
 
 Standard library only: it runs before anything is installed.
 """
@@ -23,20 +29,12 @@ import os
 import sys
 from pathlib import Path
 
-FILES = ("pyproject.toml", "deploy/constraints.txt")
+FILES = ("pyproject.toml", "deploy/constraints.txt", "README.md", "LICENSE", "NOTICE")
 TREES = ("src",)
 
 
 class SourceError(ValueError):
     pass
-
-
-def _sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for block in iter(lambda: fh.read(1 << 16), b""):
-            h.update(block)
-    return h.hexdigest()
 
 
 def _skipped(name: str) -> bool:
@@ -72,18 +70,46 @@ def source_files(root: Path) -> list[str]:
     return sorted(out)
 
 
-def digest(root: Path) -> str:
+def _read(path: Path) -> bytes:
+    """A regular file's bytes, refusing a symbolic link swapped in after the listing."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(fd, "rb") as fh:
+        return fh.read()
+
+
+def digest(root: Path, stage: Path | None = None) -> str:
+    """The digest of the source at root; with stage, also write exactly those files there.
+
+    The staged copy is made from the same bytes that are hashed, so what pip later reads
+    from it is what the digest describes.
+    """
     root = Path(root)
-    manifest = "".join(f"{_sha256(root / rel)}  {rel}\n" for rel in source_files(root))
-    return hashlib.sha256(manifest.encode("utf-8")).hexdigest()
+    if stage is not None:
+        stage = Path(stage)
+        if stage.exists() and (stage.is_symlink() or not stage.is_dir() or any(stage.iterdir())):
+            raise SourceError(f"{stage} must be a new or empty directory")
+    lines = []
+    for rel in source_files(root):
+        data = _read(root / rel)
+        lines.append(f"{hashlib.sha256(data).hexdigest()}  {rel}\n")
+        if stage is not None:
+            dest = stage / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with open(dest, "xb") as fh:
+                fh.write(data)
+    return hashlib.sha256("".join(lines).encode("utf-8")).hexdigest()
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 2:
-        print("usage: source_digest.py SOURCE_DIR", file=sys.stderr)
+    args = argv[1:]
+    stage = None
+    if len(args) == 3 and args[1] == "--stage":
+        stage = Path(args[2])
+    elif len(args) != 1:
+        print("usage: source_digest.py SOURCE_DIR [--stage DEST]", file=sys.stderr)
         return 2
     try:
-        print(digest(Path(argv[1])))
+        print(digest(Path(args[0]), stage))
     except (SourceError, OSError) as exc:
         print(f"source_digest: {exc}", file=sys.stderr)
         return 1

@@ -64,6 +64,10 @@ jobs:
           python-version: "3.12"
       - name: The plugin alone makes the build report
         run: sh tools/zero_sibling_report_check.sh
+      - name: The launcher installs the pinned source and nothing outside it
+        run: |
+          pip install -c deploy/constraints.txt -e ".[dev]"
+          BPC_TEST_BOOTSTRAP=1 pytest -q -p no:cacheprovider tests/buildreport/test_plugin_launcher.py
 
   image:
     runs-on: ubuntu-latest

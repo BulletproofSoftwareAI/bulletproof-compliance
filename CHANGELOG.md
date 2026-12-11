@@ -26,15 +26,18 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
   says so to the user and the agent, with the last failure if any; with bpc but no server connection
   it says the session is not recorded and points at `bpc report`. It still always exits 0.
 - **The plugin installs `bpc` on first use** (`plugin/bin/bpc`, `plugin/bpc.lock`,
-  `plugin/lib/source_digest.py`): the source at the lock's release tag, refused unless its sha256
-  matches the lock, dependencies at the constraints' versions, in a private environment. New skill
-  `build-compliance-report`. `tools/pin_plugin_source.py --write` keeps the lock in step; a test
-  checks it.
+  `plugin/lib/source_digest.py`): the source at the lock's release tag, of which only the files the
+  digest covers are copied out and installed, and only if their sha256 matches the lock;
+  dependencies at the constraints' versions, in a private environment. A lock left by a killed
+  install is taken over. New skill `build-compliance-report`. `tools/pin_plugin_source.py --write`
+  keeps the lock in step; a test checks it, and the new tag workflow `plugin-release` checks that a
+  release tag's lock pins that tag's own source.
 - Tests: `tests/buildreport/` with a fixture build and its report committed as goldens
   (`tests/buildreport/golden/sample-build.md` and `.json`); CI job `zero-sibling` runs
   `tools/zero_sibling_report_check.sh`, the plugin alone on a clean runner with no other
-  Bulletproof tool: install from the pinned tag, the report equal to the golden, and exit 3 with the
-  missing list for an empty project.
+  Bulletproof tool: install from the pinned tag (the real one when it is released with this source),
+  the report equal to the golden, and exit 3 with the missing list for an empty project; then the
+  launcher's install test, including a planted `setup.py` that must never run.
 
 ## 0.1.0.dev15 — 2026-11-28 One-machine install; setup pinned to dev14
 

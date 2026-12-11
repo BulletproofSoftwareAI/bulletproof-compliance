@@ -327,6 +327,89 @@ def test_evidence_error_carries_missing_items(tmp_path):
 
 # ---------- SLSA provenance ----------
 
+
+@pytest.mark.parametrize("failed", [
+    ["step 4 auth module: tests failed"], [7], [None], [["nested"]], {"t1": "timeout"}, "everything failed",
+])
+def test_any_failed_task_fails_whatever_shape_it_has(tmp_path, failed):
+    state = sample_state()
+    state["failed_tasks"] = failed
+    r = results_by_id(project(tmp_path, state))["BPC-BLD-11"]
+    assert r.status == "fail" and r.items, r.detail
+
+
+@pytest.mark.parametrize("empty", [[], None, {}])
+def test_an_empty_failed_tasks_passes(tmp_path, empty):
+    state = sample_state()
+    state["failed_tasks"] = empty
+    assert results_by_id(project(tmp_path, state))["BPC-BLD-11"].status == "pass"
+
+
+HOSTILE_VALUES = [[], [["x"]], 1, 10 ** 30, "x", {}, {"a": [1]}, None, True]
+
+
+@pytest.mark.parametrize("value", HOSTILE_VALUES, ids=repr)
+def test_hostile_shapes_in_any_field_never_crash_the_report(tmp_path, value):
+    """Agent-written evidence can hold anything: each field, at the top level and one level down, gets each shape."""
+    base = sample_state()
+    paths = [(k,) for k in base] + [(k, k2) for k, v in base.items() if isinstance(v, dict) for k2 in v]
+    for i, path in enumerate(paths):
+        state = copy.deepcopy(base)
+        target = state
+        for k in path[:-1]:
+            target = target[k]
+        target[path[-1]] = value
+        root = project(tmp_path, state, brd={"requirements": value}, log_lines=[json.dumps(value)], name=f"h{i}")
+        render_markdown(report_model(load_evidence(root, None)))  # must not raise
+
+
+def test_deeply_nested_or_huge_number_evidence_is_reported_not_a_traceback(tmp_path, capsys):
+    deep = "[" * 100000 + "]" * 100000
+    root = project(tmp_path, name="deep")
+    (root / "conductor-state.json").write_text(deep)
+    assert main(["report", "--path", str(root)]) == 3
+    assert "conductor-state.json is not valid JSON" in capsys.readouterr().err
+    root = project(tmp_path, state=sample_state(), log_lines=[deep, '{"n": ' + "9" * 5000 + "}"], name="log")
+    ev = load_evidence(root, None)
+    assert any("2 lines are not JSON objects" in n for n in ev.notes)
+    env = envelope()
+    env["payload"] = __import__("base64").b64encode(deep.encode()).decode()
+    att = {"a.json": json.dumps(env), "b.json": deep}
+    r = results_by_id(with_attestations(tmp_path, att, name="att"))["BPC-BLD-13"]
+    assert r.status == "fail"
+
+
+def test_a_provenance_subject_of_the_wrong_shape_is_read_as_no_subjects(tmp_path):
+    import base64
+    env = envelope()
+    stmt = json.loads(base64.b64decode(env["payload"]))
+    stmt["subject"] = 1
+    env["payload"] = base64.b64encode(json.dumps(stmt).encode()).decode()
+    r = results_by_id(with_attestations(tmp_path, {"a.json": json.dumps(env)}))["BPC-BLD-13"]
+    assert r.status == "pass"
+
+
+@pytest.mark.parametrize("link", ["conductor-state.json", "BRD-tracker.json", ".conductor"])
+def test_evidence_behind_a_symbolic_link_is_refused(tmp_path, link, capsys):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "conductor-state.json").write_text(json.dumps(sample_state()))
+    (outside / "BRD-tracker.json").write_text("{}")
+    (outside / "change-log.jsonl").write_text("")
+    root = project(tmp_path, state=sample_state() if link != "conductor-state.json" else None, name="proj")
+    target = outside if link == ".conductor" else outside / link
+    (root / link).symlink_to(target)
+    assert main(["report", "--path", str(root)]) == 3
+    assert f"{link} is a symbolic link; bpc report reads only files in the project" in capsys.readouterr().err
+
+
+def test_a_linked_attestations_directory_is_not_read(tmp_path):
+    root = project(tmp_path, state=sample_state())
+    (tmp_path / "elsewhere").mkdir()
+    (root / "compliance-evidence").symlink_to(tmp_path / "elsewhere")
+    ev = load_evidence(root, None)
+    assert ev.attestations is None and "compliance-evidence/attestations: a symbolic link, not read" in ev.notes
+
 def envelope(predicate_type="https://slsa.dev/provenance/v1", signed=True, payload_type="application/vnd.in-toto+json",
              statement_type="https://in-toto.io/Statement/v1"):
     import base64

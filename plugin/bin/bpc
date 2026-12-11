@@ -6,9 +6,11 @@
 # On first use this installs the bulletproof-compliance package into a private virtual environment
 # and then runs it; later runs start it directly. What it installs is pinned by plugin/bpc.lock:
 #   - from the catalog, the plugin directory comes alone, so the source is fetched with git at the
-#     lock's release tag and installed only if its digest (plugin/lib/source_digest.py) equals the
-#     lock's source-sha256; any other source is refused before pip sees it;
-#   - from a clone of the repository (plugin/ next to src/), the clone itself is installed.
+#     lock's release tag, the files its digest covers (plugin/lib/source_digest.py) are copied out,
+#     and pip installs that copy only if the digest equals the lock's source-sha256; any other source
+#     is refused before pip sees it, and files outside the digest never reach pip;
+#   - from a clone of the repository (plugin/ next to src/), the clone's source is installed the same
+#     way, without the digest check: it is the code already on the machine.
 # Dependencies are installed at the exact versions in the source's deploy/constraints.txt.
 #
 # Needs Python 3.12 or newer (set BPC_PYTHON to choose one) and, for the catalog case, git and network
@@ -97,12 +99,25 @@ lockdir="$env_dir/.installing"
 tmp=""
 cleanup() {
   [ -z "$tmp" ] || rm -rf -- "$tmp"
+  rm -f -- "$lockdir/pid"
   rmdir -- "$lockdir" 2>/dev/null || true
+}
+# The lock holds the installer's pid; a lock whose process is gone (killed, rebooted) is taken over.
+stale_lock() {
+  holder=$(cat -- "$lockdir/pid" 2>/dev/null) || return 1
+  case $holder in '' | *[!0-9]*) return 1 ;; esac
+  ! kill -0 "$holder" 2>/dev/null
 }
 waited=0
 until mkdir -- "$lockdir" 2>/dev/null; do
   if [ -f "$venv/.bpc-installed" ]; then
     run_bpc "$@"
+  fi
+  if stale_lock; then
+    printf 'bpc: taking over the install lock left by process %s, which is no longer running\n' "$holder" >&2
+    rm -f -- "$lockdir/pid"
+    rmdir -- "$lockdir" 2>/dev/null || true
+    continue
   fi
   waited=$((waited + 1))
   [ "$waited" -lt 600 ] || fail "another bpc install has held $lockdir for 10 minutes; if no install is running, remove that directory and retry"
@@ -110,26 +125,30 @@ until mkdir -- "$lockdir" 2>/dev/null; do
 done
 trap cleanup EXIT
 trap 'exit 130' INT TERM
+echo "$$" >"$lockdir/pid"
 if [ -f "$venv/.bpc-installed" ]; then
   cleanup
   trap - EXIT
   run_bpc "$@"
 fi
 
+# pip only ever reads $src: the files the digest covers, copied out of the source by source_digest.py.
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/bpc-install.XXXXXX")
+src="$tmp/build"
 if [ -n "$local_src" ]; then
-  src=$local_src
-  printf 'bpc: first use: installing bulletproof-compliance from %s into %s\n' "$src" "$venv" >&2
+  printf 'bpc: first use: installing bulletproof-compliance from %s into %s\n' "$local_src" "$venv" >&2
+  "$py" -I "$root/lib/source_digest.py" "$local_src" --stage "$src" >/dev/null \
+    || fail "cannot read the source in $local_src"
 else
   command -v git >/dev/null 2>&1 || fail "needs git to fetch bulletproof-compliance $tag on first use; install git and retry"
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/bpc-install.XXXXXX")
   printf 'bpc: first use: fetching bulletproof-compliance %s from %s\n' "$tag" "$repo" >&2
   git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$tag" -- "$repo" "$tmp/src" >&2 \
-    || fail "could not fetch tag $tag from $repo"
-  got=$("$py" -I "$root/lib/source_digest.py" "$tmp/src") || fail "the fetched source of $tag is not usable"
+    || fail "could not fetch tag $tag from $repo (is $tag released there?)"
+  got=$("$py" -I "$root/lib/source_digest.py" "$tmp/src" --stage "$src") \
+    || fail "the fetched source of $tag is not usable"
   if [ "$got" != "$want" ]; then
     fail "refusing to install: the source of $tag at $repo has sha256 $got, but this plugin pins $want"
   fi
-  src="$tmp/src"
   printf 'bpc: source of %s matches the pinned sha256; installing into %s\n' "$tag" "$venv" >&2
 fi
 

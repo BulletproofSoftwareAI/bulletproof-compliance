@@ -19,7 +19,7 @@ fi
 [ "$event" = "session-start" ] || exit 0
 
 json_str() {
-  printf '"%s"' "$(printf '%s' "$1" | tr '\n\r\t' '   ' | sed 's/\\/\\\\/g; s/"/\\"/g')"
+  printf '"%s"' "$(printf '%s' "$1" | tr '\n\r\t' '   ' | tr -d '\000-\037\177' | sed 's/\\/\\\\/g; s/"/\\"/g')"
 }
 
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" 2>/dev/null && pwd -P) || exit 0
@@ -30,13 +30,23 @@ if [ -f "$log" ]; then
   last=$(grep '^bpc: error: ' "$log" 2>/dev/null | tail -n 1)
 fi
 started=no
-if [ -x "$launcher" ] && mkdir -p "$data" 2>/dev/null; then
+running=no
+for d in "$data"/*/.installing; do
+  pid=$(cat -- "$d/pid" 2>/dev/null) || continue
+  case $pid in '' | *[!0-9]*) continue ;; esac
+  if kill -0 "$pid" 2>/dev/null; then running=yes; fi
+done
+if [ "$running" = yes ]; then
+  last=""  # the running install owns the log; do not start another or truncate it
+elif [ -x "$launcher" ] && mkdir -p "$data" 2>/dev/null; then
   BPC_LAUNCHER_INSTALL_ONLY=1 nohup "$launcher" </dev/null >"$log" 2>&1 &
   started=yes
 fi
 
 msg="bulletproof-compliance: bpc is not installed, so this session is not recorded and \`bpc report\` cannot run yet."
-if [ "$started" = yes ]; then
+if [ "$running" = yes ]; then
+  msg="$msg An install is already running in the background; progress is in $log."
+elif [ "$started" = yes ]; then
   msg="$msg Installing it in the background now (it needs Python 3.12 or newer and git); progress is in $log."
 else
   msg="$msg It could not start installing itself: $launcher is missing or $data is not writable."
