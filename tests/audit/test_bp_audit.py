@@ -207,8 +207,9 @@ def test_missing_and_broken_trails_do_not_hide_the_others(world, tmp_path, capsy
     captured = capsys.readouterr()
     report = captured.out
     assert "| governance | error | - | 0 / 0 | `cannot read:" in report
-    assert "| authz-broker | absent | - | 0 / 0 | `not found` |" in report
-    assert "could not read, so could not verify: governance" in captured.err
+    assert "| authz-broker | error | - | 0 / 0 | `not found, though it was given on the command line` |" in report
+    assert "could not read, so could not verify:" in captured.err
+    assert "governance (" in captured.err and "authz-broker (" in captured.err
     assert "| claude-code | ok | unverified | 7 / 8 |" in report
 
 
@@ -291,7 +292,8 @@ def test_signed_export_verifies_with_the_key_and_not_with_another(world, tmp_pat
     _, other = _key_files(tmp_path / "other")
     assert main(["verify", str(path), f"--key={other}"]) == EXIT_FAILED
     assert main(["verify", str(path)]) == EXIT_OK
-    assert "signature not checked" in capsys.readouterr().out
+    out = capsys.readouterr().out  # without the key nothing is authenticated, so it never says VERIFIED
+    assert "CONSISTENT (unsigned or no key): 20 entries; signature not checked" in out and "VERIFIED" not in out
 
 
 @pytest.mark.parametrize("attack", ["edit", "delete", "swap", "truncate", "append"])
@@ -488,3 +490,64 @@ def test_memory_cut_from_the_end_is_caught_with_the_head(world):
     key = public_key(world["memory_key"])
     result = sources.read_memory(world["memory"], frozenset({S1}), public=key, head=newest)
     assert result.integrity == "failed" and "cut from the end" in result.detail
+
+
+def test_an_edited_memory_request_fails_even_with_its_chain_intact(world):
+    """h1 binds the request: editing it (to rename the tool or move the proof to another
+    session) leaves h2 and the signature intact but breaks h1."""
+    con = sqlite3.connect(world["memory"])
+    con.execute("UPDATE guardrail_proofs SET operation_request = replace(operation_request, 'memory_forget', "
+                "'memory_recall') WHERE policy_decision = 'DENY'")
+    assert con.total_changes == 1
+    con.commit()
+    con.close()
+    result = sources.read_memory(world["memory"], frozenset({S1}), public=public_key(world["memory_key"]))
+    assert result.integrity == "failed" and "does not hash to its h1" in result.detail
+    assert {e.integrity for e in result.events} == {"failed"}
+    assert show(world) == EXIT_FAILED
+
+
+def _two_project_bundle(tmp_path):
+    from bpc.client.hooks import record_for
+    from bpc.core.bundle import export_bundle
+    from bpc.core.ledger import Ledger
+    from bpc.core.signing import generate_signer
+
+    signer = generate_signer()
+    lg = Ledger(tmp_path / "l.sqlite", tmp_path / "blobs", signer=signer, origin="bpc.test/acme")
+    for project, tool in (("app", "Bash"), ("infra", "Write")):
+        body = record_for("post-tool-use", {"cwd": str(tmp_path), "session_id": S1, "tool_name": tool,
+                                            "tool_use_id": f"toolu_{project}", "tool_input": {"command": "x"}})
+        lg.append(project, type=body["type"], actor_kind="agent", assurance="declared",
+                  idempotency_key=body["idempotency_key"], attrs=body["attrs"], client_ts=T_CLIENT)
+    lg.checkpoint()
+    try:
+        return export_bundle(lg, tmp_path / "bundle"), signer.public_key
+    finally:
+        lg.close()
+
+
+T_CLIENT = "2026-12-11T06:34:01.000000Z"
+
+
+def test_a_project_dropped_from_a_bundle_fails(tmp_path):
+    from bpc.core.canonical import canonical_bytes
+    bundle, anchor = _two_project_bundle(tmp_path)
+    full = sources.read_compliance(bundle, frozenset({S1}), anchor=anchor)
+    assert full.integrity == "verified" and len(full.events) == 2
+    meta = json.loads((bundle / "bundle.json").read_text())
+    meta["projects"] = ["app"]
+    (bundle / "bundle.json").write_bytes(canonical_bytes(meta) + b"\n")
+    (bundle / "records" / "infra.jsonl").unlink()
+    dropped = sources.read_compliance(bundle, frozenset({S1}), anchor=anchor)
+    assert dropped.integrity == "failed" and "partial_bundle" in dropped.detail
+    assert main(["show", S1, "--compliance", str(bundle), f"--compliance-anchor={b64url(anchor)}"]) == EXIT_FAILED
+    scoped = sources.read_compliance(bundle, frozenset({S1}), anchor=anchor, allow_partial=True)
+    assert scoped.integrity == "verified" and any("partial_bundle" in w for w in scoped.warnings)
+
+
+def test_a_discovered_trail_that_is_gone_is_absent_but_a_named_one_is_an_error(world, tmp_path, capsys):
+    gone = tmp_path / "gone.db"
+    assert main(["show", S1, "--transcript", str(world["transcript"]), "--memory", str(gone)]) == EXIT_FAILED
+    assert "| memory | error |" in capsys.readouterr().out
+    assert main(["show", S1, "--transcript", str(world["transcript"])]) == EXIT_OK

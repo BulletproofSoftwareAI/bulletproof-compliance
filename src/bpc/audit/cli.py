@@ -75,7 +75,8 @@ def _read(option: str, path: Path, ids: frozenset[str], args: argparse.Namespace
     redact = args.redact
     if option == "compliance":
         anchor = raw_public_key(args.compliance_anchor) if args.compliance_anchor else None
-        return sources.read_compliance(path, ids, anchor=anchor, redact=redact)
+        return sources.read_compliance(path, ids, anchor=anchor, allow_partial=args.compliance_allow_partial,
+                                       redact=redact)
     if option == "broker":
         return sources.read_broker(path, ids, public=public_key(args.broker_key) if args.broker_key else None,
                                    head=args.broker_head, redact=redact)
@@ -96,6 +97,7 @@ def cmd_show(args: argparse.Namespace) -> int:
         ids = [check_id(args.id, "build id")] + [check_id(s, "session id") for s in args.session]
         id_set = frozenset(ids)
         given: dict[str, list[Path]] = {opt: [Path(p) for p in getattr(args, opt)] for opt, _ in _SOURCE_OPTIONS}
+        named = {opt for opt, paths in given.items() if paths}  # on the command line, not discovered
         if args.discover:
             for opt, paths in discover(ids).items():
                 if not given[opt]:
@@ -108,6 +110,10 @@ def cmd_show(args: argparse.Namespace) -> int:
                     else " (--discover looks in the default place)")))
                 continue
             for path in given[opt]:
+                if opt in named and not path.exists():  # asked for and gone is not the same as not installed
+                    results.append(SourceResult(name, str(path), status="error",
+                                                detail="not found, though it was given on the command line"))
+                    continue
                 try:
                     results.append(_read(opt, path, id_set, args))
                 except AuditError:
@@ -162,7 +168,9 @@ def cmd_verify(args: argparse.Namespace) -> int:
     for n in report.notes:
         print(f"NOTE    {n}")
     signed = {True: "signed checkpoint verified", False: "signature not checked", None: "not signed"}[report.signed]
-    print(f"{'VERIFIED' if report.ok else 'FAILED'}: {report.count} entries; {signed}; {len(report.errors)} errors")
+    # Without a verified signature the export is only self-consistent: anyone can re-seal an edited copy.
+    verdict = "FAILED" if not report.ok else "VERIFIED" if report.signed else "CONSISTENT (unsigned or no key)"
+    print(f"{verdict}: {report.count} entries; {signed}; {len(report.errors)} errors")
     return EXIT_OK if report.ok else EXIT_FAILED
 
 
@@ -178,6 +186,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--compliance", action="append", default=[], metavar="BUNDLE",
                    help="a bpc auditor bundle, directory or .tar (bpcd export)")
     s.add_argument("--compliance-anchor", metavar="KEY", help="the ledger's pinned anchor public key, or a file")
+    s.add_argument("--compliance-allow-partial", action="store_true",
+                   help="accept a bundle that leaves out projects on purpose (otherwise it fails)")
     s.add_argument("--broker", action="append", default=[], metavar="JSONL", help="an `aab export` file")
     s.add_argument("--broker-key", metavar="KEY", help="the broker node's did:key (or a PEM file)")
     s.add_argument("--broker-head", metavar="HASH",

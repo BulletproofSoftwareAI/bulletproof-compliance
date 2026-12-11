@@ -131,6 +131,8 @@ def read_chain(path: Path, ids: Ids, *, public: Ed25519PublicKey | None = None, 
     anchored = 0
     if bad is None:
         bad, anchored = _checkpoints(chain, rows, checkpoints, public, result)
+    if not bad and public is not None and rows and not anchored:
+        bad = "the checkpoints: a key was given but no checkpoint it signed covers any row (stripped?)"
     if bad:
         result.integrity, result.detail = "failed", f"chain broken at {bad}"
     elif public is not None and anchored:

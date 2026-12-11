@@ -119,12 +119,15 @@ def _sqlite_ro(path: Path) -> sqlite3.Connection:
 _TAIL = re.compile(r"(\d+) record")
 
 
-def read_compliance(path: Path, ids: Ids, *, anchor: bytes | None = None, redact: bool = False) -> SourceResult:
+def read_compliance(path: Path, ids: Ids, *, anchor: bytes | None = None, allow_partial: bool = False,
+                    redact: bool = False) -> SourceResult:
     """An auditor bundle (`bpcd export`): verified with the ledger's own offline verifier.
 
     Records are matched on attrs.build_id and attrs.session_id (bpc hook writes the
     latter, src/bpc/client/hooks.py). With a pinned anchor key, anchored records are
-    `verified`; without one, or after the last checkpoint, they are `chained`."""
+    `verified`; without one, or after the last checkpoint, they are `chained`. A bundle
+    that leaves out projects in the global log fails, since a dropped project could hold
+    this build's records; pass `allow_partial` only for a bundle scoped on purpose."""
     result = SourceResult("compliance", str(path))
     if _missing(result, path):
         return result
@@ -133,7 +136,7 @@ def read_compliance(path: Path, ids: Ids, *, anchor: bytes | None = None, redact
     except BundleError as exc:
         return _fail(result, f"not a readable bundle: {exc}")
     report = verify_bundle(bundle, anchor_public_key=anchor, trust_bundle_anchor=anchor is None,
-                           strict=False, allow_missing_payloads=True, allow_partial=True)
+                           strict=False, allow_missing_payloads=True, allow_partial=allow_partial)
     tails: dict[str, int] = {}
     for w in report.warnings:
         if w.code == "unanchored_tail" and w.project and (m := _TAIL.match(w.message)):
@@ -147,7 +150,8 @@ def read_compliance(path: Path, ids: Ids, *, anchor: bytes | None = None, redact
     else:
         result.integrity = "verified"
         result.detail = "chain and signed checkpoints verified against the pinned anchor key"
-    result.warnings += [str(w) for w in report.warnings if w.code in ("unanchored_tail", "no_witness")]
+    result.warnings += [str(w) for w in report.warnings
+                        if w.code in ("unanchored_tail", "no_witness", "partial_bundle")]
     stamp = _Stamp(result)
     server_time_only = 0
     for project, lines in bundle.record_lines.items():
@@ -542,7 +546,8 @@ def read_memory(path: Path, ids: Ids, *, public: Ed25519PublicKey | None = None,
     """memory's guardrail-proofs.db (packages/mcp-server/src/guardrail-proofs.ts), read-only.
 
     The chain is checked over every proof, as the engine builds it (postProof):
-    h2 = sha256(h1:hook_log:decision:timestamp), prev_hash = sha256(previous h2), and,
+    h1 = sha256(policy_version:operation_request), so the request shown and matched on is
+    the one proven; h2 = sha256(h1:hook_log:decision:timestamp), prev_hash = sha256(previous h2), and,
     with the public key, the Ed25519 signature over h2's bytes. Proofs are matched on
     operation_request.build_id or .session_id. Pass `head` (the newest proof's h2, or a
     Merkle batch root's last proof) to detect proofs cut from the end."""
@@ -560,7 +565,7 @@ def read_memory(path: Path, ids: Ids, *, public: Ed25519PublicKey | None = None,
     except sqlite3.Error as exc:
         return _fail(result, f"cannot read: {exc}")
     result.scanned = len(rows)
-    prev_h2, bad, unbound = None, None, 0
+    prev_h2, bad = None, None
     for i, r in enumerate(rows, start=1):
         h2 = hashlib.sha256(f"{r['h1']}:{r['hook_log']}:{r['policy_decision']}:{r['timestamp']}"
                             .encode("utf-8")).hexdigest()
@@ -569,6 +574,9 @@ def read_memory(path: Path, ids: Ids, *, public: Ed25519PublicKey | None = None,
             bad = f"proof {i} ({r['id']}): h2 does not match its contents"
         elif r["prev_hash"] != expected_prev:
             bad = f"proof {i} ({r['id']}): prev_hash does not match the previous proof"
+        elif hashlib.sha256(f"{r['policy_version']}:{r['operation_request']}".encode("utf-8")).hexdigest() \
+                != r["h1"]:
+            bad = f"proof {i} ({r['id']}): operation_request does not hash to its h1 (edited after the proof?)"
         elif public is not None:
             try:
                 public.verify(base64.b64decode(r["signature"], validate=True), bytes.fromhex(r["h2"]))
@@ -576,8 +584,6 @@ def read_memory(path: Path, ids: Ids, *, public: Ed25519PublicKey | None = None,
                 bad = f"proof {i} ({r['id']}): bad signature"
         if bad:
             break
-        if hashlib.sha256(f"{r['policy_version']}:{r['operation_request']}".encode("utf-8")).hexdigest() != r["h1"]:
-            unbound += 1
         prev_h2 = r["h2"]
     if not bad and head is not None and prev_h2 != head:
         bad = f"the end: the newest proof's h2 is {prev_h2}, not the expected {head} (proofs cut from the end?)"
@@ -590,9 +596,6 @@ def read_memory(path: Path, ids: Ids, *, public: Ed25519PublicKey | None = None,
         result.integrity, result.detail = "chained", "hash chain intact; signatures not checked (no public key given)"
     else:
         result.integrity, result.detail = "verified", "hash chain and every proof signature verified"
-    if unbound:
-        result.warnings.append(f"{unbound} proof(s) store an operation_request that does not hash to their h1, "
-                               "so the request shown is not covered by the chain")
     stamp = _Stamp(result)
     for i, r in enumerate(rows, start=1):
         try:

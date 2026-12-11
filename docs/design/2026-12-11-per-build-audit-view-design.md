@@ -141,7 +141,7 @@ event-router owns the events/v1 schema text; this section is the addition it nee
 - **Header:** the ids, the generation time, whether the export is redacted, the weakest integrity, and every source with its location, status (`ok` / `absent` / `error`), integrity, entries matched and read, and warnings.
 - **Entry:** `n`, `ts`, `source`, `source_seq`, `kind`, `summary`, `ref` (the trail's own id), `integrity`, `session_id`, `tool_use_id`, `attrs`.
 - **Trailer:** `count`, `head`, `merkle_root` (RFC 6962 over the entry hashes) and, with `--sign-key`, a C2SP checkpoint with origin `bp-audit/<build id>`, extensions `time …` and `head …`, and signer name `bp-audit`.
-- `bp-audit verify FILE [--key]` checks the canonical form, the chain, the count, the head, the Merkle root and the checkpoint. Editing, deleting, swapping, truncating or appending a line each fail it (tests below). Given `--key`, an export with no checkpoint fails too, so stripping the signature and re-sealing the lines is caught.
+- `bp-audit verify FILE [--key]` checks the canonical form, the chain, the count, the head, the Merkle root and the checkpoint. Editing, deleting, swapping, truncating or appending a line each fail it (tests below). Given `--key`, an export with no checkpoint fails too, so stripping the signature and re-sealing the lines is caught. Without a key it prints `CONSISTENT`, never `VERIFIED`: anyone can re-seal an edited copy, so an unsigned export proves only that it is self-consistent.
 
 **Markdown report.** A sources table (status, integrity, matched/read, detail), warnings, then the timeline table: number, time, source, kind, what happened, session, tool use and integrity. Free-text cells (prompts, details, warnings) are written as inline code spans, with newlines folded, pipes escaped and backticks replaced, so a pipe, a link, an image or HTML in a prompt cannot break the table, render or fetch anything.
 
@@ -205,13 +205,17 @@ So §2.2's "best" path, anchoring each trail's root in compliance, is the one th
 
 | Situation | Behaviour |
 |---|---|
-| a tool is not installed or not given | listed as `absent` ("not given" or "not found"), not an error; the view is built from the rest |
+| a tool is not installed or not given | listed as `absent` ("not given", or "not found" in a place `--discover` looked), not an error; the view is built from the rest |
+| a trail named on the command line is missing | `error`; exit 1, because asked-for and gone is not the same as not installed |
 | a trail was given (or discovered) but cannot be read (corrupt database, bad JSON) | `error` with the reason; the others still show; exit 1, because a trail that cannot be read cannot be verified |
 | a trail's chain or signature fails | its entries are labelled `failed`; exit code 1 |
 | a trail has a chain but no key was given | `chained`, not `verified`; the detail says which key to pass |
 | compliance has records after its last checkpoint | those entries are `chained`; a warning gives the count |
 | a broker or memory trail with no expected head | verified as far as it goes; a warning says a cut tail cannot be detected |
 | a bp-chain export with elided rows | the rows still verify; a warning gives the count |
+| a bp-chain key is given but no checkpoint it signed covers any row | `failed` (checkpoints stripped?); exit 1 |
+| a memory proof whose request does not hash to its h1 | `failed`; exit 1, since the tool name, session or build shown would not be the one proven |
+| a compliance bundle leaves out projects in the global log | `failed`; exit 1, since a dropped project could hold this build's records. `--compliance-allow-partial` accepts a bundle scoped on purpose and keeps a warning |
 | nothing matches | exit 3 with "no entries matched" |
 | a bad id or key | exit 2 before anything is read |
 | only Claude Code is present | the transcript alone gives prompts, tool calls, results and hook refusals, all labelled `unverified` |
@@ -227,7 +231,7 @@ Services are read only when given.
 ## 9. Prototype (this PR)
 
 - **Code:** `src/bpc/audit/` (`model.py`, `keys.py`, `sources.py`, `chain.py`, `timeline.py`, `cli.py`); entry point `bp-audit`; no new dependency.
-- **Tests:** `tests/audit/`, 61 tests over fixture trails, including the §2.4 vectors and a bp-chain reader suite (`test_chain.py`).
+- **Tests:** `tests/audit/`, 65 tests over fixture trails, including the §2.4 vectors and a bp-chain reader suite (`test_chain.py`).
   - The broker export and memory proofs were made by **those tools' own code**: `fixtures/generate_broker_fixture.py` uses `aab.ledger.Ledger`, and `generate_memory_fixture.mjs` uses memory's `GuardrailProofEngine`. A passing verification is therefore cross-implementation evidence, not self-agreement.
   - The governance and memory SQLite schemas are copied verbatim from their sources.
   - The compliance bundle is written with `bpc hook`'s own `record_for` and the real `Ledger`.
@@ -245,6 +249,7 @@ Services are read only when given.
   - head checks that catch entries cut from the end of the broker and memory trails;
   - an export whose checkpoint was stripped and lines re-sealed is refused when a key is given;
   - hostile export headers and non-string ids fail cleanly rather than crash;
+  - an edited memory request, a project dropped from a bundle, a named trail that is missing and a chain with its checkpoints stripped all exit 1;
   - every key format.
 - **Live check:** `bp-audit show <a real session id> --discover --redact` read a real 31,269-line transcript: 3,200 entries for that session, 121 refusals, and the export verified.
 - **Limits:**

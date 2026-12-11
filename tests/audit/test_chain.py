@@ -168,3 +168,12 @@ def test_the_cli_merges_a_chain_into_the_timeline(export, capsys):
     assert "| governance | ok | verified | 2 / 3 |" in out and "| 2 | 2026-12-11T06:34:01.750000Z | governance | refusal" in out
     path.write_text(path.read_text().replace('"outcome":"deny"', '"outcome":"allow"'))
     assert main(["show", BUILD, "--chain", str(path)]) == EXIT_FAILED
+
+
+def test_a_key_with_every_checkpoint_stripped_fails(export):
+    path, rows, signer = export
+    write(path, rows)
+    key = public_key(b64url(signer.public_key))
+    result = read_chain(path, frozenset({BUILD}), public=key)
+    assert result.integrity == "failed" and "no checkpoint it signed covers any row" in result.detail
+    assert read_chain(path, frozenset({BUILD})).integrity == "chained"  # without a key: honest, not failed
