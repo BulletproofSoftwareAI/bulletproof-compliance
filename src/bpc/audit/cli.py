@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import glob
 import os
+import stat
 import sys
 from pathlib import Path
 
@@ -91,17 +92,44 @@ def _identity(path: Path) -> tuple[int, int] | None:
 
 
 def _refuse_outputs_on_trails(outputs: list[Path], trails: list[Path]) -> None:
-    """An output must not be a trail, nor sit inside a trail directory. Compared by file
-    identity, not by name, so a different case or a hard link cannot slip past."""
-    # SQLite's own side files of a trail database belong to the trail too: by identity when they
-    # exist, and by name (case-folded, for case-insensitive disks) when they may appear.
+    """An output must not be, or sit inside, a trail being read. Checked by file identity on
+    the output's real directory, so another spelling, case, symlinked directory or `..`
+    cannot slip past. The output itself must not be a symlink, nor an existing file with
+    other hard links (either could be a trail); `_write` also opens it with O_NOFOLLOW.
+    A trail database's SQLite side files (-wal, -shm, -journal) belong to the trail."""
     side_paths = [Path(str(t) + suffix) for t in trails for suffix in ("-wal", "-shm", "-journal")]
     trail_ids = {i for i in map(_identity, [*trails, *side_paths]) if i is not None}
-    side = {(_identity(p.parent), p.name.casefold()) for p in side_paths}
+    names = {(_identity(p.parent), p.name.casefold()) for p in [*trails, *side_paths]}
     for out in outputs:
-        here = [out, *out.parents] if out.is_absolute() else [out, *Path.cwd().joinpath(out).parents]
-        if any(_identity(p) in trail_ids for p in here) or (_identity(out.parent), out.name.casefold()) in side:
-            raise AuditError(f"{out} is, or is inside, a trail being read: refusing to write it")
+        refuse = AuditError(f"{out} is, or is inside, a trail being read: refusing to write it")
+        if out.is_symlink():
+            raise AuditError(f"{out} is a symbolic link: refusing to write through it")
+        try:
+            real_dir = Path(os.path.realpath(out.parent if str(out.parent) else "."))
+        except (OSError, RuntimeError) as exc:
+            raise AuditError(f"cannot resolve the directory of {out}: {exc}") from None
+        if any(_identity(d) in trail_ids for d in (real_dir, *real_dir.parents)):
+            raise refuse
+        if (_identity(real_dir), out.name.casefold()) in names:
+            raise refuse
+        target = real_dir / out.name
+        try:
+            st = target.stat()
+        except FileNotFoundError:
+            continue
+        except (OSError, RuntimeError) as exc:
+            raise AuditError(f"cannot check {out}: {exc}") from None
+        if (st.st_dev, st.st_ino) in trail_ids:
+            raise refuse
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
+            raise AuditError(f"{out} is not a plain file with a single link: refusing to overwrite it")
+
+
+def _write(path: Path, data: bytes) -> None:
+    """Write an output without following a symlink planted at its name."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o644)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data)
 
 
 def _say(text: str, *, err: bool = False) -> None:
@@ -202,9 +230,9 @@ def cmd_show(args: argparse.Namespace) -> int:
         return EXIT_FAILED
     try:
         if args.jsonl:
-            Path(args.jsonl).write_bytes(data)
+            _write(Path(args.jsonl), data)
         if args.markdown:
-            Path(args.markdown).write_text(report, encoding="utf-8")
+            _write(Path(args.markdown), report.encode("utf-8"))
     except OSError as exc:
         _say(f"bp-audit: cannot write the export: {exc}", err=True)
         return EXIT_USAGE

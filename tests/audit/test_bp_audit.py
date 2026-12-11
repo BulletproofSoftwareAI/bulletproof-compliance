@@ -815,3 +815,28 @@ def test_a_trail_databases_wal_cannot_be_overwritten_under_another_name(world, t
         os.link(wal, out) if how == "hardlink" else out.symlink_to(wal)
     rc = main(["show", S1, "--governance", str(world["governance"]), "--jsonl", str(out)])
     assert rc == EXIT_USAGE and wal.read_bytes() == b"wal"
+
+
+@pytest.mark.parametrize("how", ["dangling-symlink", "symlink-to-verdict", "hardlink-to-verdict",
+                                 "symlinked-directory", "dangling-journal"])
+def test_no_link_lets_an_output_land_in_a_trail(world, tmp_path, how):
+    gate, gov = world["validation_gate"], world["governance"]
+    verdict = sorted(gate.iterdir())[0]
+    before = {p.name: p.read_bytes() for p in gate.iterdir()}
+    out = tmp_path / "out" / "report.md"
+    out.parent.mkdir()
+    if how == "dangling-symlink":
+        out.symlink_to(gate / "injected.json")
+    elif how == "symlink-to-verdict":
+        out.symlink_to(verdict)
+    elif how == "hardlink-to-verdict":
+        os.link(verdict, out)
+    elif how == "symlinked-directory":
+        out = tmp_path / "gate-link" / "z.json"
+        out.parent.symlink_to(gate)
+    else:
+        out.symlink_to(Path(str(gov) + "-journal"))
+    rc = main(["show", S1, "--validation-gate", str(gate), "--governance", str(gov), "--markdown", str(out)])
+    assert rc == EXIT_USAGE
+    assert {p.name: p.read_bytes() for p in gate.iterdir()} == before
+    assert not Path(str(gov) + "-journal").exists()
