@@ -22,7 +22,7 @@ from pathlib import Path
 from ..core.signing import FileSigner, KeyringError
 from . import chain, sources
 from .keys import public_key, raw_public_key
-from .model import AuditError, SourceResult, check_id
+from .model import AuditError, SourceResult, check_id, inert
 from .timeline import Timeline, markdown, merge, verify_export
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_EMPTY = 0, 1, 2, 3
@@ -126,10 +126,14 @@ def cmd_show(args: argparse.Namespace) -> int:
         print(f"bp-audit: {exc}", file=sys.stderr)
         return EXIT_USAGE
 
-    timeline = Timeline(ids=ids, sources=results, events=merge(results), redacted=args.redact)
-    lines = timeline.lines(signer)
-    data = timeline.jsonl(signer) if (args.jsonl or args.json) else b""
-    report = markdown(timeline, lines[-1])
+    try:
+        timeline = Timeline(ids=ids, sources=results, events=merge(results), redacted=args.redact)
+        lines = timeline.lines(signer)
+        data = timeline.jsonl(signer) if (args.jsonl or args.json) else b""
+        report = markdown(timeline, lines[-1])
+    except Exception as exc:  # noqa: BLE001 - a trail's content must never crash the run
+        print(f"bp-audit: cannot build the timeline: {type(exc).__name__}: {inert(str(exc))}", file=sys.stderr)
+        return EXIT_FAILED
     try:
         if args.jsonl:
             Path(args.jsonl).write_bytes(data)
@@ -159,7 +163,7 @@ def cmd_show(args: argparse.Namespace) -> int:
 def cmd_verify(args: argparse.Namespace) -> int:
     try:
         key = raw_public_key(args.key) if args.key else None
-    except AuditError as exc:
+    except (AuditError, OSError, ValueError) as exc:
         print(f"bp-audit: {exc}", file=sys.stderr)
         return EXIT_USAGE
     report = verify_export(Path(args.export), key)

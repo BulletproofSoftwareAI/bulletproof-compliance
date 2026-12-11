@@ -30,7 +30,7 @@ from ..core.merkle import leaf_hash, root_hash
 from ..core.note import Checkpoint, NoteError, open_checkpoint, sign_checkpoint
 from ..core.signing import Keyring, Signer
 from ..core.timefmt import utc_now
-from .model import INTEGRITY, Event, SourceResult
+from .model import INTEGRITY, Event, SourceResult, inert
 
 FORMAT = "bp-audit.v1"
 NOTE_NAME = "bp-audit"
@@ -121,6 +121,8 @@ def verify_export(path: Path, public_key: bytes | None = None) -> ExportReport:
 
     Given a key, the export must carry a checkpoint that key signed: an export whose
     checkpoint was stripped (and lines re-sealed) is refused, never passed as unsigned.
+    An intact export that records a failed or unreadable trail also fails, as `show`
+    did when it wrote it: the export is genuine, but the build's audit did not verify.
     Never raises: any malformed input is an error in the report."""
     report = ExportReport()
     try:
@@ -192,6 +194,18 @@ def _verify_export(path: Path, public_key: bytes | None, report: ExportReport) -
         return report
     if trailer.get("merkle_root") != root:
         report.errors.append("trailer merkle_root does not match the entries")
+    sources = lines[0].get("sources")
+    if not isinstance(sources, list) or not all(isinstance(s, dict) for s in sources):
+        report.errors.append("the header's sources must be a list of objects")
+        return report
+    for s in sources:
+        if s.get("status") == "error":
+            report.errors.append(f"the export records trail {s.get('name')!r} as unreadable, so it was not verified")
+        elif s.get("integrity") == "failed":
+            report.errors.append(f"the export records trail {s.get('name')!r} as FAILED verification")
+    failed = sum(1 for e in entries if e.get("integrity") == "failed")
+    if failed:
+        report.errors.append(f"{failed} entr{'y is' if failed == 1 else 'ies are'} labelled failed")
     note = trailer.get("checkpoint")
     if note is None and public_key is not None:
         report.errors.append("a key was given but the export carries no signed checkpoint (stripped?)")
@@ -256,4 +270,10 @@ def markdown(timeline: Timeline, trailer: dict[str, Any] | None = None) -> str:
         for n, e in enumerate(timeline.events, start=1):
             out.append(f"| {n} | {e.ts} | {e.source} | {e.kind} | {_cell(e.summary)} | "
                        f"{_cell((e.session_id or '')[:12])} | {_cell(e.tool_use_id)} | {e.integrity} |")
-    return "\n".join(out) + "\n"
+    return inert_report("\n".join(out)) + "\n"
+
+
+def inert_report(text: str) -> str:
+    """The report with every control character except newline made inert (defence in depth:
+    every free-text cell is already clipped)."""
+    return "\n".join(inert(line) for line in text.split("\n"))

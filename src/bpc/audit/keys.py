@@ -42,7 +42,10 @@ def raw_public_key(value: str) -> bytes:
     if len(text) < 1024 and "\n" not in text and path.is_file():
         if path.stat().st_size > MAX_KEY_TEXT:
             raise AuditError(f"{text} is too large to be a public key")
-        text = path.read_text(encoding="utf-8").strip()
+        try:
+            text = path.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeDecodeError) as exc:
+            raise AuditError(f"cannot read the key file {text}: {exc}") from None
     if text.startswith("did:key:z"):
         raw = _b58_decode(text[len("did:key:z"):])
         if len(raw) != 34 or raw[:2] != _ED25519_MULTICODEC:

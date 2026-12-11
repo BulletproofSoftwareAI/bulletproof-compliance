@@ -141,13 +141,13 @@ event-router owns the events/v1 schema text; this section is the addition it nee
 - **Header:** the ids, the generation time, whether the export is redacted, the weakest integrity, and every source with its location, status (`ok` / `absent` / `error`), integrity, entries matched and read, and warnings.
 - **Entry:** `n`, `ts`, `source`, `source_seq`, `kind`, `summary`, `ref` (the trail's own id), `integrity`, `session_id`, `tool_use_id`, `attrs`.
 - **Trailer:** `count`, `head`, `merkle_root` (RFC 6962 over the entry hashes) and, with `--sign-key`, a C2SP checkpoint with origin `bp-audit/<build id>`, extensions `time …` and `head …`, and signer name `bp-audit`.
-- `bp-audit verify FILE [--key]` checks the canonical form, the chain, the count, the head, the Merkle root and the checkpoint. Editing, deleting, swapping, truncating or appending a line each fail it (tests below). Given `--key`, an export with no checkpoint fails too, so stripping the signature and re-sealing the lines is caught. Without a key it prints `CONSISTENT`, never `VERIFIED`: anyone can re-seal an edited copy, so an unsigned export proves only that it is self-consistent.
+- `bp-audit verify FILE [--key]` checks the canonical form, the chain, the count, the head, the Merkle root and the checkpoint. Editing, deleting, swapping, truncating or appending a line each fail it (tests below). Given `--key`, an export with no checkpoint fails too, so stripping the signature and re-sealing the lines is caught. Without a key it prints `CONSISTENT`, never `VERIFIED`: anyone can re-seal an edited copy, so an unsigned export proves only that it is self-consistent. An intact export that records a trail as failed or unreadable, or any entry labelled `failed`, also fails `verify`, as `show` did when it wrote it: a CI gate that runs `bp-audit verify` cannot pass a tampered build.
 
-**Markdown report.** A sources table (status, integrity, matched/read, detail), warnings, then the timeline table: number, time, source, kind, what happened, session, tool use and integrity. Free-text cells (prompts, details, warnings) are written as inline code spans, with newlines folded, pipes escaped and backticks replaced, so a pipe, a link, an image or HTML in a prompt cannot break the table, render or fetch anything.
+**Markdown report.** A sources table (status, integrity, matched/read, detail), warnings, then the timeline table: number, time, source, kind, what happened, session, tool use and integrity. Free-text cells (prompts, details, warnings) are written as inline code spans, with newlines folded, pipes escaped and backticks replaced, so a pipe, a link, an image or HTML in a prompt cannot break the table, render or fetch anything. Control characters (C0, DEL, C1) and bidirectional overrides from any trail become U+FFFD, so trail text cannot move the cursor, erase rows or reorder what a reviewer reads in a terminal.
 
 **HTML.** The dashboard renders the same JSONL (§7). A standalone HTML report is a later task; the Markdown already renders in any viewer.
 
-**Redaction.** `--redact` replaces prompts, commands, reasons, claim excerpts and resource ids with their SHA-256, for sharing outside the team. Without it, prompts are clipped to 200 characters and commands to 140.
+**Redaction.** `--redact` replaces prompts, commands, reasons, claim excerpts and resource ids with their SHA-256 and drops file paths (keeping their count), for sharing outside the team. Without it, prompts are clipped to 200 characters and commands to 140.
 
 **SLSA attestation (task T10).** The export is wrapped as an in-toto Statement in a DSSE envelope using compliance's existing `dsse_sign` (`bpc/core/signing.py:441-450`):
 - predicate type `https://bulletproofsoftware.ai/attestations/build-audit/v1`;
@@ -213,6 +213,8 @@ So §2.2's "best" path, anchoring each trail's root in compliance, is the one th
 | compliance has records after its last checkpoint | those entries are `chained`; a warning gives the count |
 | a broker or memory trail with no expected head | verified as far as it goes; a warning says a cut tail cannot be detected |
 | a bp-chain export with elided rows | the rows still verify; a warning gives the count |
+| a line in an unchained trail (kernel file, transcript) is not JSON | skipped; a warning gives the count (the trail is `unverified` either way) |
+| trail content that cannot be encoded (a lone surrogate) | replaced with U+FFFD; never a traceback |
 | a bp-chain key is given but no checkpoint it signed covers any row | `failed` (checkpoints stripped?); exit 1 |
 | a memory proof whose request does not hash to its h1 | `failed`; exit 1, since the tool name, session or build shown would not be the one proven |
 | a compliance bundle leaves out projects in the global log | `failed`; exit 1, since a dropped project could hold this build's records. `--compliance-allow-partial` accepts a bundle scoped on purpose and keeps a warning |
@@ -231,7 +233,7 @@ Services are read only when given.
 ## 9. Prototype (this PR)
 
 - **Code:** `src/bpc/audit/` (`model.py`, `keys.py`, `sources.py`, `chain.py`, `timeline.py`, `cli.py`); entry point `bp-audit`; no new dependency.
-- **Tests:** `tests/audit/`, 65 tests over fixture trails, including the §2.4 vectors and a bp-chain reader suite (`test_chain.py`).
+- **Tests:** `tests/audit/`, 70 tests over fixture trails, including the §2.4 vectors and a bp-chain reader suite (`test_chain.py`).
   - The broker export and memory proofs were made by **those tools' own code**: `fixtures/generate_broker_fixture.py` uses `aab.ledger.Ledger`, and `generate_memory_fixture.mjs` uses memory's `GuardrailProofEngine`. A passing verification is therefore cross-implementation evidence, not self-agreement.
   - The governance and memory SQLite schemas are copied verbatim from their sources.
   - The compliance bundle is written with `bpc hook`'s own `record_for` and the real `Ledger`.
@@ -250,6 +252,7 @@ Services are read only when given.
   - an export whose checkpoint was stripped and lines re-sealed is refused when a key is given;
   - hostile export headers and non-string ids fail cleanly rather than crash;
   - an edited memory request, a project dropped from a bundle, a named trail that is missing and a chain with its checkpoints stripped all exit 1;
+  - a signed export of a failed trail fails `verify`; terminal escapes and bidi overrides never reach stdout; a lone surrogate or a binary key file never gives a traceback;
   - every key format.
 - **Live check:** `bp-audit show <a real session id> --discover --redact` read a real 31,269-line transcript: 3,200 entries for that session, 121 refusals, and the export verified.
 - **Limits:**

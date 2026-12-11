@@ -255,7 +255,7 @@ def test_redact_keeps_hashes_not_text(world, capsys):
     assert rc == EXIT_OK
     text = "\n".join(json.dumps(x) for x in lines) + capsys.readouterr().out
     for secret in ("signup form", "pytest -q", "rm -rf build", "no writes to .env", "tests were not run",
-                   "everything passes", "repo:example/app"):
+                   "everything passes", "repo:example/app", "within grant", "outside grant"):
         assert secret not in text
     prompt = next(x for x in lines if x.get("kind") == "prompt")
     assert prompt["summary"].startswith("sha256:") and len(prompt["attrs"]["sha256"]) == 64
@@ -551,3 +551,63 @@ def test_a_discovered_trail_that_is_gone_is_absent_but_a_named_one_is_an_error(w
     assert main(["show", S1, "--transcript", str(world["transcript"]), "--memory", str(gone)]) == EXIT_FAILED
     assert "| memory | error |" in capsys.readouterr().out
     assert main(["show", S1, "--transcript", str(world["transcript"])]) == EXIT_OK
+
+
+def test_a_signed_export_of_a_failed_trail_does_not_verify(world, tmp_path, capsys):
+    """The export is genuine, but it records that a trail failed: verify must say so, as show did."""
+    lines = world["broker"].read_text().splitlines()
+    lines[3] = lines[3].replace('"decision":"deny"', '"decision":"allow"')
+    tampered = tmp_path / "broker.jsonl"
+    tampered.write_text("\n".join(lines) + "\n")
+    world["broker"] = tampered
+    pem, pub = _key_files(tmp_path)
+    rc, _ = export(world, "--sign-key", str(pem))
+    assert rc == EXIT_FAILED
+    capsys.readouterr()
+    assert main(["verify", str(world["tmp"] / "audit.jsonl"), f"--key={pub}"]) == EXIT_FAILED
+    out = capsys.readouterr().out
+    assert "the export records trail 'authz-broker' as FAILED verification" in out and "labelled failed" in out
+
+
+def test_trail_text_cannot_drive_the_terminal(tmp_path, capsys):
+    entry = {"type": "user", "uuid": "u1", "sessionId": S1, "timestamp": "2026-12-11T06:34:00.000Z",
+             "message": {"role": "user", "content": "hello \x1b[2K\x1b[1A\x1b]0;title\x07 \u202eevil\x9b"}}
+    path = tmp_path / "t.jsonl"
+    path.write_text(json.dumps(entry) + "\n")
+    assert main(["show", S1, "--transcript", str(path)]) == EXIT_OK
+    out = capsys.readouterr().out
+    assert "hello" in out
+    assert not any(c in out for c in ("\x1b", "\x07", "\x9b", "\u202e"))
+
+
+def test_a_lone_surrogate_in_a_trail_never_crashes_the_run(tmp_path, capsys):
+    """A row key that is a lone surrogate cannot be canonical JSON: the row fails its hash,
+    and the run still ends with a report and exit 1, never a traceback."""
+    raw = ('{"v":1,"chain":"x","seq":1,"ts":"2026-12-11T06:34:00.000000Z","build_id":"%s","session_id":"%s",'
+           '"tool_use_id":null,"type":"t","attrs":{"\\ud800":1},"prev_hash":"%s","hash":"%s"}'
+           % (BUILD, S1, "0" * 64, "1" * 64))
+    path = tmp_path / "chain.jsonl"
+    path.write_text(raw + "\n")
+    assert main(["show", S1, "--chain", str(path), "--json"]) == EXIT_FAILED
+    err = capsys.readouterr().err
+    assert "verification FAILED for: x" in err and "cannot build" not in err
+
+
+def test_a_key_file_that_is_not_text_is_a_usage_error(world, tmp_path, capsys):
+    export(world)
+    key = tmp_path / "binkey"
+    key.write_bytes(b"\xff\xfe\x00garbage")
+    assert main(["verify", str(world["tmp"] / "audit.jsonl"), "--key", str(key)]) == EXIT_USAGE
+    assert "cannot read the key file" in capsys.readouterr().err
+    assert main(["show", S1, "--broker", str(world["broker"]), "--broker-key", str(key)]) == EXIT_USAGE
+
+
+def test_lines_that_are_not_json_are_counted_not_hidden(world, tmp_path):
+    kernel = tmp_path / "kernel.jsonl"
+    kernel.write_text(world["kernel"].read_text() + '{"truncated": \n')
+    result = sources.read_kernel(kernel, frozenset({BUILD, S1}))
+    assert "1 line(s) are not JSON objects and were skipped" in result.warnings
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_text(world["transcript"].read_text() + "not json\n")
+    result = sources.read_transcript(transcript, frozenset({S1}))
+    assert "1 line(s) are not JSON objects and were skipped" in result.warnings

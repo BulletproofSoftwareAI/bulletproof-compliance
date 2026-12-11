@@ -202,8 +202,8 @@ def _compliance_event(project: str, seq: int, rec: dict[str, Any], attrs: dict[s
     elif rtype == "agent_action":
         kind = "tool_call"
         bits = [str(attrs.get("tool") or "tool")]
-        if attrs.get("paths"):
-            bits.append(", ".join(str(p) for p in attrs["paths"][:3]))
+        if attrs.get("paths") and isinstance(attrs["paths"], list):
+            bits.append(f"{len(attrs['paths'])} path(s)" if redact else ", ".join(str(p) for p in attrs["paths"][:3]))
         if attrs.get("command_sha256"):
             bits.append(f"command sha256:{str(attrs['command_sha256'])[:16]}")
         summary = " ".join(bits)
@@ -304,12 +304,15 @@ def read_broker(path: Path, ids: Ids, *, public: Ed25519PublicKey | None = None,
             resource = rec.get("resource") if isinstance(rec.get("resource"), dict) else {}
             target = "a resource" if redact else clip(resource.get("id"), 80)
             summary = (f"{decision}: {principal.get('agent_class', 'agent')} {action.get('verb', '')} "
-                       f"{action.get('capability', '')} on {target} ({rec.get('reason') or 'no reason'})")
+                       f"{action.get('capability', '')} on {target} "
+                       f"({_text(rec.get('reason'), redact, 120) or 'no reason'})")
         else:
             ev_kind, summary = "event", f"{kind} record"
         attrs = {k: rec.get(k) for k in ("decision", "reason", "failed_axis", "policy_version", "mode", "surface",
                                          "escalation_id", "pep") if rec.get(k) is not None}
         attrs["agent_class"] = principal.get("agent_class")
+        if redact and isinstance(attrs.get("reason"), str):
+            attrs["reason"] = _text(attrs["reason"], True)
         result.events.append(Event(
             ts=stamp(rec.get("ts")), source="authz-broker", source_seq=i, kind=ev_kind,
             summary=clip(summary, SUMMARY_MAX), ref=str(rec.get("decision_id") or f"seq {i}"),
@@ -440,10 +443,12 @@ def read_kernel(path: Path, ids: Ids, *, redact: bool = False) -> SourceResult:
     if _missing(result, path):
         return result
     stamp = _Stamp(result)
+    skipped = 0
     try:
         for n, rec in _jsonl(path):
             result.scanned += 1
             if not isinstance(rec, dict):
+                skipped += 1
                 continue
             payload = rec.get("payload") if isinstance(rec.get("payload"), dict) else {}
             if not hit(ids, rec.get("audit_session_id"), payload.get("build_id"), payload.get("session_id")):
@@ -466,6 +471,8 @@ def read_kernel(path: Path, ids: Ids, *, redact: bool = False) -> SourceResult:
                 attrs=plain({k: v for k, v in attrs.items() if v is not None})))
     except OSError as exc:
         return _fail(result, f"cannot read: {exc}")
+    if skipped:
+        result.warnings.append(f"{skipped} line(s) are not JSON objects and were skipped")
     stamp.close()
     result.status = "ok"
     return result
@@ -677,6 +684,7 @@ def read_transcript(path: Path, ids: Ids, *, redact: bool = False) -> SourceResu
     if _missing(result, path):
         return result
     stamp = _Stamp(result)
+    skipped = 0
 
     def add(n: int, o: dict[str, Any], kind: str, summary: str, ref: str, tool_use_id: str | None = None,
             attrs: dict[str, Any] | None = None) -> None:
@@ -688,7 +696,10 @@ def read_transcript(path: Path, ids: Ids, *, redact: bool = False) -> SourceResu
     try:
         for n, o in _jsonl(path):
             result.scanned += 1
-            if not isinstance(o, dict) or not hit(ids, o.get("sessionId")):
+            if not isinstance(o, dict):
+                skipped += 1
+                continue
+            if not hit(ids, o.get("sessionId")):
                 continue
             otype, msg = o.get("type"), o.get("message")
             ref = str(o.get("uuid") or f"line {n}")
@@ -737,6 +748,8 @@ def read_transcript(path: Path, ids: Ids, *, redact: bool = False) -> SourceResu
                     add(n, o, "event", "context compacted", ref)
     except OSError as exc:
         return _fail(result, f"cannot read: {exc}")
+    if skipped:
+        result.warnings.append(f"{skipped} line(s) are not JSON objects and were skipped")
     stamp.close()
     result.status = "ok"
     return result

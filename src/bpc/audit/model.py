@@ -138,9 +138,19 @@ def _opt_text(value: Any) -> str | None:
     return None if value is None else clip(value, 200)
 
 
+# Control characters (C0, DEL, C1) and bidirectional overrides: a terminal or viewer would act on
+# them (move the cursor, erase rows, set the title, reorder text), so text from a trail never keeps them.
+_UNSAFE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+
+def inert(text: str) -> str:
+    """`text` with every control character and bidi override replaced by U+FFFD."""
+    return _UNSAFE.sub("\ufffd", text)
+
+
 def clip(value: Any, limit: int = TEXT_MAX) -> str:
     text = safe_text(value)
-    text = " ".join(text.split())  # one line: no newlines or tabs reach a report row
+    text = inert(" ".join(text.split()))  # one line, and nothing a terminal would act on
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
@@ -160,5 +170,5 @@ def plain(value: Any, depth: int = 0) -> Any:
     if isinstance(value, (list, tuple)):
         return [plain(v, depth + 1) for v in list(value)[:50]]
     if isinstance(value, dict):
-        return {str(k): plain(v, depth + 1) for k, v in list(value.items())[:50]}
+        return {safe_text(str(k)): plain(v, depth + 1) for k, v in list(value.items())[:50]}
     return str(value)
