@@ -1,0 +1,53 @@
+{
+ "public_key": "02_khbx9yN_ePodjZiVi-nfLlpYdHgPyHsbN3mvHPJI",
+ "rows": [
+  {
+   "id": "6619b658-b133-40d7-856b-0dfa58d19707",
+   "operation_id": "memory_store-op",
+   "h1": "1c9b7b21cf8acc5f2d18aac625624005ee2315a9ae19c83a0db38690121f73d5",
+   "h2": "042d0bcc9ee1ff42f61872e477c8a395b3fb10ada0ea810b12ce40426d4165e9",
+   "signature": "ZBocTXn0RbTnp0/kkFrYKZs85M7L6GpQw++EQdTD9SxTKe7tjP4BvrkeNJiwZJmPCBVvSSwfgKjCUlvi8qbgBA==",
+   "policy_version": "policy-v1",
+   "operation_request": "{\"tool_name\":\"memory_store\",\"args_hash\":\"abababababababababababababababababababababababababababababababab\",\"session_id\":\"4f1c2a9e-1111-4aaa-8bbb-000000000001\",\"timestamp\":\"2026-12-11T10:00:03.000Z\"}",
+   "hook_log": "{\"pre_hook_ran\":true,\"post_hook_ran\":true,\"policy_checks\":[\"memory_store\"],\"duration_ms\":1}",
+   "policy_decision": "ALLOW",
+   "timestamp": "2026-12-11T06:34:01.291Z",
+   "merkle_batch_id": null,
+   "merkle_leaf_index": null,
+   "rekor_entry_uuid": null,
+   "prev_hash": null
+  },
+  {
+   "id": "ba667631-85c4-4efb-adfe-2eaaf02a413f",
+   "operation_id": "memory_recall-op",
+   "h1": "c9908ff4e24d12bf936fa992e2529389e2e9f5a4fa19c6e4e9695aa3b755c7ae",
+   "h2": "31292ebbf4b55dd0e0f188833b9a718adcb656634905e925de1e95e8b829a1cb",
+   "signature": "W7njpWeuOdhU9z0u8nzuPKUS+9cOGL1/lbcKzKFEttzxdLtHj5ByFm/GNRDNfl1iDXq6anOuZhT/6xR1ifYNAg==",
+   "policy_version": "policy-v1",
+   "operation_request": "{\"tool_name\":\"memory_recall\",\"args_hash\":\"abababababababababababababababababababababababababababababababab\",\"session_id\":\"9a9a9a9a-2222-4ccc-8ddd-000000000009\",\"timestamp\":\"2026-12-11T10:00:04.000Z\"}",
+   "hook_log": "{\"pre_hook_ran\":true,\"post_hook_ran\":true,\"policy_checks\":[\"memory_recall\"],\"duration_ms\":1}",
+   "policy_decision": "ALLOW",
+   "timestamp": "2026-12-11T06:34:01.292Z",
+   "merkle_batch_id": null,
+   "merkle_leaf_index": null,
+   "rekor_entry_uuid": null,
+   "prev_hash": "1b87bd4b4c1edf760588c5b66b80e92ca3ef8ebf61192334bf9f3fe4bcdd1ffc"
+  },
+  {
+   "id": "d805caa2-c45e-4058-87d7-9f016c3f6530",
+   "operation_id": "memory_forget-op",
+   "h1": "493e43e0caaef5c789248f8e43c3b72de355c75b60435ba47778e2328203afdf",
+   "h2": "8689b7b29c27445fe240158d09b0e65bda80aff1fdca2a63446e1adae013fe6b",
+   "signature": "kKJIFilHd0+PPQlLJjgVAWe0lrcl1Y5dhh8MFz7RuR89Mb4Qnrn+59M2Wz0y5h/bMRiqh3PWLKHvc5dqZ/pkDA==",
+   "policy_version": "policy-v1",
+   "operation_request": "{\"tool_name\":\"memory_forget\",\"args_hash\":\"abababababababababababababababababababababababababababababababab\",\"session_id\":\"4f1c2a9e-1111-4aaa-8bbb-000000000001\",\"timestamp\":\"2026-12-11T10:00:07.000Z\"}",
+   "hook_log": "{\"pre_hook_ran\":true,\"post_hook_ran\":true,\"policy_checks\":[\"memory_forget\"],\"duration_ms\":1}",
+   "policy_decision": "DENY",
+   "timestamp": "2026-12-11T06:34:01.292Z",
+   "merkle_batch_id": null,
+   "merkle_leaf_index": null,
+   "rekor_entry_uuid": null,
+   "prev_hash": "1d80fdb028ae6685822257ed56ac3965533db598231df6e019992068ad5a5d30"
+  }
+ ]
+}

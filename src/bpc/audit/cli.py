@@ -1,0 +1,214 @@
+"""bp-audit: the command line.
+
+    bp-audit show ID [--session SID ...] [sources] [--discover] [--jsonl OUT] [--markdown OUT]
+                     [--sign-key PEM] [--redact] [--json]
+    bp-audit verify EXPORT.jsonl [--key PUBLIC_KEY]
+
+`show` prints the Markdown report (or, with --json, the JSONL export) to stdout and
+writes the files asked for. Exit codes: 0 every source that was read verified or keeps
+no chain; 1 a source's chain or signatures failed, or `verify` found a problem; 2 a
+usage or input error; 3 nothing matched the ids.
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import os
+import sys
+from pathlib import Path
+
+from ..core.signing import FileSigner, KeyringError
+from . import chain, sources
+from .keys import public_key, raw_public_key
+from .model import AuditError, SourceResult, check_id
+from .timeline import Timeline, markdown, merge, verify_export
+
+EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_EMPTY = 0, 1, 2, 3
+
+# (option, source name) in the order sources are listed in a report.
+_SOURCE_OPTIONS = (
+    ("compliance", "compliance"), ("broker", "authz-broker"), ("governance", "governance"),
+    ("validation_gate", "validation-gate"), ("kernel", "conductor-kernel"), ("event_router", "event-router"),
+    ("memory", "memory"), ("chain", "bp-chain"), ("transcript", "claude-code"),
+)
+
+
+def _claude_dir() -> Path:
+    v = os.environ.get("CLAUDE_CONFIG_DIR")
+    return Path(v).expanduser() if v else Path.home() / ".claude"
+
+
+def discover(ids: list[str]) -> dict[str, list[Path]]:
+    """Where each tool keeps its trail by default on this machine, for the trails that have
+    a fixed default. Services (compliance, broker, kernel's file sink, event router) are
+    configured per install, so they are only read when given."""
+    found: dict[str, list[Path]] = {}
+    claude = _claude_dir()
+    gov = os.environ.get("GOVERNANCE_AUDIT_DB")
+    if gov:
+        found["governance"] = [Path(gov)]
+    elif os.environ.get("GOVERNANCE_DATA_DIR"):
+        found["governance"] = [Path(os.environ["GOVERNANCE_DATA_DIR"]) / "audit.db"]
+    else:
+        candidates = [Path(p) for p in sorted(glob.glob(str(claude / "plugins" / "data" / "governance-*" / "audit.db")))]
+        candidates.append(claude / "governance" / "audit.db")
+        found["governance"] = [p for p in candidates if p.exists()][:1] or [candidates[-1]]
+    if os.environ.get("VALIDATION_GATE_VERDICT_DIR"):
+        found["validation_gate"] = [Path(os.environ["VALIDATION_GATE_VERDICT_DIR"]).expanduser()]
+    else:
+        state = os.environ.get("VALIDATION_GATE_STATE_DIR")
+        found["validation_gate"] = [(Path(state).expanduser() if state else claude / "validation-gate") / "completion"]
+    if os.environ.get("PROOF_DB_PATH"):
+        found["memory"] = [Path(os.environ["PROOF_DB_PATH"])]
+    elif os.environ.get("PROOF_STATE_DIR"):
+        found["memory"] = [Path(os.environ["PROOF_STATE_DIR"]) / "guardrail-proofs.db"]
+    transcripts: list[Path] = []
+    for i in ids:
+        transcripts += [Path(p) for p in sorted(glob.glob(str(claude / "projects" / "*" / f"{glob.escape(i)}.jsonl")))]
+    found["transcript"] = transcripts
+    return found
+
+
+def _read(option: str, path: Path, ids: frozenset[str], args: argparse.Namespace) -> SourceResult:
+    redact = args.redact
+    if option == "compliance":
+        anchor = raw_public_key(args.compliance_anchor) if args.compliance_anchor else None
+        return sources.read_compliance(path, ids, anchor=anchor, redact=redact)
+    if option == "broker":
+        return sources.read_broker(path, ids, public=public_key(args.broker_key) if args.broker_key else None,
+                                   redact=redact)
+    if option == "chain":
+        return chain.read_chain(path, ids, public=public_key(args.chain_key) if args.chain_key else None,
+                                redact=redact)
+    if option == "memory":
+        return sources.read_memory(path, ids, public=public_key(args.memory_key) if args.memory_key else None,
+                                   redact=redact)
+    reader = {"governance": sources.read_governance, "validation_gate": sources.read_validation_gate,
+              "kernel": sources.read_kernel, "event_router": sources.read_event_router,
+              "transcript": sources.read_transcript}[option]
+    return reader(path, ids, redact=redact)
+
+
+def cmd_show(args: argparse.Namespace) -> int:
+    try:
+        ids = [check_id(args.id, "build id")] + [check_id(s, "session id") for s in args.session]
+        id_set = frozenset(ids)
+        given: dict[str, list[Path]] = {opt: [Path(p) for p in getattr(args, opt)] for opt, _ in _SOURCE_OPTIONS}
+        if args.discover:
+            for opt, paths in discover(ids).items():
+                if not given[opt]:
+                    given[opt] = paths
+        results: list[SourceResult] = []
+        for opt, name in _SOURCE_OPTIONS:
+            if not given[opt]:
+                results.append(SourceResult(name, None, status="absent", detail="not given" + (
+                    "" if args.discover or opt not in ("governance", "validation_gate", "transcript")
+                    else " (--discover looks in the default place)")))
+                continue
+            for path in given[opt]:
+                try:
+                    results.append(_read(opt, path, id_set, args))
+                except AuditError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - one unreadable trail never hides the others
+                    results.append(SourceResult(name, str(path), status="error",
+                                                detail=f"could not be read: {type(exc).__name__}: {exc}"))
+        signer = FileSigner.load(args.sign_key) if args.sign_key else None
+    except (AuditError, KeyringError, OSError) as exc:
+        print(f"bp-audit: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+
+    timeline = Timeline(ids=ids, sources=results, events=merge(results), redacted=args.redact)
+    lines = timeline.lines(signer)
+    data = timeline.jsonl(signer) if (args.jsonl or args.json) else b""
+    report = markdown(timeline, lines[-1])
+    try:
+        if args.jsonl:
+            Path(args.jsonl).write_bytes(data)
+        if args.markdown:
+            Path(args.markdown).write_text(report, encoding="utf-8")
+    except OSError as exc:
+        print(f"bp-audit: cannot write the export: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    if args.json:
+        sys.stdout.buffer.write(data)
+        sys.stdout.flush()
+    else:
+        sys.stdout.write(report)
+    if timeline.failed_sources:
+        print(f"bp-audit: verification FAILED for: {', '.join(timeline.failed_sources)}", file=sys.stderr)
+        return EXIT_FAILED
+    if not timeline.events:
+        print(f"bp-audit: no entries matched {', '.join(ids)}", file=sys.stderr)
+        return EXIT_EMPTY
+    return EXIT_OK
+
+
+def cmd_verify(args: argparse.Namespace) -> int:
+    try:
+        key = raw_public_key(args.key) if args.key else None
+    except AuditError as exc:
+        print(f"bp-audit: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    report = verify_export(Path(args.export), key)
+    for e in report.errors:
+        print(f"ERROR   {e}")
+    for n in report.notes:
+        print(f"NOTE    {n}")
+    signed = {True: "signed checkpoint verified", False: "signature not checked", None: "not signed"}[report.signed]
+    print(f"{'VERIFIED' if report.ok else 'FAILED'}: {report.count} entries; {signed}; {len(report.errors)} errors")
+    return EXIT_OK if report.ok else EXIT_FAILED
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="bp-audit", description="one ordered, verifiable timeline of a build, from every audit trail present")
+    sub = parser.add_subparsers(dest="command", required=True)
+    s = sub.add_parser("show", help="merge the trails for one build into a timeline")
+    s.add_argument("id", help="the build id: a conductor run's audit_session_id, a Claude Code session id, "
+                              "or the build_id the tools stamped")
+    s.add_argument("--session", action="append", default=[], metavar="SID",
+                   help="also include this Claude Code session (repeatable)")
+    s.add_argument("--compliance", action="append", default=[], metavar="BUNDLE",
+                   help="a bpc auditor bundle, directory or .tar (bpcd export)")
+    s.add_argument("--compliance-anchor", metavar="KEY", help="the ledger's pinned anchor public key, or a file")
+    s.add_argument("--broker", action="append", default=[], metavar="JSONL", help="an `aab export` file")
+    s.add_argument("--broker-key", metavar="KEY", help="the broker node's did:key (or a PEM file)")
+    s.add_argument("--governance", action="append", default=[], metavar="DB", help="governance audit.db")
+    s.add_argument("--validation-gate", dest="validation_gate", action="append", default=[], metavar="DIR",
+                   help="the completion gate's verdict directory")
+    s.add_argument("--kernel", action="append", default=[], metavar="JSONL",
+                   help="the conductor kernel's audit file (file transport)")
+    s.add_argument("--event-router", dest="event_router", action="append", default=[], metavar="FILE",
+                   help="GET /events?correlation_id=ID output, or rows as JSON lines")
+    s.add_argument("--memory", action="append", default=[], metavar="DB", help="memory's guardrail-proofs.db")
+    s.add_argument("--memory-key", metavar="PEM", help="memory's ed25519-public.pem")
+    s.add_argument("--chain", action="append", default=[], metavar="JSONL",
+                   help="a bp-chain v1 export (rows, then checkpoints) from any tool")
+    s.add_argument("--chain-key", metavar="KEY", help="public key that signs the chains' checkpoints")
+    s.add_argument("--transcript", action="append", default=[], metavar="JSONL",
+                   help="a Claude Code session transcript")
+    s.add_argument("--discover", action="store_true",
+                   help="also read governance, the validation gate, memory and transcripts from their default places")
+    s.add_argument("--redact", action="store_true", help="replace prompts, commands and reasons with their SHA-256")
+    s.add_argument("--jsonl", metavar="OUT", help="write the hash-chained JSONL export here")
+    s.add_argument("--markdown", metavar="OUT", help="write the Markdown report here")
+    s.add_argument("--sign-key", metavar="PEM",
+                   help="Ed25519 private key (PKCS#8 PEM, mode 0600) to sign the export's checkpoint")
+    s.add_argument("--json", action="store_true", help="print the JSONL export instead of the report")
+    s.set_defaults(func=cmd_show)
+    v = sub.add_parser("verify", help="check an export's chain, Merkle root and signed checkpoint")
+    v.add_argument("export", help="a bp-audit JSONL export")
+    v.add_argument("--key", help="the signer's public key (base64url, did:key or PEM), or a file holding it")
+    v.set_defaults(func=cmd_verify)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())

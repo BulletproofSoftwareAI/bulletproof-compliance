@@ -1,0 +1,382 @@
+"""bp-audit end to end: one build's timeline from every trail, tamper detection, degrade, export."""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+from pathlib import Path
+
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from bpc.audit import sources
+from bpc.audit.cli import EXIT_EMPTY, EXIT_FAILED, EXIT_OK, EXIT_USAGE, main
+from bpc.audit.keys import public_key
+from bpc.audit.model import AuditError, Event, normalize_ts
+from bpc.audit.timeline import Timeline, merge, verify_export
+from bpc.core.signing import b64url
+
+from .conftest import BUILD, OTHER, S1, _transcript, all_sources_args
+
+# (source, kind) of every step of S1's build, in the order it happened.
+EXPECTED = [
+    ("claude-code", "prompt"),
+    ("compliance", "session"),
+    ("governance", "decision"),
+    ("claude-code", "tool_call"),
+    ("event-router", "tool_call"),
+    ("claude-code", "tool_result"),
+    ("compliance", "tool_call"),
+    ("claude-code", "message"),
+    ("memory", "decision"),
+    ("memory", "refusal"),
+    ("authz-broker", "decision"),
+    ("authz-broker", "refusal"),
+    ("conductor-kernel", "refusal"),
+    ("governance", "refusal"),
+    ("claude-code", "tool_call"),
+    ("claude-code", "refusal"),
+    ("validation-gate", "refusal"),
+    ("claude-code", "refusal"),
+    ("conductor-kernel", "phase"),
+    ("compliance", "session_end"),
+]
+
+
+def show(w, *extra: str, ids=(BUILD, "--session", S1)) -> int:
+    return main(["show", *ids, *all_sources_args(w), *extra])
+
+
+def export(w, *extra: str) -> tuple[int, list[dict]]:
+    out = w["tmp"] / "audit.jsonl"
+    rc = show(w, "--jsonl", str(out), *extra)
+    return rc, [json.loads(line) for line in out.read_text().splitlines()]
+
+
+# ── the timeline ─────────────────────────────────────────────────────────────
+
+
+def test_every_step_of_the_build_in_order(world, capsys):
+    rc, lines = export(world)
+    assert rc == EXIT_OK
+    events = [ln for ln in lines if ln["_type"] == "event"]
+    assert [(e["source"], e["kind"]) for e in events] == EXPECTED
+    assert [e["ts"] for e in events] == sorted(e["ts"] for e in events)
+    assert all(OTHER not in json.dumps(e) for e in events), "another session's entries leaked in"
+    integrity = {e["source"]: e["integrity"] for e in events}
+    assert integrity == {"compliance": "verified", "authz-broker": "verified", "memory": "verified",
+                         "governance": "unverified", "validation-gate": "unverified", "conductor-kernel": "unverified",
+                         "event-router": "unverified", "claude-code": "unverified"}
+    # the same tool call, seen by the transcript and by the ledger, shares its tool_use_id
+    assert {e["source"] for e in events if e["tool_use_id"] == "toolu_01"} == {"claude-code", "compliance"}
+    report = capsys.readouterr().out
+    assert "| 20 | 2026-12-11T06:34:04.000000Z | compliance | session_end |" in report
+
+
+def test_every_trail_is_named_in_the_header(world):
+    _, lines = export(world)
+    header = lines[0]
+    assert header["format"] == "bp-audit.v1" and header["ids"] == [BUILD, S1]
+    assert {s["name"]: (s["status"], s["matched"]) for s in header["sources"]} == {
+        "compliance": ("ok", 3), "authz-broker": ("ok", 2), "governance": ("ok", 2), "validation-gate": ("ok", 1),
+        "conductor-kernel": ("ok", 2), "event-router": ("ok", 1), "memory": ("ok", 2), "bp-chain": ("absent", 0), "claude-code": ("ok", 7)}
+    assert header["integrity"] == "unverified"
+
+
+def test_merge_breaks_ties_by_kind_then_source():
+    def ev(source, kind, seq):
+        return Event(ts="2026-12-11T00:00:00.000000Z", source=source, source_seq=seq, kind=kind, summary="",
+                     ref="r", integrity="unverified")
+    r = sources.SourceResult("x", status="ok", events=[ev("b", "tool_result", 1), ev("a", "tool_call", 2),
+                                                       ev("c", "prompt", 3), ev("a", "refusal", 1)])
+    assert [e.kind for e in merge([r])] == ["prompt", "refusal", "tool_call", "tool_result"]
+
+
+@pytest.mark.parametrize("raw, want", [
+    ("2026-12-11T06:34:01.291Z", "2026-12-11T06:34:01.291000Z"),
+    ("2026-12-11T08:34:01.291+02:00", "2026-12-11T06:34:01.291000Z"),
+    ("2026-12-11T06:34:01.123456789Z", "2026-12-11T06:34:01.123456Z"),
+    ("20261211T063402Z", "2026-12-11T06:34:02.000000Z"),
+    ("2026-12-11T06:34:01", None),  # no zone: refused, never guessed
+    ("yesterday", None),
+    (None, None),
+])
+def test_timestamps_from_every_tool(raw, want):
+    assert normalize_ts(raw) == want
+
+
+def test_an_entry_without_a_time_keeps_its_place(world, tmp_path):
+    path = world["transcript"]
+    lines = path.read_text().splitlines()
+    broken = json.loads(lines[2])
+    broken["timestamp"] = "not a time"
+    lines[2] = json.dumps(broken)
+    path.write_text("\n".join(lines) + "\n")
+    result = sources.read_transcript(path, frozenset({S1}))
+    assert [e.ts for e in result.events][1:3] == ["2026-12-11T06:34:00.600000Z"] * 2
+    assert any("no usable time" in w for w in result.warnings)
+
+
+# ── tamper detection in the trails ───────────────────────────────────────────
+
+
+def test_an_edited_broker_decision_fails(world, tmp_path):
+    lines = world["broker"].read_text().splitlines()
+    rec = json.loads(lines[3])
+    rec["decision"] = "allow"  # turn the refusal into an approval
+    lines[3] = json.dumps(rec, sort_keys=True, separators=(",", ":"))
+    tampered = tmp_path / "broker.jsonl"
+    tampered.write_text("\n".join(lines) + "\n")
+    world["broker"] = tampered
+    assert show(world) == EXIT_FAILED
+    result = sources.read_broker(tampered, frozenset({BUILD}), public=public_key(world["broker_key"]))
+    assert result.integrity == "failed" and "seq 4: bad signature" in result.detail
+    assert all(e.integrity == "failed" for e in result.events)
+
+
+def test_a_deleted_broker_record_fails_even_without_the_key(world, tmp_path):
+    lines = world["broker"].read_text().splitlines()
+    tampered = tmp_path / "broker.jsonl"
+    tampered.write_text("\n".join(lines[:1] + lines[2:]) + "\n")
+    result = sources.read_broker(tampered, frozenset({BUILD}))
+    assert result.integrity == "failed" and "sequence gap" in result.detail
+
+
+def test_broker_without_its_key_is_only_chained(world):
+    result = sources.read_broker(world["broker"], frozenset({BUILD}))
+    assert result.integrity == "chained" and {e.integrity for e in result.events} == {"chained"}
+
+
+def test_an_edited_memory_proof_fails(world):
+    con = sqlite3.connect(world["memory"])
+    con.execute("UPDATE guardrail_proofs SET policy_decision = 'ALLOW' WHERE policy_decision = 'DENY'")
+    con.commit()
+    con.close()
+    assert show(world) == EXIT_FAILED
+    result = sources.read_memory(world["memory"], frozenset({S1}))
+    assert result.integrity == "failed" and "h2 does not match" in result.detail
+
+
+def test_a_memory_proof_signed_by_another_key_fails(world):
+    other = Ed25519PrivateKey.generate().public_key()
+    result = sources.read_memory(world["memory"], frozenset({S1}), public=other)
+    assert result.integrity == "failed" and "bad signature" in result.detail
+
+
+def test_an_edited_ledger_record_fails(world):
+    records = world["compliance"] / "records" / "app.jsonl"
+    text = records.read_text()
+    assert '"tool":"Bash"' in text
+    records.write_text(text.replace('"tool":"Bash"', '"tool":"Read"', 1))
+    assert show(world) == EXIT_FAILED
+    result = sources.read_compliance(world["compliance"], frozenset({S1}))
+    assert result.integrity == "failed" and "hash_mismatch" in result.detail
+
+
+def test_an_unpinned_ledger_anchor_is_only_chained(world):
+    result = sources.read_compliance(world["compliance"], frozenset({S1}))
+    assert result.integrity == "chained" and {e.integrity for e in result.events} == {"chained"}
+
+
+def test_a_wrong_ledger_anchor_fails(world):
+    wrong = Ed25519PrivateKey.generate().public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    result = sources.read_compliance(world["compliance"], frozenset({S1}), anchor=wrong)
+    assert result.integrity == "failed" and "anchor_mismatch" in result.detail
+
+
+# ── degrade: whatever is installed is enough ─────────────────────────────────
+
+
+def test_only_a_transcript(world, capsys):
+    rc = main(["show", S1, "--transcript", str(world["transcript"])])
+    assert rc == EXIT_OK
+    report = capsys.readouterr().out
+    assert "| compliance | absent | - | 0 / 0 | not given |" in report
+    assert "| claude-code | ok | unverified | 7 / 8 |" in report
+
+
+def test_missing_and_broken_trails_do_not_hide_the_others(world, tmp_path, capsys):
+    (tmp_path / "junk.db").write_bytes(b"this is not a database at all, not even close" * 20)
+    rc = main(["show", S1, "--transcript", str(world["transcript"]), "--governance", str(tmp_path / "junk.db"),
+               "--broker", str(tmp_path / "nope.jsonl")])
+    assert rc == EXIT_OK
+    report = capsys.readouterr().out
+    assert "| governance | error | - | 0 / 0 | cannot read:" in report
+    assert "| authz-broker | absent | - | 0 / 0 | not found |" in report
+    assert "| claude-code | ok | unverified | 7 / 8 |" in report
+
+
+def test_discover_reads_the_default_places(world, tmp_path, monkeypatch, capsys):
+    claude = tmp_path / "claude-home"
+    (claude / "projects" / "-work-app").mkdir(parents=True)
+    _transcript(claude / "projects" / "-work-app" / f"{S1}.jsonl")
+    (claude / "plugins" / "data" / "governance-bulletproof").mkdir(parents=True)
+    os.replace(world["governance"], claude / "plugins" / "data" / "governance-bulletproof" / "audit.db")
+    (claude / "validation-gate").mkdir()
+    os.replace(world["validation_gate"], claude / "validation-gate" / "completion")
+    for var in ("GOVERNANCE_AUDIT_DB", "GOVERNANCE_DATA_DIR", "VALIDATION_GATE_VERDICT_DIR",
+                "VALIDATION_GATE_STATE_DIR", "PROOF_DB_PATH", "PROOF_STATE_DIR"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude))
+    assert main(["show", S1, "--discover"]) == EXIT_OK
+    report = capsys.readouterr().out
+    assert "| governance | ok | unverified | 2 / 3 |" in report
+    assert "| validation-gate | ok | unverified | 1 / 2 |" in report
+    assert "| claude-code | ok | unverified | 7 / 8 |" in report
+
+
+def test_reading_never_writes_to_a_trail(world):
+    paths = [world["governance"], world["memory"], world["transcript"], world["broker"]]
+    before = {p: p.read_bytes() for p in paths}
+    listing = sorted(os.listdir(world["tmp"]))
+    assert show(world) == EXIT_OK
+    assert {p: p.read_bytes() for p in paths} == before
+    assert sorted(os.listdir(world["tmp"])) == listing  # no -journal, -wal or -shm left behind
+
+
+def test_no_match_and_bad_ids(world, capsys):
+    assert main(["show", "no-such-build", "--transcript", str(world["transcript"])]) == EXIT_EMPTY
+    assert main(["show", "bad id; rm -rf /", "--transcript", str(world["transcript"])]) == EXIT_USAGE
+    assert main(["show", S1, "--broker", str(world["broker"]), "--broker-key", "did:key:zNotAKey"]) == EXIT_USAGE
+
+
+# ── redaction ────────────────────────────────────────────────────────────────
+
+
+def test_redact_keeps_hashes_not_text(world, capsys):
+    rc, lines = export(world, "--redact")
+    assert rc == EXIT_OK
+    text = "\n".join(json.dumps(x) for x in lines) + capsys.readouterr().out
+    for secret in ("signup form", "pytest -q", "rm -rf build", "no writes to .env", "tests were not run",
+                   "everything passes", "repo:example/app"):
+        assert secret not in text
+    prompt = next(x for x in lines if x.get("kind") == "prompt")
+    assert prompt["summary"].startswith("sha256:") and len(prompt["attrs"]["sha256"]) == 64
+    assert lines[0]["redacted"] is True
+
+
+# ── the export ───────────────────────────────────────────────────────────────
+
+
+def _key_files(tmp: Path) -> tuple[Path, str]:
+    key = Ed25519PrivateKey.generate()
+    pem = tmp / "signer.pem"
+    pem.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                      serialization.NoEncryption()))
+    pem.chmod(0o600)
+    return pem, b64url(key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw))
+
+
+def test_export_verifies(world):
+    rc, _ = export(world)
+    assert rc == EXIT_OK
+    report = verify_export(world["tmp"] / "audit.jsonl")
+    assert report.ok and report.count == 20 and report.signed is None
+
+
+def test_signed_export_verifies_with_the_key_and_not_with_another(world, tmp_path, capsys):
+    pem, pub = _key_files(tmp_path)
+    rc, lines = export(world, "--sign-key", str(pem))
+    assert rc == EXIT_OK and lines[-1]["checkpoint"].startswith(f"bp-audit/{BUILD}\n20\n")
+    path = world["tmp"] / "audit.jsonl"
+    assert main(["verify", str(path), f"--key={pub}"]) == EXIT_OK
+    assert "VERIFIED: 20 entries; signed checkpoint verified" in capsys.readouterr().out
+    (tmp_path / "other").mkdir()
+    _, other = _key_files(tmp_path / "other")
+    assert main(["verify", str(path), f"--key={other}"]) == EXIT_FAILED
+    assert main(["verify", str(path)]) == EXIT_OK
+    assert "signature not checked" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("attack", ["edit", "delete", "swap", "truncate", "append"])
+def test_any_change_to_an_export_is_caught(world, attack):
+    export(world)
+    path = world["tmp"] / "audit.jsonl"
+    lines = path.read_bytes().split(b"\n")[:-1]
+    if attack == "edit":
+        edited = lines[5].replace(b'"integrity":"unverified"', b'"integrity":"verified"')
+        assert edited != lines[5]
+        lines[5] = edited
+    elif attack == "delete":
+        del lines[10]
+    elif attack == "swap":
+        lines[3], lines[4] = lines[4], lines[3]
+    elif attack == "truncate":
+        lines = lines[:-2]
+    else:
+        lines.insert(-1, lines[-2])
+    path.write_bytes(b"\n".join(lines) + b"\n")
+    assert not verify_export(path).ok
+
+
+def test_a_resealed_edit_still_breaks_the_chain(world):
+    """Recomputing an edited line's own hash is not enough: the next line names the old one."""
+    from bpc.audit.timeline import line_hash
+    from bpc.core.canonical import canonical_bytes
+
+    export(world)
+    path = world["tmp"] / "audit.jsonl"
+    lines = [json.loads(x) for x in path.read_text().splitlines()]
+    lines[5]["summary"] = "nothing happened here"
+    lines[5]["hash"] = line_hash({k: v for k, v in lines[5].items() if k != "hash"})
+    path.write_bytes(b"".join(canonical_bytes(x) + b"\n" for x in lines))
+    report = verify_export(path)
+    assert any("line 7: prev_hash" in e for e in report.errors)
+
+
+def test_markdown_cells_cannot_break_the_table():
+    ev = Event(ts="2026-12-11T00:00:00.000000Z", source="claude-code", source_seq=1, kind="prompt",
+               summary="a | b <script>x</script>\nnext", ref="r", integrity="unverified")
+    from bpc.audit.timeline import markdown
+    text = markdown(Timeline(ids=["x"], sources=[], events=[ev]))
+    row = text.splitlines()[-1]
+    assert "a \\| b &lt;script&gt;x&lt;/script&gt; next" in row and "<script>" not in text
+
+
+def test_keys_in_every_format(world, tmp_path):
+    raw = public_key(world["broker_key"])
+    assert public_key(world["memory_key"])
+    pem = tmp_path / "pub.pem"
+    pem.write_bytes(raw.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
+    assert public_key(str(pem)).public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw) == \
+        raw.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    with pytest.raises(AuditError):
+        public_key("not a key")
+
+
+def test_event_router_rows_as_json_lines(world, tmp_path):
+    rows = json.loads(world["event_router"].read_text())["events"]
+    path = tmp_path / "events.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    result = sources.read_event_router(path, frozenset({S1}))
+    assert result.status == "ok" and [e.summary for e in result.events] == ["Bash dispatch"]
+
+
+def test_the_person_declining_a_tool_is_a_refusal(tmp_path):
+    entry = {"type": "user", "uuid": "u1", "sessionId": S1, "timestamp": "2026-12-11T06:34:00.000Z",
+             "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_09", "is_error": True,
+                         "content": "The user doesn't want to proceed with this tool use. The tool use was rejected."}]}}
+    path = tmp_path / "t.jsonl"
+    path.write_text(json.dumps(entry) + "\n")
+    [event] = sources.read_transcript(path, frozenset({S1})).events
+    assert (event.kind, event.tool_use_id, event.attrs) == ("refusal", "toolu_09", {"by": "person"})
+
+
+def test_ledger_records_without_client_time_are_flagged(tmp_path):
+    from bpc.client.hooks import record_for
+    from bpc.core.bundle import export_bundle
+    from bpc.core.ledger import Ledger
+    from bpc.core.signing import generate_signer
+
+    signer = generate_signer()
+    lg = Ledger(tmp_path / "l.sqlite", tmp_path / "blobs", signer=signer, origin="bpc.test/acme")
+    body = record_for("session-start", {"session_id": S1, "cwd": str(tmp_path)})
+    lg.append("app", type=body["type"], actor_kind="agent", assurance="declared",
+              idempotency_key=body["idempotency_key"], attrs=body["attrs"])
+    bundle = export_bundle(lg, tmp_path / "bundle")
+    result = sources.read_compliance(bundle, frozenset({S1}), anchor=signer.public_key)
+    assert result.integrity == "verified" and len(result.events) == 1
+    assert any("no client_ts" in w for w in result.warnings)
