@@ -50,7 +50,7 @@ def show(w, *extra: str, ids=(BUILD, "--session", S1)) -> int:
 
 
 def export(w, *extra: str) -> tuple[int, list[dict]]:
-    out = w["tmp"] / "audit.jsonl"
+    out = w["out"] / "audit.jsonl"
     rc = show(w, "--jsonl", str(out), *extra)
     return rc, [json.loads(line) for line in out.read_text().splitlines()]
 
@@ -277,7 +277,7 @@ def _key_files(tmp: Path) -> tuple[Path, str]:
 def test_export_verifies(world):
     rc, _ = export(world)
     assert rc == EXIT_OK
-    report = verify_export(world["tmp"] / "audit.jsonl")
+    report = verify_export(world["out"] / "audit.jsonl")
     assert report.ok and report.count == 20 and report.signed is None
 
 
@@ -285,7 +285,7 @@ def test_signed_export_verifies_with_the_key_and_not_with_another(world, tmp_pat
     pem, pub = _key_files(tmp_path)
     rc, lines = export(world, "--sign-key", str(pem))
     assert rc == EXIT_OK and lines[-1]["checkpoint"].startswith(f"bp-audit/{BUILD}\n20\n")
-    path = world["tmp"] / "audit.jsonl"
+    path = world["out"] / "audit.jsonl"
     assert main(["verify", str(path), f"--key={pub}"]) == EXIT_OK
     assert "VERIFIED: 20 entries; signed checkpoint verified" in capsys.readouterr().out
     (tmp_path / "other").mkdir()
@@ -299,7 +299,7 @@ def test_signed_export_verifies_with_the_key_and_not_with_another(world, tmp_pat
 @pytest.mark.parametrize("attack", ["edit", "delete", "swap", "truncate", "append"])
 def test_any_change_to_an_export_is_caught(world, attack):
     export(world)
-    path = world["tmp"] / "audit.jsonl"
+    path = world["out"] / "audit.jsonl"
     lines = path.read_bytes().split(b"\n")[:-1]
     if attack == "edit":
         edited = lines[5].replace(b'"integrity":"unverified"', b'"integrity":"verified"')
@@ -323,7 +323,7 @@ def test_a_resealed_edit_still_breaks_the_chain(world):
     from bpc.core.canonical import canonical_bytes
 
     export(world)
-    path = world["tmp"] / "audit.jsonl"
+    path = world["out"] / "audit.jsonl"
     lines = [json.loads(x) for x in path.read_text().splitlines()]
     lines[5]["summary"] = "nothing happened here"
     lines[5]["hash"] = line_hash({k: v for k, v in lines[5].items() if k != "hash"})
@@ -564,7 +564,7 @@ def test_a_signed_export_of_a_failed_trail_does_not_verify(world, tmp_path, caps
     rc, _ = export(world, "--sign-key", str(pem))
     assert rc == EXIT_FAILED
     capsys.readouterr()
-    assert main(["verify", str(world["tmp"] / "audit.jsonl"), f"--key={pub}"]) == EXIT_FAILED
+    assert main(["verify", str(world["out"] / "audit.jsonl"), f"--key={pub}"]) == EXIT_FAILED
     out = capsys.readouterr().out
     assert "the export records trail 'authz-broker' as FAILED verification" in out and "labelled failed" in out
 
@@ -597,7 +597,7 @@ def test_a_key_file_that_is_not_text_is_a_usage_error(world, tmp_path, capsys):
     export(world)
     key = tmp_path / "binkey"
     key.write_bytes(b"\xff\xfe\x00garbage")
-    assert main(["verify", str(world["tmp"] / "audit.jsonl"), "--key", str(key)]) == EXIT_USAGE
+    assert main(["verify", str(world["out"] / "audit.jsonl"), "--key", str(key)]) == EXIT_USAGE
     assert "cannot read the key file" in capsys.readouterr().err
     assert main(["show", S1, "--broker", str(world["broker"]), "--broker-key", str(key)]) == EXIT_USAGE
 
@@ -618,7 +618,7 @@ def test_verify_output_cannot_drive_the_terminal(world, capsys):
     from bpc.audit.timeline import line_hash
     from bpc.core.canonical import canonical_bytes
     export(world)
-    path = world["tmp"] / "audit.jsonl"
+    path = world["out"] / "audit.jsonl"
     lines = [json.loads(x) for x in path.read_text().splitlines()]
     trailer = {k: v for k, v in lines[-1].items() if k != "hash"}
     trailer["count"] = "\x1b]0;title\x07\x1b[2J\u202e"
@@ -703,7 +703,7 @@ def test_an_output_that_is_a_trail_is_refused(world, capsys):
     before = world["transcript"].read_bytes()
     rc = main(["show", S1, "--transcript", str(world["transcript"]), "--jsonl", str(world["transcript"])])
     assert rc == EXIT_USAGE and world["transcript"].read_bytes() == before
-    assert "refusing to write it" in capsys.readouterr().err
+    assert "write the export elsewhere" in capsys.readouterr().err
 
 
 def test_a_field_boundary_moved_inside_a_memory_proof_fails(world):
@@ -766,7 +766,7 @@ def test_a_public_key_this_build_cannot_load_is_a_usage_error(world, tmp_path, m
         keys.raw_public_key(str(key))
     export(world)
     capsys.readouterr()
-    assert main(["verify", str(world["tmp"] / "audit.jsonl"), "--key", str(key)]) == EXIT_USAGE
+    assert main(["verify", str(world["out"] / "audit.jsonl"), "--key", str(key)]) == EXIT_USAGE
     assert "not a usable PEM public key" in capsys.readouterr().err
 
 
@@ -783,7 +783,7 @@ def test_a_symlink_loop_is_an_error_not_a_traceback(world, tmp_path, capsys):
     (tmp_path / "loop1").symlink_to(tmp_path / "loop2")
     (tmp_path / "loop2").symlink_to(tmp_path / "loop1")
     rc = main(["show", S1, "--transcript", str(world["transcript"]), "--kernel", str(tmp_path / "loop1"),
-               "--jsonl", str(tmp_path / "out.jsonl")])
+               "--jsonl", str(world["out"] / "out.jsonl")])
     assert rc == EXIT_FAILED
     assert "| conductor-kernel | error |" in capsys.readouterr().out
 
@@ -794,7 +794,8 @@ def test_a_lone_surrogate_id_never_crashes_the_report(tmp_path, capsys):
            '"input":{"command":"ls"}}]}}' % S1)
     path = tmp_path / "t.jsonl"
     path.write_text(raw + "\n")
-    assert main(["show", S1, "--transcript", str(path), "--markdown", str(tmp_path / "r.md")]) == EXIT_OK
+    (tmp_path / "r").mkdir()
+    assert main(["show", S1, "--transcript", str(path), "--markdown", str(tmp_path / "r" / "r.md")]) == EXIT_OK
     assert "Bash" in capsys.readouterr().out
 
 
@@ -823,7 +824,7 @@ def test_no_link_lets_an_output_land_in_a_trail(world, tmp_path, how):
     gate, gov = world["validation_gate"], world["governance"]
     verdict = sorted(gate.iterdir())[0]
     before = {p.name: p.read_bytes() for p in gate.iterdir()}
-    out = tmp_path / "out" / "report.md"
+    out = tmp_path / "o" / "report.md"
     out.parent.mkdir()
     if how == "dangling-symlink":
         out.symlink_to(gate / "injected.json")
@@ -840,3 +841,15 @@ def test_no_link_lets_an_output_land_in_a_trail(world, tmp_path, how):
     assert rc == EXIT_USAGE
     assert {p.name: p.read_bytes() for p in gate.iterdir()} == before
     assert not Path(str(gov) + "-journal").exists()
+
+
+@pytest.mark.parametrize("name", ["audit.db-wal", "AUDIT.DB-WAL", "café.db-journal", "anything.md"])
+def test_nothing_is_written_beside_a_trail_named_through_a_link(world, tmp_path, name):
+    """The trail is named through a symlink in another directory; the side files live next to the
+    real database. No name in that real directory is accepted, whatever its case or Unicode form."""
+    linkdir = tmp_path / "a"
+    linkdir.mkdir()
+    (linkdir / "link.db").symlink_to(world["governance"])
+    out = world["governance"].parent / name
+    rc = main(["show", S1, "--governance", str(linkdir / "link.db"), "--jsonl", str(out)])
+    assert rc == EXIT_USAGE and not out.exists()

@@ -216,14 +216,14 @@ bpc witness https://compliance.acme.com --origin compliance.acme.com/acme --anch
 `bp-audit show <build-or-session-id>` merges every audit trail it is given (or finds, with
 `--discover`) into one timeline of prompts, tool calls, decisions and refusals, and labels each
 entry `verified`, `chained`, `unverified` or `failed` after checking that trail's hash chain and
-signatures. It never writes to a trail. `--jsonl` writes a hash-chained export (with
-`--sign-key`, closed by a signed checkpoint) that `bp-audit verify` checks offline; `--markdown`
-writes the report; `--redact` keeps hashes instead of text. `--compliance-witness`,
-`--broker-head`, `--memory-head` and `--chain-head` also catch entries cut from the end of those
-trails. Without `--key`, `bp-audit verify` reports an export as `CONSISTENT`, not `VERIFIED`,
-since an unsigned export can be re-sealed by anyone. `show` exits 0 when every trail given was
-read and verified, 1 when a trail fails verification or cannot be read, 2 on a usage error and 3
-when nothing matches.
+signatures. It never writes to a trail, and refuses to write an export into a directory that
+holds one. `--jsonl` writes a hash-chained export (with `--sign-key`, closed by a signed
+checkpoint) that `bp-audit verify` checks offline; `--markdown` writes the report; `--redact`
+keeps hashes instead of text. `--compliance-witness`, `--broker-head`, `--memory-head` and
+`--chain-head` also catch entries cut from the end of those trails. Without `--key`, `bp-audit
+verify` reports an export as `CONSISTENT`, not `VERIFIED`, since an unsigned export can be
+re-sealed by anyone. `show` exits 0 when every trail given was read and verified, 1 when a trail
+fails verification or cannot be read, 2 on a usage error and 3 when nothing matches.
 
 ```bash
 bp-audit show <session-id> --discover --compliance bundle/ --compliance-anchor <key> --jsonl build.jsonl

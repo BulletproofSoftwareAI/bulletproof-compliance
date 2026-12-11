@@ -195,12 +195,20 @@ def _memory(path: Path) -> tuple[Path, str]:
     return path, data["public_key"]
 
 
+def _out_dir(tmp: Path) -> Path:
+    """Exports go beside, never among, the trails: bp-audit refuses a trail directory."""
+    out = tmp / "out"
+    out.mkdir()
+    return out
+
+
 @pytest.fixture
 def world(tmp_path):
     signer = generate_signer()
     memory_db, memory_key = _memory(tmp_path / "proofs.db")
     return {
         "tmp": tmp_path,
+        "out": _out_dir(tmp_path),
         "compliance": _compliance(tmp_path, signer),
         "compliance_anchor": b64url(signer.public_key),
         "broker": FIXTURES / "broker_export.jsonl",

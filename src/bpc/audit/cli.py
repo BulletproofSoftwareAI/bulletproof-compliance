@@ -91,27 +91,38 @@ def _identity(path: Path) -> tuple[int, int] | None:
     return st.st_dev, st.st_ino
 
 
+def _real(path: Path) -> Path | None:
+    try:
+        return Path(os.path.realpath(path))
+    except (OSError, RuntimeError):
+        return None
+
+
 def _refuse_outputs_on_trails(outputs: list[Path], trails: list[Path]) -> None:
-    """An output must not be, or sit inside, a trail being read. Checked by file identity on
-    the output's real directory, so another spelling, case, symlinked directory or `..`
-    cannot slip past. The output itself must not be a symlink, nor an existing file with
-    other hard links (either could be a trail); `_write` also opens it with O_NOFOLLOW.
-    A trail database's SQLite side files (-wal, -shm, -journal) belong to the trail."""
-    side_paths = [Path(str(t) + suffix) for t in trails for suffix in ("-wal", "-shm", "-journal")]
-    trail_ids = {i for i in map(_identity, [*trails, *side_paths]) if i is not None}
-    names = {(_identity(p.parent), p.name.casefold()) for p in [*trails, *side_paths]}
+    """An output never goes into a directory that holds a trail, or inside a trail directory.
+
+    Compared by directory identity, as typed and as resolved, so no spelling, case, Unicode
+    form, `..` or link reaches a trail or the side files a database keeps beside it (-wal,
+    -shm, -journal: they live next to the real file, whatever path named it). The output
+    itself must not be a symlink or an existing file with other hard links; `_write` also
+    opens it with O_NOFOLLOW."""
+    guarded: set[tuple[int, int]] = set()  # directories no output may be written into
+    inside: set[tuple[int, int]] = set()   # trail directories no output may be under
+    for trail in trails:
+        for form in {trail, _real(trail) or trail}:
+            if form.is_dir():
+                inside.add(_identity(form) or (-1, -1))
+            for d in (form.parent, _real(form.parent)):
+                if d is not None and (i := _identity(d)) is not None:
+                    guarded.add(i)
     for out in outputs:
-        refuse = AuditError(f"{out} is, or is inside, a trail being read: refusing to write it")
         if out.is_symlink():
             raise AuditError(f"{out} is a symbolic link: refusing to write through it")
-        try:
-            real_dir = Path(os.path.realpath(out.parent if str(out.parent) else "."))
-        except (OSError, RuntimeError) as exc:
-            raise AuditError(f"cannot resolve the directory of {out}: {exc}") from None
-        if any(_identity(d) in trail_ids for d in (real_dir, *real_dir.parents)):
-            raise refuse
-        if (_identity(real_dir), out.name.casefold()) in names:
-            raise refuse
+        real_dir = _real(out.parent if str(out.parent) else Path("."))
+        if real_dir is None:
+            raise AuditError(f"cannot resolve the directory of {out}")
+        if _identity(real_dir) in guarded or any(_identity(d) in inside for d in (real_dir, *real_dir.parents)):
+            raise AuditError(f"{out} is in a directory that holds a trail being read: write the export elsewhere")
         target = real_dir / out.name
         try:
             st = target.stat()
@@ -119,8 +130,6 @@ def _refuse_outputs_on_trails(outputs: list[Path], trails: list[Path]) -> None:
             continue
         except (OSError, RuntimeError) as exc:
             raise AuditError(f"cannot check {out}: {exc}") from None
-        if (st.st_dev, st.st_ino) in trail_ids:
-            raise refuse
         if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
             raise AuditError(f"{out} is not a plain file with a single link: refusing to overwrite it")
 
