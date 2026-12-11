@@ -5,6 +5,17 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 
 ## Unreleased
 
+### Added
+
+- **`bp-audit`: one ordered, verifiable timeline per build** (`src/bpc/audit/`). Reads whatever
+  audit trails exist for one build or Claude Code session (an auditor bundle, an authz-broker
+  ledger export, governance's audit.db, the validation gate's verdicts, the conductor kernel's
+  audit file, the event router's routing log, memory's guardrail proofs, bp-chain v1 exports and
+  the session transcript), verifies every hash chain and signature it can, merges them by time
+  and exports hash-chained JSONL (optionally closed by a signed C2SP checkpoint) and a Markdown
+  report. Read-only, no new dependency. Design and the bp-chain v1 trail format:
+  `docs/design/2026-12-11-per-build-audit-view-design.md`.
+
 ### Changes
 
 - **The compose files pull the 0.1.0 image from the organisation's namespace**:

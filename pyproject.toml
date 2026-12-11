@@ -51,6 +51,7 @@ e2e = [
 bpc = "bpc.cli:main"
 bpc-hook = "bpc.client.hookmain:main"
 bpcd = "bpc.server.cli:main"
+bp-audit = "bpc.audit.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
