@@ -117,8 +117,20 @@ class ExportReport:
 
 
 def verify_export(path: Path, public_key: bytes | None = None) -> ExportReport:
-    """Check an export's chain, Merkle root and (with the key) its signed checkpoint."""
+    """Check an export's chain, Merkle root and (with the key) its signed checkpoint.
+
+    Given a key, the export must carry a checkpoint that key signed: an export whose
+    checkpoint was stripped (and lines re-sealed) is refused, never passed as unsigned.
+    Never raises: any malformed input is an error in the report."""
     report = ExportReport()
+    try:
+        _verify_export(path, public_key, report)
+    except Exception as exc:  # noqa: BLE001 - fail closed on anything unforeseen
+        report.errors.append(f"malformed export: {type(exc).__name__}: {exc}")
+    return report
+
+
+def _verify_export(path: Path, public_key: bytes | None, report: ExportReport) -> ExportReport:
     try:
         if path.stat().st_size > MAX_EXPORT:
             report.errors.append(f"export is larger than {MAX_EXPORT} bytes")
@@ -148,6 +160,13 @@ def verify_export(path: Path, public_key: bytes | None = None) -> ExportReport:
     if lines[0].get("format") != FORMAT:
         report.errors.append(f"unsupported format {lines[0].get('format')!r}")
         return report
+    ids = lines[0].get("ids")
+    if not (isinstance(ids, list) and ids and all(isinstance(i, str) for i in ids)):
+        report.errors.append("the header's ids must be a non-empty list of strings")
+        return report
+    if not all(isinstance(line.get("hash"), str) for line in lines):
+        report.errors.append("every line must carry its hash")
+        return report
     prev: str | None = None
     for i, line in enumerate(lines, start=1):
         body = {k: v for k, v in line.items() if k != "hash"}
@@ -174,13 +193,14 @@ def verify_export(path: Path, public_key: bytes | None = None) -> ExportReport:
     if trailer.get("merkle_root") != root:
         report.errors.append("trailer merkle_root does not match the entries")
     note = trailer.get("checkpoint")
-    if note is None:
+    if note is None and public_key is not None:
+        report.errors.append("a key was given but the export carries no signed checkpoint (stripped?)")
+    elif note is None:
         report.notes.append("not signed: no checkpoint in the trailer")
     elif public_key is None:
         report.signed = False
         report.notes.append("signed checkpoint present but not checked: pass the signer's public key")
     else:
-        ids = lines[0].get("ids") or [""]
         ring = Keyring()
         ring.add_anchor(public_key, not_before=EPOCH)
         try:
@@ -201,13 +221,17 @@ def verify_export(path: Path, public_key: bytes | None = None) -> ExportReport:
 
 
 def _cell(value: Any) -> str:
-    text = "" if value is None else str(value)
-    text = " ".join(text.split())
-    return text.replace("\\", "\\\\").replace("|", "\\|").replace("<", "&lt;").replace(">", "&gt;").replace("`", "'")
+    """Free text as one inline code span: links, images, emphasis and HTML in it do not render.
+    A backtick becomes ' (it would end the span); a pipe is escaped, which GFM tables honour
+    inside code spans too."""
+    text = " ".join(("" if value is None else str(value)).split())
+    if not text:
+        return ""
+    return "`" + text.replace("`", "'").replace("|", "\\|") + "`"
 
 
 def markdown(timeline: Timeline, trailer: dict[str, Any] | None = None) -> str:
-    out = [f"# Build audit: {_cell(', '.join(timeline.ids))}", "",
+    out = [f"# Build audit: {', '.join(timeline.ids)}", "",
            f"- Generated: {timeline.generated_at}",
            f"- Entries: {len(timeline.events)}",
            f"- Weakest integrity: {timeline.integrity if timeline.events else 'none (no entries)'}"]
@@ -218,11 +242,11 @@ def markdown(timeline: Timeline, trailer: dict[str, Any] | None = None) -> str:
                    f"{'signed checkpoint included' if trailer.get('checkpoint') else 'not signed'}")
     out += ["", "## Sources", "", "| Source | Status | Integrity | Matched / read | Detail |", "|---|---|---|---|---|"]
     for s in timeline.sources:
-        out.append(f"| {_cell(s.name)} | {s.status} | {s.integrity if s.status == 'ok' else '-'} | "
+        out.append(f"| {s.name} | {s.status} | {s.integrity if s.status == 'ok' else '-'} | "
                    f"{len(s.events)} / {s.scanned} | {_cell(s.detail)} |")
     warnings = [(s.name, w) for s in timeline.sources for w in s.warnings]
     if warnings:
-        out += ["", "## Warnings", ""] + [f"- {_cell(name)}: {_cell(w)}" for name, w in warnings]
+        out += ["", "## Warnings", ""] + [f"- {name}: {_cell(w)}" for name, w in warnings]
     out += ["", "## Timeline", ""]
     if not timeline.events:
         out.append("No entries matched.")
@@ -230,6 +254,6 @@ def markdown(timeline: Timeline, trailer: dict[str, Any] | None = None) -> str:
         out += ["| # | Time (UTC) | Source | Kind | What | Session | Tool use | Integrity |",
                 "|---|---|---|---|---|---|---|---|"]
         for n, e in enumerate(timeline.events, start=1):
-            out.append(f"| {n} | {e.ts} | {_cell(e.source)} | {e.kind} | {_cell(e.summary)} | "
+            out.append(f"| {n} | {e.ts} | {e.source} | {e.kind} | {_cell(e.summary)} | "
                        f"{_cell((e.session_id or '')[:12])} | {_cell(e.tool_use_id)} | {e.integrity} |")
     return "\n".join(out) + "\n"

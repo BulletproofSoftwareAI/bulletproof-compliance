@@ -62,7 +62,7 @@ Each trail ships `<tool> audit verify` and `<tool> audit export --build <id>`. `
 - and it reports the rows after the last checkpoint as *unanchored* (a warning on a live trail, an error on an export). This mirrors `bpc/core/verify.py:308-347` and `:421-523`.
 
 `export` writes **one JSONL file for one chain**: the rows in `seq` order, then the checkpoint lines (`{"kind":"chain",…}`).
-- **Scoped export:** a row that belongs to another build may be *elided* to `{"seq":n,"prev_hash":…,"hash":…,"elided":true}`. Its link and Merkle leaf still count, so the chain and the signed root stay checkable without revealing that build's content.
+- **Scoped export:** a row that belongs to another build may be *elided* to `{"seq":n,"prev_hash":…,"hash":…,"elided":true}`. Its link and Merkle leaf still count, so the chain and the signed root stay checkable without revealing that build's content. An elided row cannot prove it was *not* part of this build, so the reader warns with the count and a full export settles it.
 - **The reader is already built:** `bp-audit show <id> --chain FILE [--chain-key KEY]` (`src/bpc/audit/chain.py`). A tool can test its export against it today. Optional row fields it uses are `kind` (one of the timeline kinds in §4), `summary`, `outcome` and `attrs`.
 
 ### 2.4 Test vectors (computed with `bpc.core`, 2026-12-11)
@@ -86,6 +86,8 @@ Merkle root over the two rows: `34cecccf43b3f3da7aec8657402808ed9c6eb32c4b407b66
 - **memory:** `h1 = SHA-256(policy_version:JSON(request))`, `h2 = SHA-256(h1:hook_log:decision:ts)`, `prev_hash = SHA-256(previous h2)`, an Ed25519 signature over h2, then Merkle batches and optional Rekor (`packages/mcp-server/src/guardrail-proofs.ts:339-391,540-580`).
 
 bp-audit verifies all three in their own formats. None of them needs to move to bp-chain.
+
+**Truncation.** A chain alone cannot show that entries were cut from its end. compliance's signed checkpoints cover that; for the other two, pass the expected head: `--broker-head sha256:…` (the head `aab verify-ledger` reports) and `--memory-head <h2>` (the newest proof's h2, or the last proof under a Merkle batch root). Without one, the source carries a warning that a cut tail cannot be detected.
 
 ## 3. The build id, and how every tool stamps it
 
@@ -139,9 +141,9 @@ event-router owns the events/v1 schema text; this section is the addition it nee
 - **Header:** the ids, the generation time, whether the export is redacted, the weakest integrity, and every source with its location, status (`ok` / `absent` / `error`), integrity, entries matched and read, and warnings.
 - **Entry:** `n`, `ts`, `source`, `source_seq`, `kind`, `summary`, `ref` (the trail's own id), `integrity`, `session_id`, `tool_use_id`, `attrs`.
 - **Trailer:** `count`, `head`, `merkle_root` (RFC 6962 over the entry hashes) and, with `--sign-key`, a C2SP checkpoint with origin `bp-audit/<build id>`, extensions `time …` and `head …`, and signer name `bp-audit`.
-- `bp-audit verify FILE [--key]` checks the canonical form, the chain, the count, the head, the Merkle root and the checkpoint. Editing, deleting, swapping, truncating or appending a line each fail it (tests below).
+- `bp-audit verify FILE [--key]` checks the canonical form, the chain, the count, the head, the Merkle root and the checkpoint. Editing, deleting, swapping, truncating or appending a line each fail it (tests below). Given `--key`, an export with no checkpoint fails too, so stripping the signature and re-sealing the lines is caught.
 
-**Markdown report.** A sources table (status, integrity, matched/read, detail), warnings, then the timeline table: number, time, source, kind, what happened, session, tool use and integrity. Every cell is escaped, so a pipe, a newline or HTML in a prompt cannot break the table or inject markup.
+**Markdown report.** A sources table (status, integrity, matched/read, detail), warnings, then the timeline table: number, time, source, kind, what happened, session, tool use and integrity. Free-text cells (prompts, details, warnings) are written as inline code spans, with newlines folded, pipes escaped and backticks replaced, so a pipe, a link, an image or HTML in a prompt cannot break the table, render or fetch anything.
 
 **HTML.** The dashboard renders the same JSONL (§7). A standalone HTML report is a later task; the Markdown already renders in any viewer.
 
@@ -204,10 +206,12 @@ So §2.2's "best" path, anchoring each trail's root in compliance, is the one th
 | Situation | Behaviour |
 |---|---|
 | a tool is not installed or not given | listed as `absent` ("not given" or "not found"), not an error; the view is built from the rest |
-| a trail exists but cannot be read (corrupt database, bad JSON) | `error` with the reason; the others still show; exit code unaffected |
+| a trail was given (or discovered) but cannot be read (corrupt database, bad JSON) | `error` with the reason; the others still show; exit 1, because a trail that cannot be read cannot be verified |
 | a trail's chain or signature fails | its entries are labelled `failed`; exit code 1 |
 | a trail has a chain but no key was given | `chained`, not `verified`; the detail says which key to pass |
 | compliance has records after its last checkpoint | those entries are `chained`; a warning gives the count |
+| a broker or memory trail with no expected head | verified as far as it goes; a warning says a cut tail cannot be detected |
+| a bp-chain export with elided rows | the rows still verify; a warning gives the count |
 | nothing matches | exit 3 with "no entries matched" |
 | a bad id or key | exit 2 before anything is read |
 | only Claude Code is present | the transcript alone gives prompts, tool calls, results and hook refusals, all labelled `unverified` |
@@ -223,7 +227,7 @@ Services are read only when given.
 ## 9. Prototype (this PR)
 
 - **Code:** `src/bpc/audit/` (`model.py`, `keys.py`, `sources.py`, `chain.py`, `timeline.py`, `cli.py`); entry point `bp-audit`; no new dependency.
-- **Tests:** `tests/audit/`, 51 tests over fixture trails, including the §2.4 vectors and a bp-chain reader suite (`test_chain.py`).
+- **Tests:** `tests/audit/`, 61 tests over fixture trails, including the §2.4 vectors and a bp-chain reader suite (`test_chain.py`).
   - The broker export and memory proofs were made by **those tools' own code**: `fixtures/generate_broker_fixture.py` uses `aab.ledger.Ledger`, and `generate_memory_fixture.mjs` uses memory's `GuardrailProofEngine`. A passing verification is therefore cross-implementation evidence, not self-agreement.
   - The governance and memory SQLite schemas are copied verbatim from their sources.
   - The compliance bundle is written with `bpc hook`'s own `record_for` and the real `Ledger`.
@@ -237,7 +241,10 @@ Services are read only when given.
   - redaction;
   - export verification, including edit, delete, swap, truncate, append and a resealed edit;
   - signed checkpoints;
-  - Markdown escaping;
+  - Markdown escaping, including links and images kept inert in code spans;
+  - head checks that catch entries cut from the end of the broker and memory trails;
+  - an export whose checkpoint was stripped and lines re-sealed is refused when a key is given;
+  - hostile export headers and non-string ids fail cleanly rather than crash;
   - every key format.
 - **Live check:** `bp-audit show <a real session id> --discover --redact` read a real 31,269-line transcript: 3,200 entries for that session, 121 refusals, and the export verified.
 - **Limits:**

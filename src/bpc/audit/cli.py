@@ -5,9 +5,10 @@
     bp-audit verify EXPORT.jsonl [--key PUBLIC_KEY]
 
 `show` prints the Markdown report (or, with --json, the JSONL export) to stdout and
-writes the files asked for. Exit codes: 0 every source that was read verified or keeps
-no chain; 1 a source's chain or signatures failed, or `verify` found a problem; 2 a
-usage or input error; 3 nothing matched the ids.
+writes the files asked for. Exit codes: 0 every trail given was read and verified (or
+keeps no chain); 1 a trail's chain or signatures failed, a trail given could not be
+read, or `verify` found a problem; 2 a usage or input error; 3 nothing matched the ids.
+A trail that is simply not installed (absent) never fails the run.
 """
 
 from __future__ import annotations
@@ -77,13 +78,13 @@ def _read(option: str, path: Path, ids: frozenset[str], args: argparse.Namespace
         return sources.read_compliance(path, ids, anchor=anchor, redact=redact)
     if option == "broker":
         return sources.read_broker(path, ids, public=public_key(args.broker_key) if args.broker_key else None,
-                                   redact=redact)
+                                   head=args.broker_head, redact=redact)
     if option == "chain":
         return chain.read_chain(path, ids, public=public_key(args.chain_key) if args.chain_key else None,
                                 redact=redact)
     if option == "memory":
         return sources.read_memory(path, ids, public=public_key(args.memory_key) if args.memory_key else None,
-                                   redact=redact)
+                                   head=args.memory_head, redact=redact)
     reader = {"governance": sources.read_governance, "validation_gate": sources.read_validation_gate,
               "kernel": sources.read_kernel, "event_router": sources.read_event_router,
               "transcript": sources.read_transcript}[option]
@@ -139,6 +140,10 @@ def cmd_show(args: argparse.Namespace) -> int:
     if timeline.failed_sources:
         print(f"bp-audit: verification FAILED for: {', '.join(timeline.failed_sources)}", file=sys.stderr)
         return EXIT_FAILED
+    unreadable = [f"{s.name} ({s.location})" for s in results if s.status == "error"]
+    if unreadable:
+        print(f"bp-audit: could not read, so could not verify: {', '.join(unreadable)}", file=sys.stderr)
+        return EXIT_FAILED
     if not timeline.events:
         print(f"bp-audit: no entries matched {', '.join(ids)}", file=sys.stderr)
         return EXIT_EMPTY
@@ -175,6 +180,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--compliance-anchor", metavar="KEY", help="the ledger's pinned anchor public key, or a file")
     s.add_argument("--broker", action="append", default=[], metavar="JSONL", help="an `aab export` file")
     s.add_argument("--broker-key", metavar="KEY", help="the broker node's did:key (or a PEM file)")
+    s.add_argument("--broker-head", metavar="HASH",
+                   help="the ledger head (sha256:...) the export must end at, from aab verify-ledger")
     s.add_argument("--governance", action="append", default=[], metavar="DB", help="governance audit.db")
     s.add_argument("--validation-gate", dest="validation_gate", action="append", default=[], metavar="DIR",
                    help="the completion gate's verdict directory")
@@ -184,6 +191,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="GET /events?correlation_id=ID output, or rows as JSON lines")
     s.add_argument("--memory", action="append", default=[], metavar="DB", help="memory's guardrail-proofs.db")
     s.add_argument("--memory-key", metavar="PEM", help="memory's ed25519-public.pem")
+    s.add_argument("--memory-head", metavar="H2", help="the newest proof's h2 the database must end at")
     s.add_argument("--chain", action="append", default=[], metavar="JSONL",
                    help="a bp-chain v1 export (rows, then checkpoints) from any tool")
     s.add_argument("--chain-key", metavar="KEY", help="public key that signs the chains' checkpoints")

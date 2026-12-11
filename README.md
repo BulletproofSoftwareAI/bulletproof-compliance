@@ -218,7 +218,10 @@ bpc witness https://compliance.acme.com --origin compliance.acme.com/acme --anch
 entry `verified`, `chained`, `unverified` or `failed` after checking that trail's hash chain and
 signatures. It never writes to a trail. `--jsonl` writes a hash-chained export (with
 `--sign-key`, closed by a signed checkpoint) that `bp-audit verify` checks offline; `--markdown`
-writes the report; `--redact` keeps hashes instead of text.
+writes the report; `--redact` keeps hashes instead of text. `--broker-head` and `--memory-head`
+also catch entries cut from the end of those trails. It exits 0 when every trail given was read
+and verified, 1 when a trail fails verification or cannot be read, 2 on a usage error and 3 when
+nothing matches.
 
 ```bash
 bp-audit show <session-id> --discover --compliance bundle/ --compliance-anchor <key> --jsonl build.jsonl

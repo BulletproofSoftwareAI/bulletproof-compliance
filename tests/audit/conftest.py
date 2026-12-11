@@ -93,7 +93,10 @@ def _compliance(tmp: Path, signer) -> Path:
                            "tool_input": {"file_path": str(tmp / "secret.txt")}}, T + "01.100000Z")
     hook("stop", {"session_id": S1}, T + "04.000000Z")
     lg.checkpoint()
-    return export_bundle(lg, tmp / "bundle")
+    try:
+        return export_bundle(lg, tmp / "bundle")
+    finally:
+        lg.close()  # so its -wal/-shm files are gone before any test lists the directory
 
 
 def _governance(path: Path) -> Path:

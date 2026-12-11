@@ -23,7 +23,7 @@ from ..core.merkle import leaf_hash, root_hash
 from ..core.note import Checkpoint, NoteError, open_checkpoint, parse_checkpoint_body
 from ..core.signing import Keyring
 from .model import KINDS, SUMMARY_MAX, Event, SourceResult, clip, plain
-from .sources import _KERNEL_REFUSALS, Ids, _fail, _governance_kind, _jsonl, _missing, _Stamp
+from .sources import _KERNEL_REFUSALS, Ids, _fail, _governance_kind, _jsonl, _missing, _Stamp, hit
 
 DOMAIN = b"bp.chain.v1\x00"
 GENESIS = "0" * 64
@@ -142,9 +142,13 @@ def read_chain(path: Path, ids: Ids, *, public: Ed25519PublicKey | None = None, 
         result.integrity = "chained"
         result.detail = "hash chain intact; " + ("no signed checkpoint covers it" if public is not None else
                                                  f"{len(checkpoints)} checkpoint(s), signatures not checked (no key)")
+    elided = sum(1 for r in rows if r.get("elided"))
+    if elided and not bad:
+        result.warnings.append(f"{elided} row(s) are elided: their links and Merkle leaves check out, but a scoped "
+                               "export cannot show that none of them belonged to this build; audit a full export")
     stamp = _Stamp(result)
     for i, row in enumerate(rows, start=1):
-        if row.get("elided") or not ({row.get("build_id"), row.get("session_id")} & ids):
+        if row.get("elided") or not hit(ids, row.get("build_id"), row.get("session_id")):
             continue
         rtype = str(row.get("type") or "")
         summary = row.get("summary") if isinstance(row.get("summary"), str) and not redact else None

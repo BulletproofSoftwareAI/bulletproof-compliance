@@ -34,6 +34,11 @@ MAX_LINE = 16 * 1024 * 1024       # one JSONL line
 Ids = frozenset[str]
 
 
+def hit(ids: Ids, *values: Any) -> bool:
+    """True when any value is a string in ids. Non-strings (a list, an object) never match and never raise."""
+    return any(isinstance(v, str) and v in ids for v in values)
+
+
 # ── shared helpers ───────────────────────────────────────────────────────────
 
 
@@ -158,7 +163,7 @@ def read_compliance(path: Path, ids: Ids, *, anchor: bytes | None = None, redact
                 continue
             session = attrs.get("session_id") if isinstance(attrs.get("session_id"), str) else None
             build = attrs.get("build_id") if isinstance(attrs.get("build_id"), str) else None
-            if not ({session, build} & ids):
+            if not hit(ids, session, build):
                 continue
             if rec.get("client_ts") is None:
                 server_time_only += 1
@@ -235,11 +240,12 @@ def _broker_signature_ok(public: Ed25519PublicKey, record: dict[str, Any]) -> bo
     return True
 
 
-def read_broker(path: Path, ids: Ids, *, public: Ed25519PublicKey | None = None,
+def read_broker(path: Path, ids: Ids, *, public: Ed25519PublicKey | None = None, head: str | None = None,
                 redact: bool = False) -> SourceResult:
     """`aab export` JSON lines. The whole chain is checked (seq, prev_hash and, with the
     node key, every Ed25519 signature), then records are matched on context.build_id or
-    principal.agent_instance."""
+    principal.agent_instance. A chain alone cannot show that records were cut from its
+    end: pass `head` (the ledger head `aab verify-ledger` reports) to check that too."""
     result = SourceResult("authz-broker", str(path))
     if _missing(result, path):
         return result
@@ -267,6 +273,11 @@ def read_broker(path: Path, ids: Ids, *, public: Ed25519PublicKey | None = None,
             bad = f"seq {i}: not canonically encodable ({exc})"
         if bad:
             break
+    if not bad and head is not None and prev != head:
+        bad = f"the end: the export's head is {prev}, not the expected {head} (records cut from the end?)"
+    if not bad and head is None:
+        result.warnings.append("records cut from the end of the export cannot be detected without the ledger head "
+                               "(--broker-head)")
     if bad:
         result.integrity, result.detail = "failed", f"chain broken at {bad}"
     elif public is None:
@@ -279,7 +290,7 @@ def read_broker(path: Path, ids: Ids, *, public: Ed25519PublicKey | None = None,
         principal = rec.get("principal") if isinstance(rec.get("principal"), dict) else {}
         build = context.get("build_id")
         instance = principal.get("agent_instance")
-        if not ({build, instance} & ids):
+        if not hit(ids, build, instance):
             continue
         kind = str(rec.get("kind", ""))
         decision = rec.get("decision")
@@ -392,7 +403,7 @@ def read_validation_gate(path: Path, ids: Ids, *, redact: bool = False) -> Sourc
         except (OSError, ValueError, RecursionError):
             result.warnings.append(f"{f.name} skipped: not readable JSON")
             continue
-        if not isinstance(data, dict) or data.get("session_id") not in ids:
+        if not isinstance(data, dict) or not hit(ids, data.get("session_id")):
             continue
         verdict = data.get("verdict") if isinstance(data.get("verdict"), dict) else {}
         v = str(verdict.get("verdict") or "UNPARSEABLE")
@@ -431,7 +442,7 @@ def read_kernel(path: Path, ids: Ids, *, redact: bool = False) -> SourceResult:
             if not isinstance(rec, dict):
                 continue
             payload = rec.get("payload") if isinstance(rec.get("payload"), dict) else {}
-            if not ({rec.get("audit_session_id"), payload.get("build_id"), payload.get("session_id")} & ids):
+            if not hit(ids, rec.get("audit_session_id"), payload.get("build_id"), payload.get("session_id")):
                 continue
             etype = str(rec.get("event_type") or "")
             kind = ("refusal" if etype in _KERNEL_REFUSALS else "decision" if etype in _KERNEL_DECISIONS
@@ -497,7 +508,7 @@ def read_event_router(path: Path, ids: Ids, *, redact: bool = False) -> SourceRe
             except (ValueError, RecursionError):
                 payload = {}
         payload = payload if isinstance(payload, dict) else {}
-        if not ({r.get("correlation_id"), payload.get("build_id"), payload.get("session_id")} & ids):
+        if not hit(ids, r.get("correlation_id"), payload.get("build_id"), payload.get("session_id")):
             continue
         category, etype = str(r.get("category") or ""), str(r.get("type") or "")
         kind = _ROUTER_KINDS.get((category, etype), "event")
@@ -526,14 +537,15 @@ def read_event_router(path: Path, ids: Ids, *, redact: bool = False) -> SourceRe
 # ── bulletproof-memory: guardrail proofs ─────────────────────────────────────
 
 
-def read_memory(path: Path, ids: Ids, *, public: Ed25519PublicKey | None = None,
+def read_memory(path: Path, ids: Ids, *, public: Ed25519PublicKey | None = None, head: str | None = None,
                 redact: bool = False) -> SourceResult:
     """memory's guardrail-proofs.db (packages/mcp-server/src/guardrail-proofs.ts), read-only.
 
     The chain is checked over every proof, as the engine builds it (postProof):
     h2 = sha256(h1:hook_log:decision:timestamp), prev_hash = sha256(previous h2), and,
     with the public key, the Ed25519 signature over h2's bytes. Proofs are matched on
-    operation_request.build_id or .session_id."""
+    operation_request.build_id or .session_id. Pass `head` (the newest proof's h2, or a
+    Merkle batch root's last proof) to detect proofs cut from the end."""
     result = SourceResult("memory", str(path))
     if _missing(result, path):
         return result
@@ -560,13 +572,18 @@ def read_memory(path: Path, ids: Ids, *, public: Ed25519PublicKey | None = None,
         elif public is not None:
             try:
                 public.verify(base64.b64decode(r["signature"], validate=True), bytes.fromhex(r["h2"]))
-            except (binascii.Error, ValueError, InvalidSignature):
+            except (binascii.Error, ValueError, TypeError, InvalidSignature):
                 bad = f"proof {i} ({r['id']}): bad signature"
         if bad:
             break
         if hashlib.sha256(f"{r['policy_version']}:{r['operation_request']}".encode("utf-8")).hexdigest() != r["h1"]:
             unbound += 1
         prev_h2 = r["h2"]
+    if not bad and head is not None and prev_h2 != head:
+        bad = f"the end: the newest proof's h2 is {prev_h2}, not the expected {head} (proofs cut from the end?)"
+    if not bad and head is None:
+        result.warnings.append("proofs cut from the end cannot be detected without the newest proof's h2 "
+                               "(--memory-head)")
     if bad:
         result.integrity, result.detail = "failed", f"chain broken at {bad}"
     elif public is None:
@@ -583,7 +600,7 @@ def read_memory(path: Path, ids: Ids, *, public: Ed25519PublicKey | None = None,
         except (ValueError, RecursionError, TypeError):
             req = {}
         req = req if isinstance(req, dict) else {}
-        if not ({req.get("build_id"), req.get("session_id")} & ids):
+        if not hit(ids, req.get("build_id"), req.get("session_id")):
             continue
         decision = str(r["policy_decision"])
         result.events.append(Event(
@@ -668,7 +685,7 @@ def read_transcript(path: Path, ids: Ids, *, redact: bool = False) -> SourceResu
     try:
         for n, o in _jsonl(path):
             result.scanned += 1
-            if not isinstance(o, dict) or o.get("sessionId") not in ids:
+            if not isinstance(o, dict) or not hit(ids, o.get("sessionId")):
                 continue
             otype, msg = o.get("type"), o.get("message")
             ref = str(o.get("uuid") or f"line {n}")

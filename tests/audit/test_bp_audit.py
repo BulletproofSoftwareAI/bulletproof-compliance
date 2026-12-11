@@ -194,18 +194,21 @@ def test_only_a_transcript(world, capsys):
     rc = main(["show", S1, "--transcript", str(world["transcript"])])
     assert rc == EXIT_OK
     report = capsys.readouterr().out
-    assert "| compliance | absent | - | 0 / 0 | not given |" in report
+    assert "| compliance | absent | - | 0 / 0 | `not given` |" in report
     assert "| claude-code | ok | unverified | 7 / 8 |" in report
 
 
 def test_missing_and_broken_trails_do_not_hide_the_others(world, tmp_path, capsys):
+    """An absent trail is fine; a trail that was given but cannot be read cannot be verified: exit 1."""
     (tmp_path / "junk.db").write_bytes(b"this is not a database at all, not even close" * 20)
     rc = main(["show", S1, "--transcript", str(world["transcript"]), "--governance", str(tmp_path / "junk.db"),
                "--broker", str(tmp_path / "nope.jsonl")])
-    assert rc == EXIT_OK
-    report = capsys.readouterr().out
-    assert "| governance | error | - | 0 / 0 | cannot read:" in report
-    assert "| authz-broker | absent | - | 0 / 0 | not found |" in report
+    assert rc == EXIT_FAILED
+    captured = capsys.readouterr()
+    report = captured.out
+    assert "| governance | error | - | 0 / 0 | `cannot read:" in report
+    assert "| authz-broker | absent | - | 0 / 0 | `not found` |" in report
+    assert "could not read, so could not verify: governance" in captured.err
     assert "| claude-code | ok | unverified | 7 / 8 |" in report
 
 
@@ -333,7 +336,16 @@ def test_markdown_cells_cannot_break_the_table():
     from bpc.audit.timeline import markdown
     text = markdown(Timeline(ids=["x"], sources=[], events=[ev]))
     row = text.splitlines()[-1]
-    assert "a \\| b &lt;script&gt;x&lt;/script&gt; next" in row and "<script>" not in text
+    assert "| `a \\| b <script>x</script> next` |" in row  # inert inside a code span
+
+
+def test_links_and_images_in_text_do_not_render():
+    from bpc.audit.timeline import markdown
+    ev = Event(ts="2026-12-11T00:00:00.000000Z", source="claude-code", source_seq=1, kind="prompt",
+               summary="![x](https://example.invalid/b.png) [ok](https://example.invalid) `code`", ref="r",
+               integrity="unverified")
+    row = markdown(Timeline(ids=["x"], sources=[], events=[ev])).splitlines()[-1]
+    assert "| `![x](https://example.invalid/b.png) [ok](https://example.invalid) 'code'` |" in row
 
 
 def test_keys_in_every_format(world, tmp_path):
@@ -380,3 +392,99 @@ def test_ledger_records_without_client_time_are_flagged(tmp_path):
     result = sources.read_compliance(bundle, frozenset({S1}), anchor=signer.public_key)
     assert result.integrity == "verified" and len(result.events) == 1
     assert any("no client_ts" in w for w in result.warnings)
+
+
+# ── hardening found in review ────────────────────────────────────────────────
+
+
+def test_a_stripped_signature_is_refused_when_a_key_is_given(world, tmp_path):
+    """Drop entries, re-seal every line and null the checkpoint: --key must not pass it."""
+    from bpc.audit.timeline import line_hash
+    from bpc.core.canonical import canonical_bytes
+    from bpc.core.merkle import leaf_hash, root_hash
+
+    pem, pub = _key_files(tmp_path)
+    _, lines = export(world, "--sign-key", str(pem))
+    kept = [lines[0]] + [x for x in lines[1:-1] if x["kind"] != "refusal"]
+    out, prev = [], None
+    for i, x in enumerate(kept):
+        x = {k: v for k, v in x.items() if k not in ("hash", "prev_hash")}
+        if i:
+            x["n"], x["prev_hash"] = i, prev
+        x["hash"] = line_hash(x)
+        out.append(x)
+        prev = x["hash"]
+    root = root_hash([leaf_hash(bytes.fromhex(x["hash"])) for x in out[1:]]).hex()
+    trailer = {"_type": "trailer", "count": len(out) - 1, "head": prev, "merkle_root": root, "checkpoint": None,
+               "prev_hash": prev}
+    trailer["hash"] = line_hash(trailer)
+    forged = tmp_path / "forged.jsonl"
+    forged.write_bytes(b"".join(canonical_bytes(x) + b"\n" for x in [*out, trailer]))
+    assert verify_export(forged).ok  # unsigned and self-consistent...
+    report = verify_export(forged, base64_key(pub))
+    assert not report.ok and "no signed checkpoint" in report.errors[0]  # ...but not with the key
+
+
+def base64_key(text: str) -> bytes:
+    from bpc.audit.keys import raw_public_key
+    return raw_public_key(text)
+
+
+@pytest.mark.parametrize("header", [
+    {"_type": "header", "format": "bp-audit.v1", "ids": ["x"]},
+    {"_type": "header", "format": "bp-audit.v1", "ids": {"0": "x"}, "hash": "00"},
+])
+def test_hostile_exports_do_not_crash_verify(tmp_path, header):
+    from bpc.core.canonical import canonical_bytes
+    path = tmp_path / "x.jsonl"
+    trailer = {"_type": "trailer", "count": 0, "head": "00", "merkle_root": "", "checkpoint": "x\n\n— a b\n",
+               "prev_hash": "00", "hash": "00"}
+    path.write_bytes(canonical_bytes(header) + b"\n" + canonical_bytes(trailer) + b"\n")
+    report = verify_export(path, b"\x01" * 32)
+    assert not report.ok
+
+
+@pytest.mark.parametrize("value", [[], {"a": 1}, 7])
+def test_non_string_ids_never_crash_a_reader(tmp_path, value):
+    entry = {"type": "user", "uuid": "u1", "sessionId": value, "timestamp": "2026-12-11T06:34:00.000Z",
+             "message": {"role": "user", "content": "hi"}}
+    path = tmp_path / "t.jsonl"
+    path.write_text(json.dumps(entry) + "\n")
+    assert sources.read_transcript(path, frozenset({S1})).events == []
+
+
+def test_a_broker_list_build_id_cannot_turn_a_failure_into_an_error(world, tmp_path):
+    lines = world["broker"].read_text().splitlines()
+    rec = json.loads(lines[3])
+    rec["decision"], rec["context"]["build_id"] = "allow", []
+    lines[3] = json.dumps(rec, sort_keys=True, separators=(",", ":"))
+    tampered = tmp_path / "broker.jsonl"
+    tampered.write_text("\n".join(lines) + "\n")
+    world["broker"] = tampered
+    assert show(world) == EXIT_FAILED
+
+
+def test_cut_from_the_end_is_caught_with_the_head(world, tmp_path):
+    lines = world["broker"].read_text().splitlines()
+    key = public_key(world["broker_key"])
+    full = sources.read_broker(world["broker"], frozenset({BUILD}), public=key)
+    assert any("cannot be detected without the ledger head" in w for w in full.warnings)
+    import hashlib
+    head = "sha256:" + hashlib.sha256(lines[-1].encode()).hexdigest()
+    assert sources.read_broker(world["broker"], frozenset({BUILD}), public=key, head=head).integrity == "verified"
+    cut = tmp_path / "cut.jsonl"
+    cut.write_text("\n".join(lines[:-1]) + "\n")
+    result = sources.read_broker(cut, frozenset({BUILD}), public=key, head=head)
+    assert result.integrity == "failed" and "cut from the end" in result.detail
+
+
+def test_memory_cut_from_the_end_is_caught_with_the_head(world):
+    con = sqlite3.connect(world["memory"])
+    newest = con.execute("SELECT h2 FROM guardrail_proofs ORDER BY rowid DESC LIMIT 1").fetchone()[0]
+    con.execute("DROP TRIGGER IF EXISTS none")
+    con.execute("DELETE FROM guardrail_proofs WHERE h2 = ?", (newest,))
+    con.commit()
+    con.close()
+    key = public_key(world["memory_key"])
+    result = sources.read_memory(world["memory"], frozenset({S1}), public=key, head=newest)
+    assert result.integrity == "failed" and "cut from the end" in result.detail

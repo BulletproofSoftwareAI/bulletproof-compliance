@@ -85,7 +85,8 @@ def test_a_signed_scoped_export_verifies(export):
     assert (result.name, result.status, result.integrity) == ("governance", "ok", "verified")
     assert [(e.kind, e.integrity, e.tool_use_id) for e in result.events] == [
         ("decision", "verified", None), ("refusal", "verified", "toolu_02")]
-    assert not result.warnings
+    assert result.warnings == ["1 row(s) are elided: their links and Merkle leaves check out, but a scoped export "
+                               "cannot show that none of them belonged to this build; audit a full export"]
 
 
 def test_without_the_key_it_is_only_chained(export):
@@ -102,7 +103,7 @@ def test_rows_after_the_checkpoint_are_chained_and_flagged(export, tmp_path):
     write(path, [*more, checkpoint_line(rows, signer)])
     result = read_chain(path, frozenset({BUILD}), public=public_key(b64url(signer.public_key)))
     assert [e.integrity for e in result.events] == ["verified", "verified", "chained"]
-    assert result.warnings == ["1 row(s) after the last signed checkpoint are not anchored"]
+    assert "1 row(s) after the last signed checkpoint are not anchored" in result.warnings
 
 
 @pytest.mark.parametrize("attack, expect", [
