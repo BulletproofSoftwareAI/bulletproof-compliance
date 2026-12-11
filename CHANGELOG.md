@@ -14,6 +14,56 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
   report. Read-only, no new dependency. Design and the bp-chain v1 trail format:
   `docs/design/2026-12-11-per-build-audit-view-design.md`.
 
+## 0.1.0 — 2026-12-11 The first stable release: `bpc report`, and a plugin that installs bpc
+
+The plugin a catalog serves from this tag installs `bpc` on first use: `plugin/bpc.lock` pins
+tag `v0.1.0` and the sha256 of its source (`python3 tools/pin_plugin_source.py --check`). It is
+also the first release whose image is built, scanned, signed and published by the shared
+`tool-release` workflow (`.github/workflows/release.yml`, #29), so the image is
+`ghcr.io/bulletproofsoftwareai/bulletproof-compliance:0.1.0`, in the organisation's namespace.
+The compose files under `deploy/` still pull 0.1.0.dev15 from the old namespace; they move to
+this release's image, by digest, in a commit made after it, as the setup pins do.
+
+### Release
+
+- Version 0.1.0 in `pyproject.toml` and `plugin/.claude-plugin/plugin.json` (it was
+  0.1.0.dev15 and 0.1.0-dev.15); `plugin/bpc.lock` rewritten for tag `v0.1.0`; the
+  `deploy/Dockerfile` build comment and the README status line read 0.1.0.
+
+### Changes
+
+- **`bpc report`: a control-mapped compliance report for one conductor build, with no server**
+  (`src/bpc/buildreport.py`, `src/bpc/controls/build_controls.json`). It reads the build's own
+  `conductor-state.json`, `BRD-tracker.json`, `.conductor/change-log.jsonl` and
+  `compliance-evidence/attestations/`, judges thirteen build controls (`pass`, `fail`, `no evidence`)
+  and rolls them up to every framework catalog; `--build`, `--path`, `--framework`,
+  `--format markdown|json`, `--out`, `--check`. It opens with the yardstick: a verdict for NIST SSDF,
+  OWASP ASVS 5.0.0 Level 2 and SLSA Build Level 2, with how many of each one's requirements build
+  evidence reaches. No evidence exits 3 and lists what is missing. All results are declared evidence
+  and the report says so.
+- **New framework catalog `owasp-asvs-5.0`**: OWASP ASVS 5.0.0 chapter V15, Levels 1 and 2 (13
+  requirements, ids `V15.x.y`), identifiers plus our own summaries (`tools/build_catalogs.py`).
+  bpcd lists it with the others. The server's default controls map to it in two places, so its
+  OSCAL export and conformance report cover it: BPC-SCAN-01 to V15.2.1 and BPC-SBOM-01 to V15.1.2
+  (both intersects-with). The default control set's version moves from 2026.10.3 to 2026.12.1.
+- **The plugin hook is no longer a silent no-op** (`plugin/hooks/bpc-hook.sh`,
+  `src/bpc/client/hooks.py`). At session start, without bpc it installs bpc in the background and
+  says so to the user and the agent, with the last failure if any; with bpc but no server connection
+  it says the session is not recorded and points at `bpc report`. It still always exits 0.
+- **The plugin installs `bpc` on first use** (`plugin/bin/bpc`, `plugin/bpc.lock`,
+  `plugin/lib/source_digest.py`): the source at the lock's release tag, of which only the files the
+  digest covers are copied out and installed, and only if their sha256 matches the lock;
+  dependencies at the constraints' versions, in a private environment. A lock left by a killed
+  install is taken over. New skill `build-compliance-report`. `tools/pin_plugin_source.py --write`
+  keeps the lock in step; a test checks it, and the new tag workflow `plugin-release` checks that a
+  release tag's lock pins that tag's own source.
+- Tests: `tests/buildreport/` with a fixture build and its report committed as goldens
+  (`tests/buildreport/golden/sample-build.md` and `.json`); CI job `zero-sibling` runs
+  `tools/zero_sibling_report_check.sh`, the plugin alone on a clean runner with no other
+  Bulletproof tool: install from the pinned tag (the real one when it is released with this source),
+  the report equal to the golden, and exit 3 with the missing list for an empty project; then the
+  launcher's install test, including a planted `setup.py` that must never run.
+
 ## 0.1.0.dev15 — 2026-11-28 One-machine install; setup pinned to dev14
 
 No change to bpcd's code or its dependencies. A one-machine Docker install, the setup pins

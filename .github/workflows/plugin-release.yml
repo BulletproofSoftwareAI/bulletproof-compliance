@@ -1,0 +1,37 @@
+name: plugin release
+
+# On a release tag: the plugin in the tag pins the tag itself and the tag's own source, and, from a
+# clean runner, installs bpc from the tag on GitHub and makes the golden report. A failure here means
+# the release's plugin cannot install bpc: bump the version, run
+# python3 tools/pin_plugin_source.py --write, and tag again.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  pinned-source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+        with:
+          python-version: "3.12"
+      - name: The lock pins this tag and this tag's source
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 tools/pin_plugin_source.py --check
+          pinned=$(awk '$1 == "tag" { print $2; exit }' plugin/bpc.lock)
+          if [ "$pinned" != "$TAG" ]; then
+            echo "plugin/bpc.lock pins $pinned, not $TAG"
+            exit 1
+          fi
+      - name: The released plugin installs bpc from GitHub and makes the report
+        env:
+          BPC_REQUIRE_RELEASED: "1"
+        run: sh tools/zero_sibling_report_check.sh

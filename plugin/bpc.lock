@@ -1,0 +1,6 @@
+# The bulletproof-compliance source that plugin/bin/bpc installs on first use: the release tag, and the
+# sha256 of its source (plugin/lib/source_digest.py). The launcher refuses a tag whose source differs.
+# Written by tools/pin_plugin_source.py --write; do not edit by hand.
+repository https://github.com/BulletproofSoftwareAI/bulletproof-compliance.git
+tag v0.1.0
+source-sha256 40d74dc5469566f04817c453572c3325bd3c63c7d9693871abc9901328ced0db

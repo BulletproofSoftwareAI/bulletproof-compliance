@@ -4,7 +4,9 @@
 
 Rules: never block or fail the agent (always exit 0, swallow errors into a
 log), never touch the network on the hot path (spool only; a detached
-`bpc flush` sends), and never record content. Tool calls are recorded by tool
+`bpc flush` sends), and never record content. Never silent about recording
+nothing, either: at session start in a directory that is not connected, it
+prints a message for the user and the agent (NOT_CONNECTED). Tool calls are recorded by tool
 name and file paths; shell commands only as a salted hash, so identical
 commands can be matched later without the command text leaving the machine.
 """
@@ -28,6 +30,13 @@ from .gitinfo import repo_info
 from .spool import enqueue
 
 EVENTS = {"session-start", "post-tool-use", "stop"}
+_NOT_CONNECTED_TEXT = (
+    "bulletproof-compliance: this project is not connected to a compliance server, so this session's tool use "
+    "is not recorded. The build's compliance report needs no server: run `bpc report` in the project. To record "
+    "sessions as evidence, run `bpc connect <server> --project <id> --repo .`.")
+# Claude Code shows systemMessage to the user and adds additionalContext to the agent's context.
+NOT_CONNECTED = {"systemMessage": _NOT_CONNECTED_TEXT,
+                 "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": _NOT_CONNECTED_TEXT}}
 _PATH_KEYS = ("file_path", "path", "notebook_path")
 MAX_PATHS = 20
 
@@ -121,8 +130,10 @@ def run(event: str, stdin_text: str, *, flush: bool = True) -> int:
             raise ValueError(f"unknown hook event {event!r}")
         data = json.loads(stdin_text or "{}")
         conn = resolve(Path(data.get("cwd") or os.getcwd()))
-        if conn is None:
-            return 0  # this directory is not connected to a compliance server
+        if conn is None:  # this directory is not connected to a compliance server: say so once, at session start
+            if event == "session-start":
+                print(json.dumps(NOT_CONNECTED))
+            return 0
         body = record_for(event, data)
         if body is not None:
             enqueue(conn, body)
