@@ -931,3 +931,27 @@ def test_a_boolean_count_is_not_a_count(tmp_path):
     lines[-1]["hash"] = line_hash({k: v for k, v in lines[-1].items() if k != "hash"})
     path.write_bytes(b"".join(canonical_bytes(x) + b"\n" for x in lines))
     assert not verify_export(path).ok
+
+
+def test_a_second_spelling_of_the_signature_fails(world, tmp_path, capsys):
+    """Base64 ignores a final character's unused bits: only the signer's own spelling verifies."""
+    import base64
+
+    from bpc.audit.timeline import line_hash
+    from bpc.core.canonical import canonical_bytes
+
+    pem, pub = _key_files(tmp_path)
+    _, lines = export(world, "--sign-key", str(pem))
+    note = lines[-1]["checkpoint"]
+    head, sig = note.rstrip("\n").rsplit(" ", 1)
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    stem, last = sig.rstrip("="), sig.rstrip("=")[-1]
+    padding = sig[len(stem):]
+    twin = next(stem[:-1] + c + padding for c in alphabet
+                if c != last and base64.b64decode(stem[:-1] + c + padding) == base64.b64decode(sig))
+    lines[-1]["checkpoint"] = f"{head} {twin}\n"
+    lines[-1]["hash"] = line_hash({k: v for k, v in lines[-1].items() if k != "hash"})
+    path = world["out"] / "audit.jsonl"
+    path.write_bytes(b"".join(canonical_bytes(x) + b"\n" for x in lines))
+    assert main(["verify", str(path), f"--key={pub}"]) == EXIT_FAILED
+    assert "not in canonical base64" in capsys.readouterr().out

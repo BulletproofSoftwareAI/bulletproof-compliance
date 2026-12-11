@@ -18,6 +18,8 @@ ledger uses for its own checkpoints (bpc.core.note). `verify_export` checks all 
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import json
 from collections.abc import Iterable
@@ -242,9 +244,23 @@ def _verify_export(path: Path, public_key: bytes | None, report: ExportReport) -
                 # (an "approved by" from a key nobody holds) and the note would still open.
                 # An export's checkpoint carries exactly one: the signer's.
                 report.errors.append("checkpoint carries signature lines besides the export signer's")
+            elif not _canonical_signature_line(str(note)):
+                # Base64 decoding ignores a final character's unused bits, so up to four spellings
+                # of one signature verify. Only the one the signer wrote is accepted, so a verified
+                # export has exactly one byte form.
+                report.errors.append("checkpoint signature is not in canonical base64")
             else:
                 report.signed = True
     return report
+
+
+def _canonical_signature_line(note: str) -> bool:
+    line = note[note.find("\n\n") + 2:].rstrip("\n")
+    encoded = line.rsplit(" ", 1)[-1]
+    try:
+        return base64.b64encode(base64.b64decode(encoded, validate=True)).decode("ascii") == encoded
+    except (ValueError, binascii.Error):
+        return False
 
 
 # ── Markdown report ──────────────────────────────────────────────────────────
