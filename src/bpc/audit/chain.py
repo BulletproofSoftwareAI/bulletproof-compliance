@@ -156,9 +156,13 @@ def read_chain(path: Path, ids: Ids, *, public: Ed25519PublicKey | None = None,
         result.detail = "hash chain intact; " + ("no signed checkpoint covers it" if public is not None else
                                                  f"{len(checkpoints)} checkpoint(s), signatures not checked (no key)")
     elided = sum(1 for r in rows if r.get("elided"))
+    # An elided row's hash cannot be recomputed, so nothing binds it to its prev_hash: the rows
+    # before the last elided row are bound only by a verified signed checkpoint that covers them.
+    last_elided = max((i for i, r in enumerate(rows, start=1) if r.get("elided")), default=0)
     if elided and not bad:
-        result.warnings.append(f"{elided} row(s) are elided: their links and Merkle leaves check out, but a scoped "
-                               "export cannot show that none of them belonged to this build; audit a full export")
+        result.warnings.append(f"{elided} row(s) are elided: a scoped export cannot show that none of them "
+                               "belonged to this build, and their hashes cannot be recomputed, so rows before an "
+                               "elided row that no verified checkpoint covers are `unverified`; audit a full export")
     stamp = _Stamp(result)
     for i, row in enumerate(rows, start=1):
         if row.get("elided") or not hit(ids, row.get("build_id"), row.get("session_id")):
@@ -167,8 +171,14 @@ def read_chain(path: Path, ids: Ids, *, public: Ed25519PublicKey | None = None,
         summary = row.get("summary") if isinstance(row.get("summary"), str) and not redact else None
         if summary is None:
             summary = rtype + (f" outcome={row['outcome']}" if isinstance(row.get("outcome"), str) else "")
-        integrity = "failed" if bad else ("verified" if result.integrity == "verified" and i <= anchored
-                                          else "chained")
+        if bad:
+            integrity = "failed"
+        elif result.integrity == "verified" and i <= anchored:
+            integrity = "verified"
+        elif i < last_elided:
+            integrity = "unverified"
+        else:
+            integrity = "chained"
         attrs = row.get("attrs") if isinstance(row.get("attrs"), dict) and not redact else {}
         result.events.append(Event(
             ts=stamp(row.get("ts")), source=chain, source_seq=i, kind=_kind(row),

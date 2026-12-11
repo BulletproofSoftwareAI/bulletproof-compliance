@@ -30,7 +30,7 @@ from ..core.merkle import leaf_hash, root_hash
 from ..core.note import Checkpoint, NoteError, open_checkpoint, sign_checkpoint
 from ..core.signing import Keyring, Signer
 from ..core.timefmt import utc_now
-from .model import INTEGRITY, Event, SourceResult, inert
+from .model import INTEGRITY, Event, SourceResult, inert, safe_text
 
 FORMAT = "bp-audit.v1"
 NOTE_NAME = "bp-audit"
@@ -241,7 +241,7 @@ def _cell(value: Any) -> str:
     """Free text as one inline code span: links, images, emphasis and HTML in it do not render.
     A backtick becomes ' (it would end the span); a pipe is escaped, which GFM tables honour
     inside code spans too."""
-    text = " ".join(("" if value is None else str(value)).split())
+    text = inert(" ".join(safe_text(value).split()))
     if not text:
         return ""
     return "`" + text.replace("`", "'").replace("|", "\\|") + "`"
@@ -279,4 +279,4 @@ def markdown(timeline: Timeline, trailer: dict[str, Any] | None = None) -> str:
 def inert_report(text: str) -> str:
     """The report with every control character except newline made inert (defence in depth:
     every free-text cell is already clipped)."""
-    return "\n".join(inert(line) for line in text.split("\n"))
+    return "\n".join(inert(safe_text(line)) for line in text.split("\n"))

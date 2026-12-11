@@ -86,8 +86,7 @@ def test_a_signed_scoped_export_verifies(export):
     assert (result.name, result.status, result.integrity) == ("governance", "ok", "verified")
     assert [(e.kind, e.integrity, e.tool_use_id) for e in result.events] == [
         ("decision", "verified", None), ("refusal", "verified", "toolu_02")]
-    assert result.warnings == ["1 row(s) are elided: their links and Merkle leaves check out, but a scoped export "
-                               "cannot show that none of them belonged to this build; audit a full export"]
+    assert len(result.warnings) == 1 and result.warnings[0].startswith("1 row(s) are elided:")
 
 
 def test_without_the_key_it_is_only_chained(export):
@@ -209,3 +208,31 @@ def test_a_head_for_a_chain_that_is_not_there_fails(tmp_path, content, capsys):
     assert main(["show", BUILD, "--chain", str(path), f"--chain-head=governance={rows[-1]['hash']}",
                  "--session", S1]) == EXIT_FAILED
     assert "--chain-head was given for chain 'governance'" in capsys.readouterr().out
+
+
+def _forged_around_an_elided_row():
+    """Row 1 edited and re-hashed; row 2 elided with its prev_hash pointed at the forgery and its
+    original hash kept, so row 3's link and the head still match."""
+    rows = chained([VECTOR_ROWS[0], dict(VECTOR_ROWS[1], tool_use_id="toolu_x"), dict(VECTOR_ROWS[1], seq=3)])
+    rows[1] = dict(rows[1], seq=2)
+    forged0 = dict(rows[0], outcome="deny")
+    forged0["hash"] = row_hash({k: v for k, v in forged0.items() if k != "hash"})
+    elided = {"seq": 2, "prev_hash": forged0["hash"], "hash": rows[1]["hash"], "elided": True}
+    return rows, [forged0, elided, rows[2]]
+
+
+def test_an_edit_hidden_behind_an_elided_row_is_never_vouched_for(tmp_path):
+    rows, forged = _forged_around_an_elided_row()
+    path = write(tmp_path / "forged.jsonl", forged)
+    result = read_chain(path, frozenset({BUILD}), heads={"governance": rows[-1]["hash"]})
+    first = next(e for e in result.events if e.source_seq == 1)
+    assert first.integrity == "unverified"  # nothing binds row 1 to row 3 through the elided row
+
+
+def test_a_signed_checkpoint_catches_an_edit_behind_an_elided_row(tmp_path):
+    signer = generate_signer()
+    rows, forged = _forged_around_an_elided_row()
+    path = write(tmp_path / "forged.jsonl", [*forged, checkpoint_line(rows, signer)])
+    result = read_chain(path, frozenset({BUILD}), public=public_key(b64url(signer.public_key)),
+                        heads={"governance": rows[-1]["hash"]})
+    assert result.integrity == "failed" and "root" in result.detail

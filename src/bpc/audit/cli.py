@@ -94,9 +94,11 @@ def _refuse_outputs_on_trails(outputs: list[Path], trails: list[Path]) -> None:
     """An output must not be a trail, nor sit inside a trail directory. Compared by file
     identity, not by name, so a different case or a hard link cannot slip past."""
     trail_ids = {i for i in map(_identity, trails) if i is not None}
+    # SQLite's own side files of a trail database belong to the trail too.
+    side = {(_identity(t.parent), t.name + suffix) for t in trails for suffix in ("-wal", "-shm", "-journal")}
     for out in outputs:
         here = [out, *out.parents] if out.is_absolute() else [out, *Path.cwd().joinpath(out).parents]
-        if any(_identity(p) in trail_ids for p in here):
+        if any(_identity(p) in trail_ids for p in here) or (_identity(out.parent), out.name) in side:
             raise AuditError(f"{out} is, or is inside, a trail being read: refusing to write it")
 
 

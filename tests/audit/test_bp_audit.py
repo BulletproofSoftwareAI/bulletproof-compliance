@@ -786,3 +786,19 @@ def test_a_symlink_loop_is_an_error_not_a_traceback(world, tmp_path, capsys):
                "--jsonl", str(tmp_path / "out.jsonl")])
     assert rc == EXIT_FAILED
     assert "| conductor-kernel | error |" in capsys.readouterr().out
+
+
+def test_a_lone_surrogate_id_never_crashes_the_report(tmp_path, capsys):
+    raw = ('{"type":"assistant","uuid":"a1","sessionId":"%s","timestamp":"2026-12-11T06:34:00.000Z",'
+           '"message":{"role":"assistant","content":[{"type":"tool_use","id":"\\ud800x","name":"Bash",'
+           '"input":{"command":"ls"}}]}}' % S1)
+    path = tmp_path / "t.jsonl"
+    path.write_text(raw + "\n")
+    assert main(["show", S1, "--transcript", str(path), "--markdown", str(tmp_path / "r.md")]) == EXIT_OK
+    assert "Bash" in capsys.readouterr().out
+
+
+def test_an_output_on_a_trail_databases_side_file_is_refused(world, tmp_path):
+    side = Path(str(world["governance"]) + "-wal")
+    rc = main(["show", S1, "--governance", str(world["governance"]), "--jsonl", str(side)])
+    assert rc == EXIT_USAGE and not side.exists()
