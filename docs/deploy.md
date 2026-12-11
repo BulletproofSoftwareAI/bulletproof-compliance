@@ -6,7 +6,7 @@ your decision; the files assume only Docker and a DNS name pointing at the host.
 
 | File | What it is |
 |---|---|
-| `deploy/Dockerfile` | the image (the compose files pull the release image built from it, `ghcr.io/bulletproofsoftware-ai/bulletproof-compliance`, pinned by digest): Python 3.12 slim (Debian bookworm), Pango for PDFs, bpcd and its pinned dependencies, run as uid 10001 with pip removed |
+| `deploy/Dockerfile` | the image (the compose files pull the release image built from it, `ghcr.io/bulletproofsoftwareai/bulletproof-compliance`, pinned by digest): Python 3.12 slim (Debian bookworm), Pango for PDFs, bpcd and its pinned dependencies, run as uid 10001 with pip removed |
 | `deploy/constraints.txt` | every Python dependency pinned to the version the image was tested with |
 | `deploy/compose.yaml` | Caddy plus bpcd; bpcd shares Caddy's network namespace and listens on 127.0.0.1 only |
 | `deploy/Caddyfile` | one site, `{$BPCD_DOMAIN}`, reverse-proxied to bpcd |

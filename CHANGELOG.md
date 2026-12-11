@@ -3,6 +3,17 @@
 All notable changes to bulletproof-compliance. Versions follow [PEP 440](https://peps.python.org/pep-0440/)
 (`pyproject.toml` is the version source).
 
+## Unreleased
+
+### Changes
+
+- **The compose files pull the 0.1.0 image from the organisation's namespace**:
+  `deploy/compose.yaml`, `deploy/compose.local.yaml` and `deploy/compose.host-proxy.yaml` name
+  `ghcr.io/bulletproofsoftwareai/bulletproof-compliance:0.1.0@sha256:287cf0ca…ddb30641`, the
+  digest the release workflow recorded in the v0.1.0 release's `image-digest.txt` (signed
+  keyless by the shared `tool-release` workflow). They pulled 0.1.0.dev15 from the
+  `bulletproofsoftware-ai` namespace before; `docs/deploy.md` names the new namespace.
+
 ## 0.1.0 — 2026-12-11 The first stable release: `bpc report`, and a plugin that installs bpc
 
 The plugin a catalog serves from this tag installs `bpc` on first use: `plugin/bpc.lock` pins
