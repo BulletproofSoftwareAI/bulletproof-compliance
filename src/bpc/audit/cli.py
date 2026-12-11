@@ -219,6 +219,14 @@ def cmd_show(args: argparse.Namespace) -> int:
             results.append(SourceResult(chain_name, None, status="error",
                                         detail=f"--chain-head was given for chain {chain_name!r}, but no export "
                                                "with rows of that chain was read (empty, fully elided or cut?)"))
+        # Likewise a head or witness for a trail that was not read (deleted, never given): the
+        # operator asked for an end check, so a missing trail cannot pass as merely absent.
+        for option, value, name in (("--broker-head", args.broker_head, "authz-broker"),
+                                    ("--memory-head", args.memory_head, "memory"),
+                                    ("--compliance-witness", args.compliance_witness, "compliance")):
+            if value and not any(r.name == name and r.status == "ok" for r in results):
+                results.append(SourceResult(name, None, status="error",
+                                            detail=f"{option} was given, but no {name} trail was read"))
         try:
             signer = FileSigner.load(args.sign_key) if args.sign_key else None
         except (KeyringError, OSError):
@@ -265,7 +273,7 @@ def cmd_show(args: argparse.Namespace) -> int:
 
 def cmd_verify(args: argparse.Namespace) -> int:
     try:
-        key = raw_public_key(args.key) if args.key else None
+        key = raw_public_key(args.key) if args.key is not None else None  # --key "" is an error, not no key
     except Exception as exc:  # noqa: BLE001 - any unusable key is a usage error, never a traceback
         _say(f"bp-audit: {exc}", err=True)
         return EXIT_USAGE

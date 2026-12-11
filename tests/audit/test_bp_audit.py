@@ -853,3 +853,19 @@ def test_nothing_is_written_beside_a_trail_named_through_a_link(world, tmp_path,
     out = world["governance"].parent / name
     rc = main(["show", S1, "--governance", str(linkdir / "link.db"), "--jsonl", str(out)])
     assert rc == EXIT_USAGE and not out.exists()
+
+
+@pytest.mark.parametrize("option, value, source", [
+    ("--memory-head", "a" * 64, "memory"),
+    ("--broker-head", "sha256:" + "a" * 64, "authz-broker"),
+])
+def test_a_head_for_a_trail_that_was_not_read_fails(world, tmp_path, option, value, source, capsys):
+    """A deleted trail is not merely absent when the operator asked for its end to be checked."""
+    rc = main(["show", S1, "--transcript", str(world["transcript"]), option, value])
+    assert rc == EXIT_FAILED
+    assert f"| {source} | error |" in capsys.readouterr().out
+
+
+def test_an_empty_key_is_a_usage_error(world):
+    export(world)
+    assert main(["verify", str(world["out"] / "audit.jsonl"), "--key", ""]) == EXIT_USAGE
