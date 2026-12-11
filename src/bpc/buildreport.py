@@ -169,7 +169,7 @@ def build_id(state: dict[str, Any]) -> str:
     if isinstance(sid, str) and sid:
         return sid
     seed = f"{state.get('project_name', '')}{state.get('initiated_at', '')}"
-    return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256(seed.encode("utf-8", "surrogatepass")).hexdigest()[:16]  # same as the conductor for valid text
 
 
 @dataclass
@@ -396,6 +396,9 @@ def _check_hardening(ev: Evidence) -> tuple[str, str, list[str], str | None]:
     detail = f"hardening.status is {status!r}; scans recorded: {len(scans)}; findings recorded as unfixable: " \
              f"{len(unfixable)}"
     items = [_text(f) for f in unfixable]
+    if status == "completed" and not scans:
+        return "no_evidence", f"{detail}; completed with no scan recorded", items, \
+            f"{STATE_FILE}: hardening.scanHistory, the scans that ran (none)"
     if status == "completed":
         return "pass", detail, items, None
     if status == "failed":
@@ -437,7 +440,7 @@ def _check_change_log(ev: Evidence) -> tuple[str, str, list[str], str | None]:
 
 def _check_failed_tasks(ev: Evidence) -> tuple[str, str, list[str], str | None]:
     failed = ev.state.get("failed_tasks")
-    if "failed_tasks" not in ev.state:
+    if failed is None:
         return "no_evidence", "no failed_tasks list", [], f"{STATE_FILE}: failed_tasks (missing)"
     if isinstance(failed, dict):
         failed = list(failed.values())
@@ -775,12 +778,15 @@ def cmd_report(args: argparse.Namespace) -> int:
     model = report_model(ev, list(dict.fromkeys(args.framework)) or None)
     text = (json.dumps(model, indent=2, sort_keys=True, ensure_ascii=False) + "\n" if args.format == "json"
             else render_markdown(model))
+    # Agent-written strings can hold lone surrogates, which UTF-8 cannot encode: show them escaped.
+    text = text.encode("utf-8", "backslashreplace").decode("utf-8")
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")
         s = model["summary"]
         verdicts = "; ".join(f"{y['framework']} {STATUS_LABEL[y['verdict']]}" for y in model["yardstick"])
-        print(f"Wrote {args.out}: build {model['build']['id']}, {s['pass']} pass, {s['fail']} fail, "
-              f"{s['no_evidence']} no evidence" + (f" ({verdicts})" if verdicts else ""), file=sys.stderr)
+        line = (f"Wrote {args.out}: build {model['build']['id']}, {s['pass']} pass, {s['fail']} fail, "
+                f"{s['no_evidence']} no evidence" + (f" ({verdicts})" if verdicts else ""))
+        print(line.encode("utf-8", "backslashreplace").decode("utf-8"), file=sys.stderr)
     else:
         sys.stdout.write(text)
     return 1 if args.check and model["summary"]["fail"] else 0

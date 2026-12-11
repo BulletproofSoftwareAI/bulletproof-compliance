@@ -19,7 +19,8 @@ fi
 [ "$event" = "session-start" ] || exit 0
 
 json_str() {
-  printf '"%s"' "$(printf '%s' "$1" | tr '\n\r\t' '   ' | tr -d '\000-\037\177' | sed 's/\\/\\\\/g; s/"/\\"/g')"
+  printf '"%s"' "$(printf '%s' "$1" | LC_ALL=C tr '\n\r\t' '   ' | LC_ALL=C tr -d '\000-\037\177' \
+    | LC_ALL=C sed 's/\\/\\\\/g; s/"/\\"/g')"
 }
 
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" 2>/dev/null && pwd -P) || exit 0
@@ -27,7 +28,8 @@ launcher="$(dirname -- "$here")/bin/bpc"
 log="$data/background-install.log"
 last=""
 if [ -f "$log" ]; then
-  last=$(grep '^bpc: error: ' "$log" 2>/dev/null | tail -n 1)
+  # Printable ASCII only: the log can hold any bytes, and the message must stay valid JSON.
+  last=$(grep -a '^bpc: error: ' "$log" 2>/dev/null | tail -n 1 | LC_ALL=C tr -cd '\040-\176')
 fi
 started=no
 running=no
@@ -39,7 +41,8 @@ done
 if [ "$running" = yes ]; then
   last=""  # the running install owns the log; do not start another or truncate it
 elif [ -x "$launcher" ] && mkdir -p "$data" 2>/dev/null; then
-  BPC_LAUNCHER_INSTALL_ONLY=1 nohup "$launcher" </dev/null >"$log" 2>&1 &
+  # Started from the data directory, not the project: nothing in the project is on its way.
+  (cd "$data" && BPC_LAUNCHER_INSTALL_ONLY=1 nohup "$launcher" </dev/null >"$log" 2>&1 &)
   started=yes
 fi
 

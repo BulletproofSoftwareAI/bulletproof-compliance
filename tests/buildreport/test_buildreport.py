@@ -338,11 +338,35 @@ def test_any_failed_task_fails_whatever_shape_it_has(tmp_path, failed):
     assert r.status == "fail" and r.items, r.detail
 
 
-@pytest.mark.parametrize("empty", [[], None, {}])
+@pytest.mark.parametrize("empty", [[], {}])
 def test_an_empty_failed_tasks_passes(tmp_path, empty):
     state = sample_state()
     state["failed_tasks"] = empty
     assert results_by_id(project(tmp_path, state))["BPC-BLD-11"].status == "pass"
+
+
+def test_a_null_failed_tasks_is_no_evidence(tmp_path):
+    state = sample_state()
+    state["failed_tasks"] = None
+    assert results_by_id(project(tmp_path, state))["BPC-BLD-11"].status == "no_evidence"
+
+
+def test_a_scan_loop_completed_with_no_scan_recorded_is_no_evidence(tmp_path):
+    state = sample_state()
+    state["hardening"]["scanHistory"] = []
+    r = results_by_id(project(tmp_path, state))["BPC-BLD-06"]
+    assert r.status == "no_evidence" and "completed with no scan recorded" in r.detail
+
+
+@pytest.mark.parametrize("fmt", ["markdown", "json"])
+def test_lone_surrogates_in_agent_text_are_escaped_not_a_crash(tmp_path, fmt, capsys):
+    root = project(tmp_path)
+    (root / "conductor-state.json").write_text('{"project_name": "x\\ud800y", "initiated_at": "2026-12-01T09:00:00Z"}')
+    out = tmp_path / f"r.{fmt}"
+    assert main(["report", "--path", str(root), "--format", fmt, "--out", str(out)]) == 0
+    assert "x\\ud800y" in out.read_text(encoding="utf-8")
+    assert main(["report", "--path", str(root), "--format", fmt, "--check"]) == 0
+    assert "x\\ud800y" in capsys.readouterr().out
 
 
 HOSTILE_VALUES = [[], [["x"]], 1, 10 ** 30, "x", {}, {"a": [1]}, None, True]

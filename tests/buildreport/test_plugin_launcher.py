@@ -140,11 +140,12 @@ def clean_path():
     return os.pathsep.join(keep)
 
 
-def run_launcher(plugin, tmp_path, *args, env=None):
+def run_launcher(plugin, tmp_path, *args, env=None, cwd=None):
     e = {"PATH": clean_path(), "BPC_PYTHON": sys.executable, "HOME": str(tmp_path / "home"), "XDG_DATA_HOME": str(tmp_path / "data"),
          "TMPDIR": str(tmp_path)}
     e.update(env or {})
-    return subprocess.run([str(plugin / "bin" / "bpc"), *args], capture_output=True, text=True, env=e, timeout=600)
+    return subprocess.run([str(plugin / "bin" / "bpc"), *args], capture_output=True, text=True, env=e, timeout=600,
+                          cwd=cwd)
 
 
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
@@ -225,6 +226,21 @@ def test_launcher_installs_the_pinned_tag_and_makes_the_report(tmp_path):
     assert again.returncode == 0 and again.stderr == ""  # installed once; later runs start it directly
     assert again.stdout == first.stdout
     assert not marker.exists(), "a file outside the pinned digest reached pip"
+
+
+def test_first_use_never_imports_code_from_the_current_directory(tmp_path):
+    """The session-start hook installs bpc while the user's project is open: a module there must not run."""
+    plugin = catalog_copy(tmp_path)
+    repo = release_repo(tmp_path, lock_value("tag"))
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    marker = tmp_path / "planted-ran"
+    for mod in ("venv", "ensurepip", "pip", "hashlib", "os", "source_digest"):
+        (proj / f"{mod}.py").write_text(f"open({str(marker)!r}, 'a').write({mod!r})\n")
+    env = {"BPC_BOOTSTRAP_REPOSITORY": f"file://{repo}", "PIP_NO_INDEX": "1"}  # offline: pip stops at dependencies
+    res = run_launcher(plugin, tmp_path, "report", env=env, cwd=proj)
+    assert "matches the pinned sha256" in res.stderr, res.stderr
+    assert not marker.exists(), f"a module from the current directory ran: {marker.read_text()}"
 
 
 def run_hook(plugin, tmp_path, event, env=None):
