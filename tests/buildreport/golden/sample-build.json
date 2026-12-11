@@ -1,0 +1,1405 @@
+{
+  "assurance": "declared",
+  "build": {
+    "as_of": "2026-12-01T16:42:10Z",
+    "id": "7d0c4c1e-2b7a-4f7e-9a51-3f7f1e0a9b42",
+    "phase": {
+      "name": "Security and supply chain",
+      "number": 6
+    },
+    "project": "payments-api",
+    "started": "2026-12-01T09:00:00Z",
+    "step": {
+      "name": "Penetration test",
+      "number": 14,
+      "status": "in_progress"
+    },
+    "tier": "STANDARD",
+    "workflow_type": "feature"
+  },
+  "controls": [
+    {
+      "control": "BPC-BLD-01",
+      "detail": "1 of 5 requirements are not in a final state (1 closed not done, 3 done, 1 implemented)",
+      "evidence": "BRD-tracker.json: every requirement is done (complete, verified, tested) or closed without being done",
+      "items": [
+        "REQ-004: implemented (implemented)"
+      ],
+      "items_total": 1,
+      "mappings": [
+        {
+          "framework": "nist-ssdf-1.1",
+          "relationship": "intersects-with",
+          "requirement": "PW.1.2"
+        },
+        {
+          "framework": "nist-sp-800-218a",
+          "relationship": "intersects-with",
+          "requirement": "PW.1.2"
+        },
+        {
+          "framework": "iso-27001-2022-a8",
+          "relationship": "intersects-with",
+          "requirement": "A.8.26"
+        }
+      ],
+      "status": "fail",
+      "title": "Every requirement of the build is tracked to a final state"
+    },
+    {
+      "control": "BPC-BLD-02",
+      "detail": "verification_status.post_ciso is 'pass'",
+      "evidence": "conductor-state.json: verification_status.post_ciso",
+      "items": [],
+      "items_total": 0,
+      "mappings": [
+        {
+          "framework": "nist-ssdf-1.1",
+          "relationship": "intersects-with",
+          "requirement": "PO.1.2"
+        },
+        {
+          "framework": "nist-sp-800-218a",
+          "relationship": "intersects-with",
+          "requirement": "PO.1.2"
+        },
+        {
+          "framework": "iso-27001-2022-a8",
+          "relationship": "intersects-with",
+          "requirement": "A.8.26"
+        }
+      ],
+      "status": "pass",
+      "title": "Security requirements were reviewed before design"
+    },
+    {
+      "control": "BPC-BLD-03",
+      "detail": "verification_status.post_architect is 'pass'",
+      "evidence": "conductor-state.json: verification_status.post_architect",
+      "items": [],
+      "items_total": 0,
+      "mappings": [
+        {
+          "framework": "nist-ssdf-1.1",
+          "relationship": "intersects-with",
+          "requirement": "PW.2.1"
+        },
+        {
+          "framework": "nist-sp-800-218a",
+          "relationship": "intersects-with",
+          "requirement": "PW.2.1"
+        },
+        {
+          "framework": "iso-27001-2022-a8",
+          "relationship": "intersects-with",
+          "requirement": "A.8.27"
+        }
+      ],
+      "status": "pass",
+      "title": "The design was reviewed before it was built"
+    },
+    {
+      "control": "BPC-BLD-04",
+      "detail": "verification_status.post_qa is 'pass'",
+      "evidence": "conductor-state.json: verification_status.post_qa",
+      "items": [],
+      "items_total": 0,
+      "mappings": [
+        {
+          "framework": "nist-ssdf-1.1",
+          "relationship": "intersects-with",
+          "requirement": "PW.8.2"
+        },
+        {
+          "framework": "nist-sp-800-218a",
+          "relationship": "intersects-with",
+          "requirement": "PW.8.2"
+        },
+        {
+          "framework": "aicpa-tsc-2017",
+          "relationship": "intersects-with",
+          "requirement": "CC8.1"
+        },
+        {
+          "framework": "iso-27001-2022-a8",
+          "relationship": "intersects-with",
+          "requirement": "A.8.29"
+        },
+        {
+          "framework": "sox-itgc",
+          "relationship": "intersects-with",
+          "requirement": "PC-2"
+        }
+      ],
+      "status": "pass",
+      "title": "The build's tests were run and passed"
+    },
+    {
+      "control": "BPC-BLD-05",
+      "detail": "adversarialReview.status is 'completed', agreed findings: 3, remediationComplete is true",
+      "evidence": "conductor-state.json: adversarialReview (status completed, remediationComplete true)",
+      "items": [],
+      "items_total": 0,
+      "mappings": [
+        {
+          "framework": "nist-ssdf-1.1",
+          "relationship": "intersects-with",
+          "requirement": "PW.7.2"
+        },
+        {
+          "framework": "nist-sp-800-218a",
+          "relationship": "intersects-with",
+          "requirement": "PW.7.2"
+        },
+        {
+          "framework": "iso-27001-2022-a8",
+          "relationship": "intersects-with",
+          "requirement": "A.8.28"
+        }
+      ],
+      "status": "pass",
+      "title": "The code was reviewed and the agreed findings were fixed"
+    },
+    {
+      "control": "BPC-BLD-06",
+      "detail": "hardening.status is 'completed'; scans recorded: 2; findings recorded as unfixable: 1",
+      "evidence": "conductor-state.json: hardening (status completed; skipped_* means the scan did not run)",
+      "items": [
+        "CWE-1333 in a vendored regex; accepted until the vendor fix (DEP-9)"
+      ],
+      "items_total": 1,
+      "mappings": [
+        {
+          "framework": "nist-ssdf-1.1",
+          "relationship": "intersects-with",
+          "requirement": "PW.7.2"
+        },
+        {
+          "framework": "nist-ssdf-1.1",
+          "relationship": "intersects-with",
+          "requirement": "RV.1.2"
+        },
+        {
+          "framework": "nist-sp-800-218a",
+          "relationship": "intersects-with",
+          "requirement": "PW.7.2"
+        },
+        {
+          "framework": "nist-sp-800-218a",
+          "relationship": "intersects-with",
+          "requirement": "RV.1.2"
+        },
+        {
+          "framework": "aicpa-tsc-2017",
+          "relationship": "intersects-with",
+          "requirement": "CC7.1"
+        },
+        {
+          "framework": "iso-27001-2022-a8",
+          "relationship": "intersects-with",
+          "requirement": "A.8.29"
+        },
+        {
+          "framework": "owasp-asvs-5.0",
+          "relationship": "intersects-with",
+          "requirement": "V15.2.1"
+        }
+      ],
+      "status": "pass",
+      "title": "A security scan ran on the build and its loop completed"
+    },
+    {
+      "control": "BPC-BLD-07",
+      "detail": "verification_status.post_pentest is 'pending'",
+      "evidence": "conductor-state.json: verification_status.post_pentest",
+      "items": [],
+      "items_total": 0,
+      "mappings": [
+        {
+          "framework": "nist-ssdf-1.1",
+          "relationship": "intersects-with",
+          "requirement": "PW.8.2"
+        },
+        {
+          "framework": "nist-ssdf-1.1",
+          "relationship": "intersects-with",
+          "requirement": "RV.1.2"
+        },
+        {
+          "framework": "nist-sp-800-218a",
+          "relationship": "intersects-with",
+          "requirement": "PW.8.2"
+        },
+        {
+          "framework": "nist-sp-800-218a",
+          "relationship": "intersects-with",
+          "requirement": "RV.1.2"
+        },
+        {
+          "framework": "iso-27001-2022-a8",
+          "relationship": "intersects-with",
+          "requirement": "A.8.29"
+        }
+      ],
+      "status": "no_evidence",
+      "title": "The build was penetration tested"
+    },
+    {
+      "control": "BPC-BLD-08",
+      "detail": "verification_status.post_supply_chain is 'advisory_pass_with_findings'",
+      "evidence": "conductor-state.json: verification_status.post_supply_chain",
+      "items": [
+        "left-pad 1.3.0 is unmaintained; tracked as DEP-7"
+      ],
+      "items_total": 1,
+      "mappings": [
+        {
+          "framework": "nist-ssdf-1.1",
+          "relationship": "intersects-with",
+          "requirement": "PW.4.1"
+        },
+        {
+          "framework": "nist-ssdf-1.1",
+          "relationship": "intersects-with",
+          "requirement": "PW.4.4"
+        },
+        {
+          "framework": "nist-sp-800-218a",
+          "relationship": "intersects-with",
+          "requirement": "PW.4.1"
+        },
+        {
+          "framework": "nist-sp-800-218a",
+          "relationship": "intersects-with",
+          "requirement": "PW.4.4"
+        },
+        {
+          "framework": "owasp-asvs-5.0",
+          "relationship": "intersects-with",
+          "requirement": "V15.1.2"
+        },
+        {
+          "framework": "owasp-asvs-5.0",
+          "relationship": "intersects-with",
+          "requirement": "V15.2.1"
+        }
+      ],
+      "status": "pass",
+      "title": "Third-party components were checked"
+    },
+    {
+      "control": "BPC-BLD-09",
+      "detail": "3 agent instances, each with an nhi_id",
+      "evidence": "conductor-state.json: agent_instances (each with an nhi_id)",
+      "items": [
+        "nhi-ciso-01: ciso (completed)",
+        "nhi-builder-01: builder (completed)",
+        "nhi-pentest-01: pentest (running)"
+      ],
+      "items_total": 3,
+      "mappings": [
+        {
+          "framework": "nist-ai-rmf-1.0",
+          "relationship": "intersects-with",
+          "requirement": "GOVERN_1.6"
+        },
+        {
+          "framework": "nist-ai-rmf-1.0",
+          "relationship": "intersects-with",
+          "requirement": "MEASURE_2.8"
+        },
+        {
+          "framework": "iso-42001-2023",
+          "relationship": "intersects-with",
+          "requirement": "A.9.2"
+        }
+      ],
+      "status": "pass",
+      "title": "Every agent that worked on the build has a recorded identity"
+    },
+    {
+      "control": "BPC-BLD-10",
+      "detail": "4 file changes to 3 files, each with an agent and phase",
+      "evidence": ".conductor/change-log.jsonl: entries written since the build started",
+      "items": [],
+      "items_total": 0,
+      "mappings": [
+        {
+          "framework": "nist-ssdf-1.1",
+          "relationship": "intersects-with",
+          "requirement": "PO.3.3"
+        },
+        {
+          "framework": "nist-sp-800-218a",
+          "relationship": "intersects-with",
+          "requirement": "PO.3.3"
+        },
+        {
+          "framework": "aicpa-tsc-2017",
+          "relationship": "intersects-with",
+          "requirement": "CC8.1"
+        },
+        {
+          "framework": "iso-27001-2022-a8",
+          "relationship": "intersects-with",
+          "requirement": "A.8.32"
+        }
+      ],
+      "status": "pass",
+      "title": "Every file change in the build is attributed to an agent and phase"
+    },
+    {
+      "control": "BPC-BLD-11",
+      "detail": "failed_tasks is empty",
+      "evidence": "conductor-state.json: failed_tasks is empty",
+      "items": [],
+      "items_total": 0,
+      "mappings": [
+        {
+          "framework": "sox-itgc",
+          "relationship": "intersects-with",
+          "requirement": "CO-3"
+        }
+      ],
+      "status": "pass",
+      "title": "No task of the build was left failed"
+    },
+    {
+      "control": "BPC-BLD-12",
+      "detail": "verification_status.pre_release is absent",
+      "evidence": "conductor-state.json: verification_status.pre_release",
+      "items": [],
+      "items_total": 0,
+      "mappings": [
+        {
+          "framework": "aicpa-tsc-2017",
+          "relationship": "intersects-with",
+          "requirement": "CC8.1"
+        },
+        {
+          "framework": "iso-27001-2022-a8",
+          "relationship": "intersects-with",
+          "requirement": "A.8.32"
+        },
+        {
+          "framework": "sox-itgc",
+          "relationship": "intersects-with",
+          "requirement": "PD-1"
+        }
+      ],
+      "status": "no_evidence",
+      "title": "The release gate passed"
+    },
+    {
+      "control": "BPC-BLD-13",
+      "detail": "no compliance-evidence/attestations/",
+      "evidence": "compliance-evidence/attestations/: a DSSE envelope (in-toto statement, SLSA provenance predicate) with at least one signature",
+      "items": [],
+      "items_total": 0,
+      "mappings": [
+        {
+          "framework": "slsa-1.2",
+          "relationship": "intersects-with",
+          "requirement": "build-l1"
+        },
+        {
+          "framework": "slsa-1.2",
+          "relationship": "intersects-with",
+          "requirement": "build-l2"
+        },
+        {
+          "framework": "nist-ssdf-1.1",
+          "relationship": "intersects-with",
+          "requirement": "PS.2.1"
+        },
+        {
+          "framework": "nist-ssdf-1.1",
+          "relationship": "intersects-with",
+          "requirement": "PS.3.1"
+        },
+        {
+          "framework": "nist-sp-800-218a",
+          "relationship": "intersects-with",
+          "requirement": "PS.2.1"
+        },
+        {
+          "framework": "nist-sp-800-218a",
+          "relationship": "intersects-with",
+          "requirement": "PS.3.1"
+        }
+      ],
+      "status": "no_evidence",
+      "title": "The build's output has signed SLSA provenance"
+    }
+  ],
+  "evidence_files": [
+    {
+      "path": ".conductor/change-log.jsonl",
+      "sha256": "4b4049ea27250e1acecf563e33b5432a15a989483fc330aaa7f5d81c4ddcaacb"
+    },
+    {
+      "path": "BRD-tracker.json",
+      "sha256": "b8823083c4c541b0e9de79a7bd989cc9172c432839c3c1deeb8dc904cf193454"
+    },
+    {
+      "path": "conductor-state.json",
+      "sha256": "ca2660bb8e6cb0e21754a7ba1084220a44d9f22e7daaaa45791bb597c7989e24"
+    }
+  ],
+  "frameworks": {
+    "aicpa-tsc-2017": {
+      "counts": {
+        "gap": 0,
+        "met": 1,
+        "no_evidence": 1,
+        "not_covered": 12
+      },
+      "requirements": [
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-06",
+              "relationship": "intersects-with",
+              "status": "pass"
+            }
+          ],
+          "requirement": "CC7.1",
+          "status": "met",
+          "text": "Configuration changes and newly found vulnerabilities are detected and monitored.",
+          "title": "CC7.1"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-04",
+              "relationship": "intersects-with",
+              "status": "pass"
+            },
+            {
+              "control": "BPC-BLD-10",
+              "relationship": "intersects-with",
+              "status": "pass"
+            },
+            {
+              "control": "BPC-BLD-12",
+              "relationship": "intersects-with",
+              "status": "no_evidence"
+            }
+          ],
+          "requirement": "CC8.1",
+          "status": "no_evidence",
+          "text": "Changes to infrastructure, data, software and procedures are authorised, tested, approved and documented before they are put into operation.",
+          "title": "CC8.1"
+        }
+      ],
+      "title": "SOC 2 Trust Services Criteria (selected common criteria)"
+    },
+    "eu-ai-act-2024": {
+      "counts": {
+        "gap": 0,
+        "met": 0,
+        "no_evidence": 0,
+        "not_covered": 24
+      },
+      "requirements": [],
+      "title": "EU AI Act, Regulation (EU) 2024/1689 (selected obligations)"
+    },
+    "iso-27001-2022-a8": {
+      "counts": {
+        "gap": 1,
+        "met": 2,
+        "no_evidence": 2,
+        "not_covered": 5
+      },
+      "requirements": [
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-01",
+              "relationship": "intersects-with",
+              "status": "fail"
+            },
+            {
+              "control": "BPC-BLD-02",
+              "relationship": "intersects-with",
+              "status": "pass"
+            }
+          ],
+          "requirement": "A.8.26",
+          "status": "gap",
+          "text": "Security requirements are identified and agreed when applications are specified or acquired.",
+          "title": "A.8.26"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-03",
+              "relationship": "intersects-with",
+              "status": "pass"
+            }
+          ],
+          "requirement": "A.8.27",
+          "status": "met",
+          "text": "Engineering principles for secure systems are documented, kept current and applied.",
+          "title": "A.8.27"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-05",
+              "relationship": "intersects-with",
+              "status": "pass"
+            }
+          ],
+          "requirement": "A.8.28",
+          "status": "met",
+          "text": "Secure coding principles are applied when writing software.",
+          "title": "A.8.28"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-04",
+              "relationship": "intersects-with",
+              "status": "pass"
+            },
+            {
+              "control": "BPC-BLD-06",
+              "relationship": "intersects-with",
+              "status": "pass"
+            },
+            {
+              "control": "BPC-BLD-07",
+              "relationship": "intersects-with",
+              "status": "no_evidence"
+            }
+          ],
+          "requirement": "A.8.29",
+          "status": "no_evidence",
+          "text": "Security testing is defined and carried out during development and before acceptance.",
+          "title": "A.8.29"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-10",
+              "relationship": "intersects-with",
+              "status": "pass"
+            },
+            {
+              "control": "BPC-BLD-12",
+              "relationship": "intersects-with",
+              "status": "no_evidence"
+            }
+          ],
+          "requirement": "A.8.32",
+          "status": "no_evidence",
+          "text": "Changes to information processing facilities and systems follow change management procedures.",
+          "title": "A.8.32"
+        }
+      ],
+      "title": "ISO/IEC 27001:2022 Annex A 8.25 to 8.34"
+    },
+    "iso-42001-2023": {
+      "counts": {
+        "gap": 0,
+        "met": 1,
+        "no_evidence": 0,
+        "not_covered": 37
+      },
+      "requirements": [
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-09",
+              "relationship": "intersects-with",
+              "status": "pass"
+            }
+          ],
+          "requirement": "A.9.2",
+          "status": "met",
+          "text": "Processes for using AI systems responsibly are defined.",
+          "title": "A.9.2"
+        }
+      ],
+      "title": "ISO/IEC 42001:2023 Annex A AI management system controls"
+    },
+    "naic-668": {
+      "counts": {
+        "gap": 0,
+        "met": 0,
+        "no_evidence": 0,
+        "not_covered": 11
+      },
+      "requirements": [],
+      "title": "NAIC Insurance Data Security Model Law (#668)"
+    },
+    "nist-ai-600-1": {
+      "counts": {
+        "gap": 0,
+        "met": 0,
+        "no_evidence": 0,
+        "not_covered": 212
+      },
+      "requirements": [],
+      "title": "NIST AI 600-1 Generative AI Profile (suggested actions)"
+    },
+    "nist-ai-rmf-1.0": {
+      "counts": {
+        "gap": 0,
+        "met": 2,
+        "no_evidence": 0,
+        "not_covered": 70
+      },
+      "requirements": [
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-09",
+              "relationship": "intersects-with",
+              "status": "pass"
+            }
+          ],
+          "requirement": "GOVERN_1.6",
+          "status": "met",
+          "text": "Mechanisms are in place to inventory AI systems and are resourced according to organizational risk priorities.",
+          "title": "GOVERN 1.6"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-09",
+              "relationship": "intersects-with",
+              "status": "pass"
+            }
+          ],
+          "requirement": "MEASURE_2.8",
+          "status": "met",
+          "text": "Risks associated with transparency and accountability – as identified in the MAP function – are examined and documented.",
+          "title": "MEASURE 2.8"
+        }
+      ],
+      "title": "NIST AI 100-1 Artificial Intelligence Risk Management Framework 1.0"
+    },
+    "nist-sp-800-218a": {
+      "counts": {
+        "gap": 1,
+        "met": 6,
+        "no_evidence": 4,
+        "not_covered": 37
+      },
+      "requirements": [
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-02",
+              "relationship": "intersects-with",
+              "status": "pass"
+            }
+          ],
+          "requirement": "PO.1.2",
+          "status": "met",
+          "text": "Identify and document all security requirements for organization-developed software to meet, and maintain the requirements over time.",
+          "title": "PO.1.2"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-10",
+              "relationship": "intersects-with",
+              "status": "pass"
+            }
+          ],
+          "requirement": "PO.3.3",
+          "status": "met",
+          "text": "Configure tools to generate artifacts of their support of secure software development practices as defined by the organization.",
+          "title": "PO.3.3"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-13",
+              "relationship": "intersects-with",
+              "status": "no_evidence"
+            }
+          ],
+          "requirement": "PS.2.1",
+          "status": "no_evidence",
+          "text": "Make software integrity verification information available to software acquirers.",
+          "title": "PS.2.1"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-13",
+              "relationship": "intersects-with",
+              "status": "no_evidence"
+            }
+          ],
+          "requirement": "PS.3.1",
+          "status": "no_evidence",
+          "text": "Securely archive the necessary files and supporting data (e.g., integrity verification information, provenance data) to be retained for each software release.",
+          "title": "PS.3.1"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-01",
+              "relationship": "intersects-with",
+              "status": "fail"
+            }
+          ],
+          "requirement": "PW.1.2",
+          "status": "gap",
+          "text": "Track and maintain the software’s security requirements, risks, and design decisions.",
+          "title": "PW.1.2"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-03",
+              "relationship": "intersects-with",
+              "status": "pass"
+            }
+          ],
+          "requirement": "PW.2.1",
+          "status": "met",
+          "text": "Have 1) a qualified person (or people) who were not involved with the design and 2) automated processes instantiated in the toolchain review the software design to confirm and enforce that it meets all of the security requirements and satisfactorily addresses the identified risk information.",
+          "title": "PW.2.1"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-08",
+              "relationship": "intersects-with",
+              "status": "pass"
+            }
+          ],
+          "requirement": "PW.4.1",
+          "status": "met",
+          "text": "Acquire and maintain well-secured software components (e.g., software libraries, modules, middleware, frameworks) from commercial, open-source, and other third-party developers for use by the organization’s software.",
+          "title": "PW.4.1"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-08",
+              "relationship": "intersects-with",
+              "status": "pass"
+            }
+          ],
+          "requirement": "PW.4.4",
+          "status": "met",
+          "text": "Verify that acquired commercial, open-source, and all other third-party software components comply with the requirements, as defined by the organization, throughout their life cycles.",
+          "title": "PW.4.4"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-05",
+              "relationship": "intersects-with",
+              "status": "pass"
+            },
+            {
+              "control": "BPC-BLD-06",
+              "relationship": "intersects-with",
+              "status": "pass"
+            }
+          ],
+          "requirement": "PW.7.2",
+          "status": "met",
+          "text": "Perform the code review and/or code analysis based on the organization’s secure coding standards, and record and triage all discovered issues and recommended remediations in the development team’s workflow or issue tracking system.",
+          "title": "PW.7.2"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-04",
+              "relationship": "intersects-with",
+              "status": "pass"
+            },
+            {
+              "control": "BPC-BLD-07",
+              "relationship": "intersects-with",
+              "status": "no_evidence"
+            }
+          ],
+          "requirement": "PW.8.2",
+          "status": "no_evidence",
+          "text": "Scope the testing, design the tests, perform the testing, and document the results, including recording and triaging all discovered issues and recommended remediations in the development team’s workflow or issue tracking system.",
+          "title": "PW.8.2"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-06",
+              "relationship": "intersects-with",
+              "status": "pass"
+            },
+            {
+              "control": "BPC-BLD-07",
+              "relationship": "intersects-with",
+              "status": "no_evidence"
+            }
+          ],
+          "requirement": "RV.1.2",
+          "status": "no_evidence",
+          "text": "Review, analyze, and/or test the software’s code to identify or confirm the presence of previously undetected vulnerabilities.",
+          "title": "RV.1.2"
+        }
+      ],
+      "title": "NIST SP 800-218A SSDF Community Profile for Generative AI and Dual-Use Foundation Models"
+    },
+    "nist-ssdf-1.1": {
+      "counts": {
+        "gap": 1,
+        "met": 6,
+        "no_evidence": 4,
+        "not_covered": 31
+      },
+      "requirements": [
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-02",
+              "relationship": "intersects-with",
+              "status": "pass"
+            }
+          ],
+          "requirement": "PO.1.2",
+          "status": "met",
+          "text": "Identify and document all security requirements for organization-developed software to meet, and maintain the requirements over time.",
+          "title": "PO.1.2"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-10",
+              "relationship": "intersects-with",
+              "status": "pass"
+            }
+          ],
+          "requirement": "PO.3.3",
+          "status": "met",
+          "text": "Configure tools to generate artifacts of their support of secure software development practices as defined by the organization.",
+          "title": "PO.3.3"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-13",
+              "relationship": "intersects-with",
+              "status": "no_evidence"
+            }
+          ],
+          "requirement": "PS.2.1",
+          "status": "no_evidence",
+          "text": "Make software integrity verification information available to software acquirers.",
+          "title": "PS.2.1"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-13",
+              "relationship": "intersects-with",
+              "status": "no_evidence"
+            }
+          ],
+          "requirement": "PS.3.1",
+          "status": "no_evidence",
+          "text": "Securely archive the necessary files and supporting data (e.g., integrity verification information, provenance data) to be retained for each software release.",
+          "title": "PS.3.1"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-01",
+              "relationship": "intersects-with",
+              "status": "fail"
+            }
+          ],
+          "requirement": "PW.1.2",
+          "status": "gap",
+          "text": "Track and maintain the software’s security requirements, risks, and design decisions.",
+          "title": "PW.1.2"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-03",
+              "relationship": "intersects-with",
+              "status": "pass"
+            }
+          ],
+          "requirement": "PW.2.1",
+          "status": "met",
+          "text": "Have 1) a qualified person (or people) who were not involved with the design and/or 2) automated processes instantiated in the toolchain review the software design to confirm and enforce that it meets all of the security requirements and satisfactorily addresses the identified risk information.",
+          "title": "PW.2.1"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-08",
+              "relationship": "intersects-with",
+              "status": "pass"
+            }
+          ],
+          "requirement": "PW.4.1",
+          "status": "met",
+          "text": "Acquire and maintain well-secured software components (e.g., software libraries, modules, middleware, frameworks) from commercial, open-source, and other third-party developers for use by the organization’s software.",
+          "title": "PW.4.1"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-08",
+              "relationship": "intersects-with",
+              "status": "pass"
+            }
+          ],
+          "requirement": "PW.4.4",
+          "status": "met",
+          "text": "Verify that acquired commercial, open-source, and all other third-party software components comply with the requirements, as defined by the organization, throughout their life cycles.",
+          "title": "PW.4.4"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-05",
+              "relationship": "intersects-with",
+              "status": "pass"
+            },
+            {
+              "control": "BPC-BLD-06",
+              "relationship": "intersects-with",
+              "status": "pass"
+            }
+          ],
+          "requirement": "PW.7.2",
+          "status": "met",
+          "text": "Perform the code review and/or code analysis based on the organization’s secure coding standards, and record and triage all discovered issues and recommended remediations in the development team’s workflow or issue tracking system.",
+          "title": "PW.7.2"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-04",
+              "relationship": "intersects-with",
+              "status": "pass"
+            },
+            {
+              "control": "BPC-BLD-07",
+              "relationship": "intersects-with",
+              "status": "no_evidence"
+            }
+          ],
+          "requirement": "PW.8.2",
+          "status": "no_evidence",
+          "text": "Scope the testing, design the tests, perform the testing, and document the results, including recording and triaging all discovered issues and recommended remediations in the development team’s workflow or issue tracking system.",
+          "title": "PW.8.2"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-06",
+              "relationship": "intersects-with",
+              "status": "pass"
+            },
+            {
+              "control": "BPC-BLD-07",
+              "relationship": "intersects-with",
+              "status": "no_evidence"
+            }
+          ],
+          "requirement": "RV.1.2",
+          "status": "no_evidence",
+          "text": "Review, analyze, and/or test the software’s code to identify or confirm the presence of previously undetected vulnerabilities.",
+          "title": "RV.1.2"
+        }
+      ],
+      "title": "NIST SP 800-218 Secure Software Development Framework v1.1"
+    },
+    "nydfs-500-2023": {
+      "counts": {
+        "gap": 0,
+        "met": 0,
+        "no_evidence": 0,
+        "not_covered": 16
+      },
+      "requirements": [],
+      "title": "NYDFS 23 NYCRR Part 500 (as amended 2023)"
+    },
+    "owasp-asvs-5.0": {
+      "counts": {
+        "gap": 0,
+        "met": 2,
+        "no_evidence": 0,
+        "not_covered": 11
+      },
+      "requirements": [
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-08",
+              "relationship": "intersects-with",
+              "status": "pass"
+            }
+          ],
+          "requirement": "V15.1.2",
+          "status": "met",
+          "text": "An inventory such as an SBOM lists every third-party library, and components come from predefined, trusted and maintained repositories (Level 2).",
+          "title": "V15.1.2"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-06",
+              "relationship": "intersects-with",
+              "status": "pass"
+            },
+            {
+              "control": "BPC-BLD-08",
+              "relationship": "intersects-with",
+              "status": "pass"
+            }
+          ],
+          "requirement": "V15.2.1",
+          "status": "met",
+          "text": "Every component is within its documented update and remediation time frame (Level 1).",
+          "title": "V15.2.1"
+        }
+      ],
+      "title": "OWASP ASVS 5.0.0 Level 2, V15 Secure Coding and Architecture"
+    },
+    "slsa-1.2": {
+      "counts": {
+        "gap": 0,
+        "met": 0,
+        "no_evidence": 2,
+        "not_covered": 5
+      },
+      "requirements": [
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-13",
+              "relationship": "intersects-with",
+              "status": "no_evidence"
+            }
+          ],
+          "requirement": "build-l1",
+          "status": "no_evidence",
+          "text": "Provenance describing how the artifact was built exists and is distributed with it.",
+          "title": "build-l1"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-13",
+              "relationship": "intersects-with",
+              "status": "no_evidence"
+            }
+          ],
+          "requirement": "build-l2",
+          "status": "no_evidence",
+          "text": "Builds run on a hosted build platform that generates and signs the provenance itself.",
+          "title": "build-l2"
+        }
+      ],
+      "title": "SLSA v1.2 Build and Source tracks"
+    },
+    "sox-itgc": {
+      "counts": {
+        "gap": 0,
+        "met": 2,
+        "no_evidence": 1,
+        "not_covered": 11
+      },
+      "requirements": [
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-04",
+              "relationship": "intersects-with",
+              "status": "pass"
+            }
+          ],
+          "requirement": "PC-2",
+          "status": "met",
+          "text": "Changes are tested before they reach production.",
+          "title": "PC-2"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-12",
+              "relationship": "intersects-with",
+              "status": "no_evidence"
+            }
+          ],
+          "requirement": "PD-1",
+          "status": "no_evidence",
+          "text": "New systems and major projects are approved, tested and accepted before go-live, with data conversion checked.",
+          "title": "PD-1"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-11",
+              "relationship": "intersects-with",
+              "status": "pass"
+            }
+          ],
+          "requirement": "CO-3",
+          "status": "met",
+          "text": "Incidents and problems are recorded, tracked and resolved.",
+          "title": "CO-3"
+        }
+      ],
+      "title": "IT general controls for SOX 404 (bulletproof-compliance model)"
+    }
+  },
+  "missing": [
+    {
+      "control": "BPC-BLD-07",
+      "needs": "conductor-state.json: verification_status.post_pentest = 'pass' (now 'pending')"
+    },
+    {
+      "control": "BPC-BLD-12",
+      "needs": "conductor-state.json: verification_status.pre_release = 'pass' (now absent)"
+    },
+    {
+      "control": "BPC-BLD-13",
+      "needs": "compliance-evidence/attestations/: signed SLSA provenance for the build's output (none)"
+    }
+  ],
+  "notes": [
+    ".conductor/change-log.jsonl: 1 lines are from before this build started (or undated) and were not counted"
+  ],
+  "schema": "bpc.build-report/v1",
+  "summary": {
+    "fail": 1,
+    "no_evidence": 3,
+    "pass": 9
+  },
+  "yardstick": [
+    {
+      "controls": [
+        {
+          "control": "BPC-BLD-01",
+          "requirements": [
+            "PW.1.2"
+          ],
+          "status": "fail",
+          "title": "Every requirement of the build is tracked to a final state"
+        },
+        {
+          "control": "BPC-BLD-02",
+          "requirements": [
+            "PO.1.2"
+          ],
+          "status": "pass",
+          "title": "Security requirements were reviewed before design"
+        },
+        {
+          "control": "BPC-BLD-03",
+          "requirements": [
+            "PW.2.1"
+          ],
+          "status": "pass",
+          "title": "The design was reviewed before it was built"
+        },
+        {
+          "control": "BPC-BLD-04",
+          "requirements": [
+            "PW.8.2"
+          ],
+          "status": "pass",
+          "title": "The build's tests were run and passed"
+        },
+        {
+          "control": "BPC-BLD-05",
+          "requirements": [
+            "PW.7.2"
+          ],
+          "status": "pass",
+          "title": "The code was reviewed and the agreed findings were fixed"
+        },
+        {
+          "control": "BPC-BLD-06",
+          "requirements": [
+            "PW.7.2",
+            "RV.1.2"
+          ],
+          "status": "pass",
+          "title": "A security scan ran on the build and its loop completed"
+        },
+        {
+          "control": "BPC-BLD-07",
+          "requirements": [
+            "PW.8.2",
+            "RV.1.2"
+          ],
+          "status": "no_evidence",
+          "title": "The build was penetration tested"
+        },
+        {
+          "control": "BPC-BLD-08",
+          "requirements": [
+            "PW.4.1",
+            "PW.4.4"
+          ],
+          "status": "pass",
+          "title": "Third-party components were checked"
+        },
+        {
+          "control": "BPC-BLD-10",
+          "requirements": [
+            "PO.3.3"
+          ],
+          "status": "pass",
+          "title": "Every file change in the build is attributed to an agent and phase"
+        },
+        {
+          "control": "BPC-BLD-13",
+          "requirements": [
+            "PS.2.1",
+            "PS.3.1"
+          ],
+          "status": "no_evidence",
+          "title": "The build's output has signed SLSA provenance"
+        }
+      ],
+      "counts": {
+        "fail": 1,
+        "no_evidence": 2,
+        "pass": 7
+      },
+      "framework": "nist-ssdf-1.1",
+      "label": "NIST SSDF (SP 800-218 v1.1): the development process",
+      "note": null,
+      "requirements": [
+        {
+          "requirement": "PO.1.2",
+          "status": "met"
+        },
+        {
+          "requirement": "PO.3.3",
+          "status": "met"
+        },
+        {
+          "requirement": "PS.2.1",
+          "status": "no_evidence"
+        },
+        {
+          "requirement": "PS.3.1",
+          "status": "no_evidence"
+        },
+        {
+          "requirement": "PW.1.2",
+          "status": "gap"
+        },
+        {
+          "requirement": "PW.2.1",
+          "status": "met"
+        },
+        {
+          "requirement": "PW.4.1",
+          "status": "met"
+        },
+        {
+          "requirement": "PW.4.4",
+          "status": "met"
+        },
+        {
+          "requirement": "PW.7.2",
+          "status": "met"
+        },
+        {
+          "requirement": "PW.8.2",
+          "status": "no_evidence"
+        },
+        {
+          "requirement": "RV.1.2",
+          "status": "no_evidence"
+        }
+      ],
+      "requirements_in_scope": 42,
+      "verdict": "fail"
+    },
+    {
+      "controls": [
+        {
+          "control": "BPC-BLD-06",
+          "requirements": [
+            "V15.2.1"
+          ],
+          "status": "pass",
+          "title": "A security scan ran on the build and its loop completed"
+        },
+        {
+          "control": "BPC-BLD-08",
+          "requirements": [
+            "V15.1.2",
+            "V15.2.1"
+          ],
+          "status": "pass",
+          "title": "Third-party components were checked"
+        }
+      ],
+      "counts": {
+        "fail": 0,
+        "no_evidence": 0,
+        "pass": 2
+      },
+      "framework": "owasp-asvs-5.0",
+      "label": "OWASP ASVS 5.0.0 Level 2: application security (V15, the build-time chapter)",
+      "note": "ASVS chapters V1 to V14, V16 and V17 verify the running application; grade them with an ASVS Level 2 verification of the application, which build evidence does not provide.",
+      "requirements": [
+        {
+          "requirement": "V15.1.2",
+          "status": "met"
+        },
+        {
+          "requirement": "V15.2.1",
+          "status": "met"
+        }
+      ],
+      "requirements_in_scope": 13,
+      "verdict": "pass"
+    },
+    {
+      "controls": [
+        {
+          "control": "BPC-BLD-13",
+          "requirements": [
+            "build-l1",
+            "build-l2"
+          ],
+          "status": "no_evidence",
+          "title": "The build's output has signed SLSA provenance"
+        }
+      ],
+      "counts": {
+        "fail": 0,
+        "no_evidence": 1,
+        "pass": 0
+      },
+      "framework": "slsa-1.2",
+      "label": "SLSA Build Level 2: signed, traceable builds",
+      "note": "Build Level 2 also needs the provenance to be generated and signed by a hosted build platform; this report does not verify the signature or the builder.",
+      "requirements": [
+        {
+          "requirement": "build-l1",
+          "status": "no_evidence"
+        },
+        {
+          "requirement": "build-l2",
+          "status": "no_evidence"
+        }
+      ],
+      "requirements_in_scope": 2,
+      "verdict": "no_evidence"
+    }
+  ]
+}

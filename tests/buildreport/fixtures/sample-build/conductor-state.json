@@ -1,0 +1,61 @@
+{
+  "schema_version": "1.0",
+  "project_name": "payments-api",
+  "initiated_at": "2026-12-01T09:00:00Z",
+  "last_updated": "2026-12-01T16:42:10Z",
+  "workflow_type": "feature",
+  "tier": "STANDARD",
+  "current_phase": {"number": 6, "name": "Security and supply chain", "started_at": "2026-12-01T15:10:00Z"},
+  "current_step": {"number": 14, "name": "Penetration test", "assigned_agent": "pentest", "started_at": "2026-12-01T16:30:00Z", "status": "in_progress"},
+  "task_queue": [{"step": 15, "name": "Release gate", "agent": "release-manager"}],
+  "completed_tasks": [
+    {"step": 1, "name": "Security requirements", "agent": "ciso", "completed_at": "2026-12-01T09:40:00Z", "outcome": "success"},
+    {"step": 4, "name": "Architecture", "agent": "architect", "completed_at": "2026-12-01T10:55:00Z", "outcome": "success"},
+    {"step": 9, "name": "Implementation", "agent": "builder", "completed_at": "2026-12-01T13:20:00Z", "outcome": "success"},
+    {"step": 11, "name": "Tests", "agent": "qa", "completed_at": "2026-12-01T14:05:00Z", "outcome": "success"}
+  ],
+  "failed_tasks": [],
+  "verification_status": {
+    "post_ciso": "pass",
+    "post_extraction": "pass",
+    "post_architect": "pass",
+    "post_qa": "pass",
+    "post_implementation": "pass",
+    "post_documentation": "pending",
+    "post_pentest": "pending",
+    "post_supply_chain": "advisory_pass_with_findings",
+    "pre_release": null,
+    "advisory_findings": ["left-pad 1.3.0 is unmaintained; tracked as DEP-7"]
+  },
+  "hardening": {
+    "status": "completed",
+    "iteration": 2,
+    "maxIterations": 3,
+    "scanHistory": [{"scanId": "s-101", "critical": 1, "high": 2}, {"scanId": "s-102", "critical": 0, "high": 0}],
+    "unfixableFindings": ["CWE-1333 in a vendored regex; accepted until the vendor fix (DEP-9)"],
+    "lastScanId": "s-102"
+  },
+  "adversarialReview": {
+    "status": "completed",
+    "claudeReviewComplete": true,
+    "geminiReviewComplete": true,
+    "agreedFindings": 3,
+    "disputedFindings": 1,
+    "resolvedViaDebate": 1,
+    "debateRoundsUsed": 1,
+    "remediationComplete": true,
+    "finalScore": 92
+  },
+  "agent_instances": [
+    {"nhi_id": "nhi-ciso-01", "agent": "ciso", "status": "completed"},
+    {"nhi_id": "nhi-builder-01", "agent": "builder", "status": "completed"},
+    {"nhi_id": "nhi-pentest-01", "agent": "pentest", "status": "running"}
+  ],
+  "governance": {
+    "manifest_id": "default",
+    "manifest_version": "1",
+    "manifest_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "trust_level": 3,
+    "audit_session_id": "7d0c4c1e-2b7a-4f7e-9a51-3f7f1e0a9b42"
+  }
+}
