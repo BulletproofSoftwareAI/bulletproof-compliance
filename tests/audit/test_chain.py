@@ -197,3 +197,15 @@ def test_rows_cut_from_the_end_with_their_checkpoint_are_caught_with_the_head(tm
     assert main(["show", BUILD, "--chain", str(cut), f"--chain-key={key_text}",
                  f"--chain-head=governance={rows[-1]['hash']}"]) == EXIT_FAILED
     assert main(["show", BUILD, "--chain", str(cut), "--chain-head=nohash"]) == 2
+
+
+@pytest.mark.parametrize("content", ["empty", "all-elided"])
+def test_a_head_for_a_chain_that_is_not_there_fails(tmp_path, content, capsys):
+    """An export emptied, or with every named row elided, cannot dodge --chain-head."""
+    rows = chained(VECTOR_ROWS)
+    lines = [] if content == "empty" else [
+        {"seq": r["seq"], "prev_hash": r["prev_hash"], "hash": r["hash"], "elided": True} for r in rows]
+    path = write(tmp_path / "x.jsonl", lines)
+    assert main(["show", BUILD, "--chain", str(path), f"--chain-head=governance={rows[-1]['hash']}",
+                 "--session", S1]) == EXIT_FAILED
+    assert "--chain-head was given for chain 'governance'" in capsys.readouterr().out

@@ -63,7 +63,7 @@ class Event:
     def body(self) -> dict[str, Any]:
         return {
             "ts": self.ts, "source": self.source, "source_seq": self.source_seq, "kind": self.kind,
-            "summary": safe_text(self.summary), "ref": safe_text(self.ref), "integrity": self.integrity,
+            "summary": _inert_text(self.summary), "ref": _inert_text(self.ref), "integrity": self.integrity,
             "session_id": _opt_text(self.session_id), "tool_use_id": _opt_text(self.tool_use_id),
             "attrs": plain(self.attrs),
         }
@@ -82,9 +82,10 @@ class SourceResult:
 
     def summary(self) -> dict[str, Any]:
         return {
-            "name": self.name, "location": self.location, "status": self.status,
-            "integrity": self.integrity if self.status == "ok" else None, "detail": self.detail,
-            "scanned": self.scanned, "matched": len(self.events), "warnings": list(self.warnings),
+            "name": _inert_text(self.name),
+            "location": None if self.location is None else _inert_text(self.location), "status": self.status,
+            "integrity": self.integrity if self.status == "ok" else None, "detail": _inert_text(self.detail),
+            "scanned": self.scanned, "matched": len(self.events), "warnings": [_inert_text(w) for w in self.warnings],
         }
 
 
@@ -132,6 +133,11 @@ def safe_text(value: Any) -> str:
     except UnicodeEncodeError:
         text = text.encode("utf-8", "surrogatepass").decode("utf-8", "replace")
     return text
+
+
+def _inert_text(value: Any) -> str:
+    """Text for the export: encodable, and nothing in it a terminal would act on."""
+    return inert(safe_text(value))
 
 
 def _opt_text(value: Any) -> str | None:

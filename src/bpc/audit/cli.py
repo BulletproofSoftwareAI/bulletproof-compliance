@@ -123,10 +123,14 @@ def cmd_show(args: argparse.Namespace) -> int:
         id_set = frozenset(ids)
         given: dict[str, list[Path]] = {opt: [Path(p) for p in getattr(args, opt)] for opt, _ in _SOURCE_OPTIONS}
         named = {opt for opt, paths in given.items() if paths}  # on the command line, not discovered
+        chains_read: set[str] = set()
         if args.discover:
             for opt, paths in discover(ids).items():
                 if not given[opt]:
                     given[opt] = paths
+        outputs = {Path(p).resolve() for p in (args.jsonl, args.markdown) if p}
+        if outputs & {p.resolve() for paths in given.values() for p in paths}:
+            raise AuditError("an output file is one of the trails being read: refusing to overwrite it")
         results: list[SourceResult] = []
         for opt, name in _SOURCE_OPTIONS:
             if not given[opt]:
@@ -141,11 +145,19 @@ def cmd_show(args: argparse.Namespace) -> int:
                     continue
                 try:
                     results.append(_read(opt, path, id_set, args))
+                    if opt == "chain" and results[-1].status == "ok" and results[-1].scanned:
+                        chains_read.add(results[-1].name)
                 except AuditError:
                     raise
                 except Exception as exc:  # noqa: BLE001 - one unreadable trail never hides the others
                     results.append(SourceResult(name, str(path), status="error",
                                                 detail=f"could not be read: {type(exc).__name__}: {exc}"))
+        # A head given for a chain that was never read (empty, fully elided, misnamed) fails;
+        # it is never silently unused.
+        for chain_name in sorted(set(_chain_heads(args.chain_head)) - chains_read):
+            results.append(SourceResult(chain_name, None, status="error",
+                                        detail=f"--chain-head was given for chain {chain_name!r}, but no export "
+                                               "with rows of that chain was read (empty, fully elided or cut?)"))
         try:
             signer = FileSigner.load(args.sign_key) if args.sign_key else None
         except (KeyringError, OSError):

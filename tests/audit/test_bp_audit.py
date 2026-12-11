@@ -687,3 +687,20 @@ def test_an_older_bundle_is_caught_with_the_witness(tmp_path, capsys):
     assert main(["show", S1, "--compliance", str(old), anchor,
                  "--compliance-witness", str(tmp_path / "witness.txt")]) == EXIT_FAILED
     assert "rollback" in capsys.readouterr().out
+
+
+def test_refs_in_json_output_are_inert(tmp_path, capsys):
+    entry = {"type": "user", "uuid": "ok\u009b2J\u202eevil\u007f", "sessionId": S1,
+             "timestamp": "2026-12-11T06:34:00.000Z", "message": {"role": "user", "content": "hi"}}
+    path = tmp_path / "t.jsonl"
+    path.write_text(json.dumps(entry) + "\n")
+    assert main(["show", S1, "--transcript", str(path), "--json"]) == EXIT_OK
+    out = capsys.readouterr().out
+    assert "evil" in out and not any(c in out for c in ("\u009b", "\u202e", "\u007f"))
+
+
+def test_an_output_that_is_a_trail_is_refused(world, capsys):
+    before = world["transcript"].read_bytes()
+    rc = main(["show", S1, "--transcript", str(world["transcript"]), "--jsonl", str(world["transcript"])])
+    assert rc == EXIT_USAGE and world["transcript"].read_bytes() == before
+    assert "refusing to overwrite it" in capsys.readouterr().err
