@@ -87,6 +87,8 @@ Merkle root over the two rows: `34cecccf43b3f3da7aec8657402808ed9c6eb32c4b407b66
 
 bp-audit verifies all three in their own formats. None of them needs to move to bp-chain.
 
+**memory's preimages are ambiguous.** h1 and h2 join fields with `:`, so a `:` moved across a field boundary keeps every hash, signature and head intact. bp-audit closes the gap on read: the request must parse as a JSON object, the decision must be ALLOW, DENY or WARN, and the timestamp must be a time, or the trail fails. memory should hash an unambiguous preimage (canonical JSON of the fields, or length-prefixed fields) in its next proof version (T7).
+
 **Truncation.** A chain alone cannot show that entries were cut from its end, and neither can its checkpoints when the newest ones are cut with the rows. For compliance, pass `--compliance-witness FILE`, a witness checkpoint of the global log; the verifier then catches a history rolled back, cut short or rewritten, and without one its `no_witness` warning shows. For the others, pass the expected head: `--chain-head <chain>=<hash>` (the newest row's hash, from the tool's `audit verify`), `--broker-head sha256:…` (the head `aab verify-ledger` reports) and `--memory-head <h2>` (the newest proof's h2, or the last proof under a Merkle batch root). Without one, the source carries a warning that a cut tail cannot be detected.
 
 ## 3. The build id, and how every tool stamps it
@@ -217,7 +219,8 @@ So §2.2's "best" path, anchoring each trail's root in compliance, is the one th
 | trail content that cannot be encoded (a lone surrogate) | replaced with U+FFFD; never a traceback |
 | a bp-chain key is given but no checkpoint it signed covers any row | `failed` (checkpoints stripped?); exit 1 |
 | `--chain-head` names a chain no export had rows of (emptied, fully elided, misnamed) | `error`; exit 1, never a head silently unused |
-| `--jsonl` or `--markdown` names a trail being read | refused before anything is written; exit 2 |
+| `--jsonl` or `--markdown` names a trail being read, or a path inside a trail directory | refused before anything is written; exit 2 |
+| a memory proof whose fields are not what the engine writes (request not a JSON object, unknown decision, timestamp not a time) | `failed`; exit 1 (a moved field boundary) |
 | a memory proof whose request does not hash to its h1 | `failed`; exit 1, since the tool name, session or build shown would not be the one proven |
 | a compliance bundle leaves out projects in the global log | `failed`; exit 1, since a dropped project could hold this build's records. `--compliance-allow-partial` accepts a bundle scoped on purpose and keeps a warning |
 | nothing matches | exit 3 with "no entries matched" |
@@ -235,7 +238,7 @@ Services are read only when given.
 ## 9. Prototype (this PR)
 
 - **Code:** `src/bpc/audit/` (`model.py`, `keys.py`, `sources.py`, `chain.py`, `timeline.py`, `cli.py`); entry point `bp-audit`; no new dependency.
-- **Tests:** `tests/audit/`, 81 tests over fixture trails, including the §2.4 vectors and a bp-chain reader suite (`test_chain.py`).
+- **Tests:** `tests/audit/`, 86 tests over fixture trails, including the §2.4 vectors and a bp-chain reader suite (`test_chain.py`).
   - The broker export and memory proofs were made by **those tools' own code**: `fixtures/generate_broker_fixture.py` uses `aab.ledger.Ledger`, and `generate_memory_fixture.mjs` uses memory's `GuardrailProofEngine`. A passing verification is therefore cross-implementation evidence, not self-agreement.
   - The governance and memory SQLite schemas are copied verbatim from their sources.
   - The compliance bundle is written with `bpc hook`'s own `record_for` and the real `Ledger`.
@@ -274,7 +277,7 @@ Each task is one repo, independent of the others, testable alone against §2 and
 | T4 | conductor-kernel and conductor-dev | stamp `build_id` = `governance.audit_session_id` and `session_id` on every audit record; the file sink as bp-chain; export `BP_BUILD_ID` to subagents | kernel tests; bp-audit shows phase and gate rows under the build |
 | T5 | validation-gate | `build_id` in verdicts; bp-chain `verdicts.jsonl`; the event carries `build_id` | gate tests; tamper test |
 | T6 | authz-broker | optional `context.build_id` in `/v1/decide`, signed into the record; PEP clients forward it; publish test vectors | broker tests; bp-audit matches on it |
-| T7 | memory | proofs carry `build_id` and `session_id` from MCP `_meta` or `BP_BUILD_ID`, not the process id (`index.ts:465`) | proof tests; bp-audit matches a build |
+| T7 | memory | proofs carry `build_id` and `session_id` from MCP `_meta` or `BP_BUILD_ID`, not the process id (`index.ts:465`); a proof version with an unambiguous h1/h2 preimage (§2.5) | proof tests; bp-audit matches a build |
 | T8 | bulletproofsoftware (dashboard) | `/audit/<build_id>` page and the `bp audit` verb; grey "Not installed" for absent sources | container test with two trails present and the rest absent |
 | T9 | installer first-run test | the `live-audit-view` check runs `bp audit <id>` after the simulated session and asserts prompt, call, decision and refusal rows | the first-run "Track every step" and "Auditable output" rows pass |
 | T10 | compliance and the shared `.github` workflow | DSSE in-toto export attestation; the export digest in SLSA provenance byproducts; `BP_BUILD_ID` set from the CI run | verify with `bpc verify` plus `bp-audit verify` |

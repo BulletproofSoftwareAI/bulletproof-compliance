@@ -586,6 +586,8 @@ def read_memory(path: Path, ids: Ids, *, public: Ed25519PublicKey | None = None,
         elif hashlib.sha256(f"{r['policy_version']}:{r['operation_request']}".encode("utf-8")).hexdigest() \
                 != r["h1"]:
             bad = f"proof {i} ({r['id']}): operation_request does not hash to its h1 (edited after the proof?)"
+        elif (problem := _memory_fields(r)) is not None:
+            bad = f"proof {i} ({r['id']}): {problem}"
         elif public is not None:
             try:
                 public.verify(base64.b64decode(r["signature"], validate=True), bytes.fromhex(r["h2"]))
@@ -626,6 +628,27 @@ def read_memory(path: Path, ids: Ids, *, public: Ed25519PublicKey | None = None,
     stamp.close()
     result.status = "ok"
     return result
+
+
+_MEMORY_DECISIONS = frozenset({"ALLOW", "DENY", "WARN"})
+
+
+def _memory_fields(r: dict[str, Any]) -> str | None:
+    """h1 and h2 hash fields joined by ":", so a ":" moved across a field boundary keeps every
+    hash and signature intact. Each field must therefore be exactly what the engine writes:
+    the request a JSON object (JSON.stringify of one; no other split of the hashed text is),
+    the decision one of the engine's, the timestamp a time. Anything else fails the trail."""
+    try:
+        req = json.loads(r["operation_request"])
+    except (ValueError, RecursionError, TypeError):
+        req = None
+    if not isinstance(req, dict):
+        return "operation_request is not a JSON object (a field boundary moved?)"
+    if r["policy_decision"] not in _MEMORY_DECISIONS:
+        return f"policy_decision {str(r['policy_decision'])[:20]!r} is not one the engine writes"
+    if normalize_ts(r["timestamp"]) is None:
+        return "timestamp is not a time (a field boundary moved?)"
+    return None
 
 
 # ── Claude Code: session transcript ──────────────────────────────────────────

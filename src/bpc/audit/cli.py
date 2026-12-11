@@ -129,8 +129,9 @@ def cmd_show(args: argparse.Namespace) -> int:
                 if not given[opt]:
                     given[opt] = paths
         outputs = {Path(p).resolve() for p in (args.jsonl, args.markdown) if p}
-        if outputs & {p.resolve() for paths in given.values() for p in paths}:
-            raise AuditError("an output file is one of the trails being read: refusing to overwrite it")
+        trails = {p.resolve() for paths in given.values() for p in paths}
+        if any(o in trails or any(t in o.parents for t in trails) for o in outputs):
+            raise AuditError("an output file is, or is inside, a trail being read: refusing to write it")
         results: list[SourceResult] = []
         for opt, name in _SOURCE_OPTIONS:
             if not given[opt]:

@@ -703,4 +703,48 @@ def test_an_output_that_is_a_trail_is_refused(world, capsys):
     before = world["transcript"].read_bytes()
     rc = main(["show", S1, "--transcript", str(world["transcript"]), "--jsonl", str(world["transcript"])])
     assert rc == EXIT_USAGE and world["transcript"].read_bytes() == before
-    assert "refusing to overwrite it" in capsys.readouterr().err
+    assert "refusing to write it" in capsys.readouterr().err
+
+
+def test_a_field_boundary_moved_inside_a_memory_proof_fails(world):
+    """h1 = sha256(policy_version ":" request): moving the ":" keeps every hash and signature,
+    and makes the request unparseable, which would hide the proof. It fails instead."""
+    con = sqlite3.connect(world["memory"])
+    rid, pv, req = con.execute("SELECT rowid, policy_version, operation_request FROM guardrail_proofs "
+                               "WHERE policy_decision = 'DENY'").fetchone()
+    cut = req.index(":")
+    con.execute("UPDATE guardrail_proofs SET policy_version = ?, operation_request = ? WHERE rowid = ?",
+                (pv + ":" + req[:cut], req[cut + 1:], rid))
+    con.commit()
+    newest = con.execute("SELECT h2 FROM guardrail_proofs ORDER BY rowid DESC LIMIT 1").fetchone()[0]
+    con.close()
+    result = sources.read_memory(world["memory"], frozenset({S1}), public=public_key(world["memory_key"]),
+                                 head=newest)
+    assert result.integrity == "failed" and "not a JSON object" in result.detail
+
+
+@pytest.mark.parametrize("field, value, why", [
+    ("policy_decision", "DENY:2026", "is not one the engine writes"),
+    ("timestamp", "34:00.000Z", "timestamp is not a time"),
+])
+def test_memory_fields_must_be_what_the_engine_writes(field, value, why):
+    row = {"operation_request": '{"tool_name":"memory_recall"}', "policy_decision": "ALLOW",
+           "timestamp": "2026-12-11T06:34:00.000Z", field: value}
+    assert why in sources._memory_fields(row)
+    assert sources._memory_fields({**row, field: {"policy_decision": "WARN",
+                                                  "timestamp": "2026-12-11T06:34:00Z"}[field]}) is None
+
+
+def test_a_huge_governance_row_id_does_not_sink_the_run(world, capsys):
+    con = sqlite3.connect(world["governance"])
+    con.execute("UPDATE audit_events SET id = ? WHERE id = (SELECT MAX(id) FROM audit_events)", (2**62,))
+    con.commit()
+    con.close()
+    assert show(world, "--json") == EXIT_OK
+
+
+def test_an_output_inside_a_trail_directory_is_refused(world, capsys):
+    gate = world["validation_gate"]
+    before = sorted(os.listdir(gate))
+    rc = main(["show", S1, "--validation-gate", str(gate), "--markdown", str(gate / "z.json")])
+    assert rc == EXIT_USAGE and sorted(os.listdir(gate)) == before

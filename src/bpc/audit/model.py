@@ -62,7 +62,7 @@ class Event:
 
     def body(self) -> dict[str, Any]:
         return {
-            "ts": self.ts, "source": self.source, "source_seq": self.source_seq, "kind": self.kind,
+            "ts": self.ts, "source": self.source, "source_seq": plain(self.source_seq), "kind": self.kind,
             "summary": _inert_text(self.summary), "ref": _inert_text(self.ref), "integrity": self.integrity,
             "session_id": _opt_text(self.session_id), "tool_use_id": _opt_text(self.tool_use_id),
             "attrs": plain(self.attrs),
