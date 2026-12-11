@@ -768,3 +768,21 @@ def test_a_public_key_this_build_cannot_load_is_a_usage_error(world, tmp_path, m
     capsys.readouterr()
     assert main(["verify", str(world["tmp"] / "audit.jsonl"), "--key", str(key)]) == EXIT_USAGE
     assert "not a usable PEM public key" in capsys.readouterr().err
+
+
+def test_an_output_that_is_a_trail_under_another_name_is_refused(world, tmp_path, capsys):
+    """Compared by file identity: a hard link (or another case on a case-insensitive disk) is the trail."""
+    link = tmp_path / "alias.jsonl"
+    os.link(world["kernel"], link)
+    before = world["kernel"].read_bytes()
+    rc = main(["show", S1, "--kernel", str(world["kernel"]), "--markdown", str(link)])
+    assert rc == EXIT_USAGE and world["kernel"].read_bytes() == before
+
+
+def test_a_symlink_loop_is_an_error_not_a_traceback(world, tmp_path, capsys):
+    (tmp_path / "loop1").symlink_to(tmp_path / "loop2")
+    (tmp_path / "loop2").symlink_to(tmp_path / "loop1")
+    rc = main(["show", S1, "--transcript", str(world["transcript"]), "--kernel", str(tmp_path / "loop1"),
+               "--jsonl", str(tmp_path / "out.jsonl")])
+    assert rc == EXIT_FAILED
+    assert "| conductor-kernel | error |" in capsys.readouterr().out

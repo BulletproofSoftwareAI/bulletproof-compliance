@@ -219,7 +219,7 @@ So §2.2's "best" path, anchoring each trail's root in compliance, is the one th
 | trail content that cannot be encoded (a lone surrogate) | replaced with U+FFFD; never a traceback |
 | a bp-chain key is given but no checkpoint it signed covers any row | `failed` (checkpoints stripped?); exit 1 |
 | `--chain-head` names a chain no export had rows of (emptied, fully elided, misnamed) | `error`; exit 1, never a head silently unused |
-| `--jsonl` or `--markdown` names a trail being read, or a path inside a trail directory | refused before anything is written; exit 2 |
+| `--jsonl` or `--markdown` names a trail being read, or a path inside a trail directory (compared by file identity, so another case, a hard link or a symlink is caught) | refused before anything is written; exit 2 |
 | a memory proof whose fields are not what the engine writes (request not a JSON object, unknown decision, timestamp not a time) | `failed`; exit 1 (a moved field boundary) |
 | a memory proof whose request does not hash to its h1 | `failed`; exit 1, since the tool name, session or build shown would not be the one proven |
 | a compliance bundle leaves out projects in the global log | `failed`; exit 1, since a dropped project could hold this build's records. `--compliance-allow-partial` accepts a bundle scoped on purpose and keeps a warning |
@@ -238,7 +238,7 @@ Services are read only when given.
 ## 9. Prototype (this PR)
 
 - **Code:** `src/bpc/audit/` (`model.py`, `keys.py`, `sources.py`, `chain.py`, `timeline.py`, `cli.py`); entry point `bp-audit`; no new dependency.
-- **Tests:** `tests/audit/`, 87 tests over fixture trails, including the §2.4 vectors and a bp-chain reader suite (`test_chain.py`).
+- **Tests:** `tests/audit/`, 89 tests over fixture trails, including the §2.4 vectors and a bp-chain reader suite (`test_chain.py`).
   - The broker export and memory proofs were made by **those tools' own code**: `fixtures/generate_broker_fixture.py` uses `aab.ledger.Ledger`, and `generate_memory_fixture.mjs` uses memory's `GuardrailProofEngine`. A passing verification is therefore cross-implementation evidence, not self-agreement.
   - The governance and memory SQLite schemas are copied verbatim from their sources.
   - The compliance bundle is written with `bpc hook`'s own `record_for` and the real `Ledger`.

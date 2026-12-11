@@ -81,6 +81,25 @@ def _chain_heads(values: list[str]) -> dict[str, str]:
     return heads
 
 
+def _identity(path: Path) -> tuple[int, int] | None:
+    """(device, inode): the same file under any spelling, case, hard link or symlink."""
+    try:
+        st = path.stat()
+    except (OSError, RuntimeError):
+        return None
+    return st.st_dev, st.st_ino
+
+
+def _refuse_outputs_on_trails(outputs: list[Path], trails: list[Path]) -> None:
+    """An output must not be a trail, nor sit inside a trail directory. Compared by file
+    identity, not by name, so a different case or a hard link cannot slip past."""
+    trail_ids = {i for i in map(_identity, trails) if i is not None}
+    for out in outputs:
+        here = [out, *out.parents] if out.is_absolute() else [out, *Path.cwd().joinpath(out).parents]
+        if any(_identity(p) in trail_ids for p in here):
+            raise AuditError(f"{out} is, or is inside, a trail being read: refusing to write it")
+
+
 def _say(text: str, *, err: bool = False) -> None:
     """Print one message with nothing in it a terminal would act on: messages can quote
     trail and export content."""
@@ -94,6 +113,8 @@ def _read(option: str, path: Path, ids: frozenset[str], args: argparse.Namespace
         witness = None
         if args.compliance_witness:
             wpath = Path(args.compliance_witness)
+            if not wpath.is_file():
+                raise AuditError(f"{wpath} is not a regular file")
             if wpath.stat().st_size > 64 * 1024:
                 raise AuditError(f"{wpath} is too large to be a witness checkpoint")
             try:
@@ -128,10 +149,8 @@ def cmd_show(args: argparse.Namespace) -> int:
             for opt, paths in discover(ids).items():
                 if not given[opt]:
                     given[opt] = paths
-        outputs = {Path(p).resolve() for p in (args.jsonl, args.markdown) if p}
-        trails = {p.resolve() for paths in given.values() for p in paths}
-        if any(o in trails or any(t in o.parents for t in trails) for o in outputs):
-            raise AuditError("an output file is, or is inside, a trail being read: refusing to write it")
+        _refuse_outputs_on_trails([Path(p) for p in (args.jsonl, args.markdown) if p],
+                                  [p for paths in given.values() for p in paths])
         results: list[SourceResult] = []
         for opt, name in _SOURCE_OPTIONS:
             if not given[opt]:

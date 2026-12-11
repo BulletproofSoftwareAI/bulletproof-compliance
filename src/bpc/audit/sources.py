@@ -402,15 +402,16 @@ def read_validation_gate(path: Path, ids: Ids, *, redact: bool = False) -> Sourc
         files = sorted(p for p in path.iterdir() if p.suffix == ".json" and p.is_file() and not p.is_symlink())
     except OSError as exc:
         return _fail(result, f"cannot list: {exc}")
+    too_big = unreadable = 0  # counted, not named: a file name carries part of another session's id
     for n, f in enumerate(files, start=1):
         result.scanned += 1
         try:
             if f.stat().st_size > MAX_JSON_FILE:
-                result.warnings.append(f"{f.name} skipped: over {MAX_JSON_FILE} bytes")
+                too_big += 1
                 continue
             data = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, ValueError, RecursionError):
-            result.warnings.append(f"{f.name} skipped: not readable JSON")
+            unreadable += 1
             continue
         if not isinstance(data, dict) or not hit(ids, data.get("session_id")):
             continue
@@ -425,6 +426,10 @@ def read_validation_gate(path: Path, ids: Ids, *, redact: bool = False) -> Sourc
             ts=stamp(data.get("timestamp")), source="validation-gate", source_seq=n, kind=kind,
             summary=clip(summary, SUMMARY_MAX), ref=f.name, integrity="unverified",
             session_id=data.get("session_id"), attrs=plain({k: v for k, v in attrs.items() if v is not None})))
+    if too_big:
+        result.warnings.append(f"{too_big} verdict file(s) skipped: over {MAX_JSON_FILE} bytes")
+    if unreadable:
+        result.warnings.append(f"{unreadable} verdict file(s) skipped: not readable JSON")
     stamp.close()
     result.status = "ok"
     return result

@@ -134,6 +134,9 @@ def verify_export(path: Path, public_key: bytes | None = None) -> ExportReport:
 
 def _verify_export(path: Path, public_key: bytes | None, report: ExportReport) -> ExportReport:
     try:
+        if not path.is_file():
+            report.errors.append(f"{path} is not a regular file")
+            return report
         if path.stat().st_size > MAX_EXPORT:
             report.errors.append(f"export is larger than {MAX_EXPORT} bytes")
             return report
