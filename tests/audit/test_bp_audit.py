@@ -901,3 +901,33 @@ def test_invisible_characters_are_made_visible():
     from bpc.audit.model import inert
 
     assert inert("a\u200bb\u2060c\ufeffd") == "a\ufffdb\ufffdc\ufffdd"
+
+
+def test_a_signature_line_added_to_the_checkpoint_fails(world, tmp_path, capsys):
+    """A signed note skips signature lines it cannot check: an export's carries only its signer's."""
+    from bpc.audit.timeline import line_hash
+    from bpc.core.canonical import canonical_bytes
+
+    pem, pub = _key_files(tmp_path)
+    _, lines = export(world, "--sign-key", str(pem))
+    lines[-1]["checkpoint"] += "— approved-by-auditor " + "A" * 92 + "\n"
+    lines[-1]["hash"] = line_hash({k: v for k, v in lines[-1].items() if k != "hash"})
+    path = world["out"] / "audit.jsonl"
+    path.write_bytes(b"".join(canonical_bytes(x) + b"\n" for x in lines))
+    assert main(["verify", str(path), f"--key={pub}"]) == EXIT_FAILED
+    assert "signature lines besides the export signer's" in capsys.readouterr().out
+
+
+def test_a_boolean_count_is_not_a_count(tmp_path):
+    """In Python false == 0: an empty export whose trailer says false must not verify."""
+    from bpc.audit.timeline import line_hash
+    from bpc.core.canonical import canonical_bytes
+
+    lines = [json.loads(x) for x in Timeline(ids=[BUILD], sources=[], events=[]).jsonl().splitlines()]
+    path = tmp_path / "empty.jsonl"
+    path.write_bytes(b"".join(canonical_bytes(x) + b"\n" for x in lines))
+    assert verify_export(path).ok
+    lines[-1]["count"] = False
+    lines[-1]["hash"] = line_hash({k: v for k, v in lines[-1].items() if k != "hash"})
+    path.write_bytes(b"".join(canonical_bytes(x) + b"\n" for x in lines))
+    assert not verify_export(path).ok

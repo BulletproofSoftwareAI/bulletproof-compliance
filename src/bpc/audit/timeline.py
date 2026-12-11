@@ -194,7 +194,7 @@ def _verify_export(path: Path, public_key: bytes | None, report: ExportReport) -
     extra = sorted(set(trailer) - _TRAILER_FIELDS)
     if extra:
         report.errors.append(f"the trailer carries fields the format does not define: {', '.join(map(str, extra))}")
-    if trailer.get("count") != len(entries):
+    if type(trailer.get("count")) is not int or trailer.get("count") != len(entries):  # true == 1 in Python
         report.errors.append(f"trailer count {trailer.get('count')} but {len(entries)} entries")
     if trailer.get("head") != (entries[-1]["hash"] if entries else lines[0]["hash"]):
         report.errors.append("trailer head is not the last entry's hash")
@@ -237,6 +237,11 @@ def _verify_export(path: Path, public_key: bytes | None, report: ExportReport) -
                 report.errors.append("checkpoint does not cover these entries (origin, size or root differs)")
             elif f"head {trailer.get('head')}" not in cp.extensions:
                 report.errors.append("checkpoint names a different head")
+            elif str(note)[str(note).find("\n\n") + 2:].count("\n") != 1:
+                # A signed note ignores signature lines it cannot check, so lines could be added
+                # (an "approved by" from a key nobody holds) and the note would still open.
+                # An export's checkpoint carries exactly one: the signer's.
+                report.errors.append("checkpoint carries signature lines besides the export signer's")
             else:
                 report.signed = True
     return report
