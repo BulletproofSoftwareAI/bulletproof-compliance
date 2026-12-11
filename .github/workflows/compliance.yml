@@ -48,6 +48,23 @@ jobs:
           status: ${{ steps.test.outcome == 'success' && 'passed' || 'failed' }}
           file: junit.xml
 
+  zero-sibling:
+    # The plugin alone on a clean GitHub-hosted runner: no other Bulletproof tool, no bpcd, and
+    # bulletproof-compliance not pip-installed. First use of plugin/bin/bpc installs bpc from the tag
+    # pinned in plugin/bpc.lock (served from a local repository holding this tree), the build report
+    # from the fixture evidence equals the committed golden, and an empty project exits 3 with the
+    # list of what is missing (tools/zero_sibling_report_check.sh).
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+        with:
+          python-version: "3.12"
+      - name: The plugin alone makes the build report
+        run: sh tools/zero_sibling_report_check.sh
+
   image:
     runs-on: ubuntu-latest
     if: github.event.pull_request.head.repo.fork != true

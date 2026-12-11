@@ -96,6 +96,46 @@ CATALOGS = {
             }),
         },
     },
+    "owasp-asvs-5.0": {
+        "title": "OWASP ASVS 5.0.0 Level 2, chapter V15 Secure Coding and Architecture (identifiers and summaries)",
+        "version": "5.0.0",
+        "source": "OWASP Application Security Verification Standard 5.0.0 (release 2025-05-30, tag v5.0.0_release, "
+                  "commit 5cf9b032440be53ce345ab3c130fda46ba1ce7a2), chapter V15, "
+                  "https://github.com/OWASP/ASVS/blob/v5.0.0_release/5.0/en/0x24-V15-Secure-Coding-and-Architecture.md",
+        "rights": "Requirement identifiers refer to the OWASP ASVS 5.0.0, which OWASP publishes under CC BY-SA 4.0. "
+                  "The summaries are bulletproof-compliance's own wording, not ASVS text; the standard is normative. "
+                  "Only the Level 1 and Level 2 requirements of V15 are listed: V15 is the chapter about how software "
+                  "is built and which components it uses. The other chapters verify the running application and "
+                  "need an ASVS verification of it.",
+        "groups": {
+            "V15.1": ("Secure coding and architecture documentation", {
+                "V15.1.1": "The documentation sets risk-based time frames for fixing vulnerable third-party components "
+                          "and for updating libraries (Level 1).",
+                "V15.1.2": "An inventory such as an SBOM lists every third-party library, and components come from "
+                          "predefined, trusted and maintained repositories (Level 2).",
+                "V15.1.3": "The documentation names the time- or resource-heavy functions and how availability is "
+                          "protected from their overuse (Level 2).",
+            }),
+            "V15.2": ("Security architecture and dependencies", {
+                "V15.2.1": "Every component is within its documented update and remediation time frame (Level 1).",
+                "V15.2.2": "Defences protect availability against the resource-heavy functions the documentation "
+                          "names (Level 2).",
+                "V15.2.3": "Production contains only what the application needs to run: no test code, samples or "
+                          "development features (Level 2).",
+            }),
+            "V15.3": ("Defensive coding", {
+                "V15.3.1": "Responses return only the fields of a data object the caller needs (Level 1).",
+                "V15.3.2": "Backend calls to external URLs follow redirects only where that is intended (Level 2).",
+                "V15.3.3": "Mass assignment is prevented by limiting the fields each action may set (Level 2).",
+                "V15.3.4": "Proxies and middleware pass the client's original address in trusted fields, and that "
+                          "value is used for logging and security decisions (Level 2).",
+                "V15.3.5": "Values are checked for type and compared strictly, so type juggling cannot change a "
+                          "decision (Level 2).",
+                "V15.3.6": "JavaScript is written so that prototype pollution is not possible (Level 2).",
+                "V15.3.7": "HTTP parameter pollution is defended against (Level 2).",
+            }),
+        },
+    },
     "iso-42001-2023": {
         "title": "ISO/IEC 42001:2023 Annex A: AI management system controls (identifiers and summaries)",
         "version": "2023",

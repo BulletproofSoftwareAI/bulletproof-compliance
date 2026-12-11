@@ -1,5 +1,5 @@
 {
-  "version": "2026.10.3",
+  "version": "2026.12.1",
   "title": "bulletproof-compliance default controls for SDLC and AI-assisted development",
   "controls": [
     {
@@ -66,7 +66,8 @@
         {"framework": "nist-sp-800-218a", "requirement": "PW.7.2", "relationship": "intersects-with"},
         {"framework": "nist-sp-800-218a", "requirement": "RV.1.2", "relationship": "subset-of"},
         {"framework": "nydfs-500-2023", "requirement": "sec-500.5", "relationship": "intersects-with"},
-        {"framework": "naic-668", "requirement": "sec-4.D", "relationship": "intersects-with"}
+        {"framework": "naic-668", "requirement": "sec-4.D", "relationship": "intersects-with"},
+        {"framework": "owasp-asvs-5.0", "requirement": "V15.2.1", "relationship": "intersects-with"}
       ]
     },
     {
@@ -78,7 +79,8 @@
       "rule": {"kind": "evidence", "types": ["sbom"], "assurance": ["ci_verified"], "freshness_days": 30},
       "mappings": [
         {"framework": "nist-ssdf-1.1", "requirement": "PS.3.2", "relationship": "subset-of"},
-        {"framework": "nist-sp-800-218a", "requirement": "PS.3.2", "relationship": "subset-of"}
+        {"framework": "nist-sp-800-218a", "requirement": "PS.3.2", "relationship": "subset-of"},
+        {"framework": "owasp-asvs-5.0", "requirement": "V15.1.2", "relationship": "intersects-with"}
       ]
     },
     {

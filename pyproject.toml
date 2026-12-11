@@ -59,7 +59,7 @@ include = ["bpc*"]
 [tool.setuptools.package-data]
 "bpc.docs" = ["templates/*"]
 "bpc.portal" = ["templates/*.html", "static/*"]
-"bpc.controls" = ["controls.json", "catalogs/*/*.json"]
+"bpc.controls" = ["controls.json", "build_controls.json", "catalogs/*/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -82,7 +82,10 @@ FRAMEWORKS: dict[str, Framework] = {f.id: f for f in (
     Framework("sox-itgc", "IT general controls for SOX 404 (bulletproof-compliance model)", "bpc/sox-itgc.json",
               "tools/build_catalogs.py", "bulletproof-compliance's own model; not a published standard"),
     Framework("naic-668", "NAIC Insurance Data Security Model Law (#668)", "bpc/naic-668.json",
-              "tools/build_catalogs.py", "section numbers only; summaries are bulletproof-compliance's own wording"),
+              "tools/build_catalogs.py", "section numbers only; summaries are bulletproof-compliance's own wording"),    Framework("owasp-asvs-5.0", "OWASP ASVS 5.0.0 Level 2, V15 Secure Coding and Architecture",
+              "bpc/owasp-asvs-5.0.json", "tools/build_catalogs.py",
+              "requirement identifiers only (ASVS is CC BY-SA 4.0); summaries are bulletproof-compliance's own "
+              "wording; the other ASVS chapters verify the running application"),
 )}
 
 

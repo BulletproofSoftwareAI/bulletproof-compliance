@@ -8,6 +8,7 @@ import re
 import sys
 from pathlib import Path
 
+from .buildreport import add_report_command
 from .client.commands import add_commands
 from .client.config import ClientConfigError
 from .client.transport import TransportError
@@ -95,6 +96,7 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--json", action="store_true", help="machine-readable output")
     v.set_defaults(func=cmd_verify)
     add_commands(sub)
+    add_report_command(sub)
     return parser
 
 

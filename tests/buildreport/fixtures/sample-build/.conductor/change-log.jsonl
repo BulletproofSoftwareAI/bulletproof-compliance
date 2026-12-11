@@ -1,0 +1,5 @@
+{"ts":"2026-11-30T17:00:00.000Z","session_id":"s0","workflow_id":"payments-api","phase":2,"agent":"builder","tool":"Edit","file":"src/old.py"}
+{"ts":"2026-12-01T11:02:00.000Z","session_id":"s1","workflow_id":"payments-api","phase":3,"agent":"builder","parent_dispatch_id":"nhi-builder-01","tool":"Write","file":"src/refunds.py"}
+{"ts":"2026-12-01T11:30:00.000Z","session_id":"s1","workflow_id":"payments-api","phase":3,"agent":"builder","parent_dispatch_id":"nhi-builder-01","tool":"Edit","file":"src/refunds.py"}
+{"ts":"2026-12-01T12:15:00.000Z","session_id":"s1","workflow_id":"payments-api","phase":3,"agent":"builder","parent_dispatch_id":"nhi-builder-01","tool":"Write","file":"tests/test_refunds.py"}
+{"ts":"2026-12-01T14:40:00.000Z","session_id":"s2","workflow_id":"payments-api","phase":5,"agent":"qa","parent_dispatch_id":"nhi-qa-01","tool":"Edit","file":"tests/test_webhook.py"}

@@ -142,6 +142,7 @@ Results are `satisfied`, `failing` (listing the failing pull requests), `stale`,
 | NYDFS 23 NYCRR Part 500 (2023 amendment) | 16 sections | section numbers plus our own summaries |
 | IT general controls for SOX 404 | 14 | our own model (SOX and PCAOB do not number ITGCs) |
 | NAIC Insurance Data Security Model Law #668 | 11 | section numbers plus our own summaries |
+| OWASP ASVS 5.0.0 Level 2, chapter V15 Secure Coding and Architecture | 13 (Levels 1 and 2) | identifiers plus our own summaries (ASVS is CC BY-SA 4.0) |
 
 ```bash
 bpc controls --framework nist-ssdf-1.1     # exit 1 while any control is failing
@@ -166,6 +167,30 @@ bpcd sample api BPC-CHG-01 --from 2026-01-01T00:00:00.000000Z --to 2026-07-01T00
 The sample is the `size` items with the smallest sha256(seed ‖ item key). The seed, the population's sha256 and the selection are written to the ledger as a `sample.drawn` record before they are shown, so every draw is on the record and a sample cannot be quietly redrawn until it looks good. Reconciling the population against GitHub's own list of merged pull requests is not built yet.
 
 **Legal holds and retention.** Every issued document holds the payloads it cites, one hold per document version, so a payload stays held while any document or litigation hold still needs it (`bpcd hold list|place|release`). With `retention_days` set in `bpcd.json`, payloads older than that are erased daily, except held ones; the chained records and hashes stay, so the ledger still verifies (`bpcd retention run --dry-run` shows what would go).
+
+## What works today: a compliance report for one build, with no server
+
+A build run by the Bulletproof conductor leaves its evidence in the project directory: `conductor-state.json` (verification gates, the security scan loop, the code review, agent identities, failed tasks), `BRD-tracker.json` (every requirement and its status) and `.conductor/change-log.jsonl` (each file change with its agent and phase). `bpc report` turns that into a control-mapped report on the same machine. It needs no bpcd, no network and no other Bulletproof tool:
+
+```bash
+bpc report                                   # the build in this directory, as Markdown on stdout
+bpc report --build <id> --path ../payments --out compliance-report.md
+bpc report --framework nist-ssdf-1.1 --format json --check   # --check: exit 1 while a control is failing
+```
+
+The build id is the one the conductor puts on its own audit events: `governance.audit_session_id`, or else the first 16 hex characters of sha256(project name + start time). The report judges the build against thirteen build controls (`src/bpc/controls/build_controls.json`: requirements tracked to a final state, security review, design review, tests, code review with findings fixed, the security scan, penetration test, third-party components, agent identities, attributed file changes, no failed tasks, the release gate, signed SLSA provenance), each `pass`, `fail` or `no evidence`, and rolls them up to the framework catalogs above as `met`, `gap`, `no evidence` or `not covered`.
+
+The report opens with the **yardstick** a build is graded against, each with one verdict (FAIL if any mapped control fails, NO EVIDENCE if none fails but one has no evidence, PASS only if all pass) and how many of its requirements build evidence reaches:
+
+- **NIST SSDF** (SP 800-218 v1.1), the development process;
+- **OWASP ASVS 5.0.0 Level 2**, application security. Build evidence reaches only chapter V15 (components and how the software is built); the other chapters verify the running application and need an ASVS verification of it, which the report says;
+- **SLSA Build Level 2**, signed and traceable builds: signed SLSA provenance read from `compliance-evidence/attestations/` (DSSE envelopes, one per line, or Sigstore bundles). The signature and the builder are not verified here, and the report says so.
+
+A skipped scan or a pending gate is never counted as a pass, and a "What is missing" section names each file or field the build would have to record. With no evidence at all it exits 3 and lists the files it looked for. Every result is **declared** evidence, written by the build agent, and the report says so on its first line; for CI-verified and human-approved evidence connect a server and issue `bpcd report conformance`. A sample made from the fixture build is [`tests/buildreport/golden/sample-build.md`](tests/buildreport/golden/sample-build.md).
+
+**From the plugin, nothing to install by hand.** The plugin ships `bin/bpc`, which Claude Code puts on the PATH of the Bash tool, and the skill `build-compliance-report`. On first use the launcher installs this package into a private environment under `~/.local/share/bulletproof-compliance/` and later runs start it directly. What it installs is pinned by `plugin/bpc.lock`: it fetches the lock's release tag with git and refuses the source unless its sha256 (`plugin/lib/source_digest.py`: `pyproject.toml`, `deploy/constraints.txt` and every file under `src/`) equals the lock's, and it installs dependencies at the versions in `deploy/constraints.txt`. In a clone of this repository it installs the clone instead. It needs Python 3.12 or newer (`BPC_PYTHON` picks one) and, on first use, git and network access; it exits 4 with the reason when it cannot install.
+
+**The plugin is never silent about recording nothing.** Its hook still never blocks the agent and always exits 0, but at session start it tells the user (`systemMessage`) and the agent (`additionalContext`) what is not happening: when bpc is not installed yet it starts the launcher in the background to install it (log: `~/.local/share/bulletproof-compliance/background-install.log`) and names the last failure if there was one; when bpc is installed but the project is not connected to a server it says that the session is not recorded, that `bpc report` needs no server, and how to connect. Tool calls stay silent. A pull request that changes `src/`, `pyproject.toml` or `deploy/constraints.txt` updates the lock with `python3 tools/pin_plugin_source.py --write` (a test fails until it does), so each release tag pins its own source.
 
 ## What works today: connecting projects
 

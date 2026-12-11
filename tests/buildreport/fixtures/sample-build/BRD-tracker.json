@@ -1,0 +1,9 @@
+{
+  "requirements": [
+    {"id": "REQ-001", "title": "Refunds are idempotent", "status": "verified"},
+    {"id": "REQ-002", "title": "Card numbers never reach logs", "status": "complete"},
+    {"id": "REQ-003", "title": "Refund webhook is signed", "status": "tested"},
+    {"id": "REQ-004", "title": "Partial refunds", "status": "implemented"},
+    {"id": "REQ-005", "title": "Refunds by email", "status": "wont_do"}
+  ]
+}

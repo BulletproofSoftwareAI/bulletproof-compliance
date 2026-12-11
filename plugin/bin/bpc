@@ -1,0 +1,149 @@
+#!/bin/sh
+# bpc, as shipped in the bulletproof-compliance Claude Code plugin. Claude Code puts the plugin's bin/
+# on the PATH of the Bash tool, so `bpc report` works once the plugin is installed, with nothing else
+# to install by hand.
+#
+# On first use this installs the bulletproof-compliance package into a private virtual environment
+# and then runs it; later runs start it directly. What it installs is pinned by plugin/bpc.lock:
+#   - from the catalog, the plugin directory comes alone, so the source is fetched with git at the
+#     lock's release tag and installed only if its digest (plugin/lib/source_digest.py) equals the
+#     lock's source-sha256; any other source is refused before pip sees it;
+#   - from a clone of the repository (plugin/ next to src/), the clone itself is installed.
+# Dependencies are installed at the exact versions in the source's deploy/constraints.txt.
+#
+# Needs Python 3.12 or newer (set BPC_PYTHON to choose one) and, for the catalog case, git and network
+# access to the repository and to the Python package index. BPC_BOOTSTRAP_REPOSITORY fetches the tag
+# from a mirror instead; the digest check still applies. The environments live under
+# ${XDG_DATA_HOME:-~/.local/share}/bulletproof-compliance/, and `active` there links to the newest one
+# (the plugin's hook runs bpc-hook from it). Exit 4 means bpc could not be installed.
+# BPC_LAUNCHER_INSTALL_ONLY=1 installs and exits 0 without running bpc (the session-start hook uses it).
+set -eu
+
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+root=$(dirname -- "$here")
+lock="$root/bpc.lock"
+
+fail() {
+  printf 'bpc: error: %s\n' "$*" >&2
+  exit 4
+}
+
+lockval() {
+  awk -v k="$1" '$1 == k { print $2; exit }' "$lock"
+}
+
+[ -f "$lock" ] || fail "the plugin has no bpc.lock at $lock; reinstall the plugin"
+tag=$(lockval tag)
+want=$(lockval source-sha256)
+repo=${BPC_BOOTSTRAP_REPOSITORY:-$(lockval repository)}
+case $tag in
+  v[0-9]*) ;;
+  *) fail "bpc.lock names no release tag" ;;
+esac
+case $tag in
+  *[!A-Za-z0-9.+-]*) fail "bpc.lock tag '$tag' has characters a release tag never has" ;;
+esac
+printf '%s' "$want" | grep -Eq '^[0-9a-f]{64}$' || fail "bpc.lock has no valid source-sha256"
+[ -n "$repo" ] || fail "bpc.lock names no repository"
+
+find_python() {
+  for c in ${BPC_PYTHON:-} python3.14 python3.13 python3.12 python3; do
+    p=$(command -v "$c" 2>/dev/null) || continue
+    if "$p" -I -c 'import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)' 2>/dev/null; then
+      printf '%s\n' "$p"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# A clone of the repository: plugin/ sits next to the package source it belongs to.
+local_src=""
+up=$(dirname -- "$root")
+if [ -f "$up/src/bpc/__init__.py" ] && [ -e "$up/.git" ] \
+  && grep -Eq '^name = "bulletproof-compliance"$' "$up/pyproject.toml" 2>/dev/null; then
+  local_src=$up
+fi
+
+data="${XDG_DATA_HOME:-${HOME:?HOME is not set}/.local/share}/bulletproof-compliance"
+
+if [ -n "$local_src" ]; then
+  py=$(find_python) || fail "needs Python 3.12 or newer (none of python3.14, python3.13, python3.12 or python3 is); set BPC_PYTHON to one"
+  have=$("$py" -I "$root/lib/source_digest.py" "$local_src") || fail "cannot read the source in $local_src"
+  key="local-$have"
+else
+  key="$tag-$want"
+fi
+env_dir="$data/$key"
+venv="$env_dir/venv"
+
+run_bpc() {
+  [ -e "$data/active" ] || ln -sfn "$venv" "$data/active" 2>/dev/null || true
+  if [ "${BPC_LAUNCHER_INSTALL_ONLY:-}" = 1 ]; then
+    printf 'bpc: ready: %s\n' "$venv" >&2
+    exit 0
+  fi
+  exec "$venv/bin/bpc" "$@"
+}
+
+if [ -f "$venv/.bpc-installed" ] && [ -x "$venv/bin/bpc" ]; then
+  run_bpc "$@"
+fi
+
+# ---- first use: install, one process at a time ----
+[ -n "${py:-}" ] || py=$(find_python) || fail "needs Python 3.12 or newer to install itself (none of python3.14, python3.13, python3.12 or python3 is); install one, or set BPC_PYTHON to one"
+mkdir -p "$env_dir"
+lockdir="$env_dir/.installing"
+tmp=""
+cleanup() {
+  [ -z "$tmp" ] || rm -rf -- "$tmp"
+  rmdir -- "$lockdir" 2>/dev/null || true
+}
+waited=0
+until mkdir -- "$lockdir" 2>/dev/null; do
+  if [ -f "$venv/.bpc-installed" ]; then
+    run_bpc "$@"
+  fi
+  waited=$((waited + 1))
+  [ "$waited" -lt 600 ] || fail "another bpc install has held $lockdir for 10 minutes; if no install is running, remove that directory and retry"
+  sleep 1
+done
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+if [ -f "$venv/.bpc-installed" ]; then
+  cleanup
+  trap - EXIT
+  run_bpc "$@"
+fi
+
+if [ -n "$local_src" ]; then
+  src=$local_src
+  printf 'bpc: first use: installing bulletproof-compliance from %s into %s\n' "$src" "$venv" >&2
+else
+  command -v git >/dev/null 2>&1 || fail "needs git to fetch bulletproof-compliance $tag on first use; install git and retry"
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/bpc-install.XXXXXX")
+  printf 'bpc: first use: fetching bulletproof-compliance %s from %s\n' "$tag" "$repo" >&2
+  git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$tag" -- "$repo" "$tmp/src" >&2 \
+    || fail "could not fetch tag $tag from $repo"
+  got=$("$py" -I "$root/lib/source_digest.py" "$tmp/src") || fail "the fetched source of $tag is not usable"
+  if [ "$got" != "$want" ]; then
+    fail "refusing to install: the source of $tag at $repo has sha256 $got, but this plugin pins $want"
+  fi
+  src="$tmp/src"
+  printf 'bpc: source of %s matches the pinned sha256; installing into %s\n' "$tag" "$venv" >&2
+fi
+
+log="$env_dir/install.log"
+if ! { "$py" -m venv --clear "$venv" \
+  && "$venv/bin/python" -I -m pip install --disable-pip-version-check --no-input \
+    -c "$src/deploy/constraints.txt" "$src"; } >"$log" 2>&1; then
+  tail -n 20 "$log" >&2 || true
+  fail "installing bulletproof-compliance failed; the full log is $log"
+fi
+[ -x "$venv/bin/bpc" ] || fail "the install finished without a bpc command; the log is $log"
+: >"$venv/.bpc-installed"
+ln -sfn "$venv" "$data/active" 2>/dev/null || true
+printf 'bpc: installed; later runs start it directly\n' >&2
+cleanup
+trap - EXIT
+run_bpc "$@"

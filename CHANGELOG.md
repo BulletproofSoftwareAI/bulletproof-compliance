@@ -3,6 +3,39 @@
 All notable changes to bulletproof-compliance. Versions follow [PEP 440](https://peps.python.org/pep-0440/)
 (`pyproject.toml` is the version source).
 
+## Unreleased
+
+### Changes
+
+- **`bpc report`: a control-mapped compliance report for one conductor build, with no server**
+  (`src/bpc/buildreport.py`, `src/bpc/controls/build_controls.json`). It reads the build's own
+  `conductor-state.json`, `BRD-tracker.json`, `.conductor/change-log.jsonl` and
+  `compliance-evidence/attestations/`, judges thirteen build controls (`pass`, `fail`, `no evidence`)
+  and rolls them up to every framework catalog; `--build`, `--path`, `--framework`,
+  `--format markdown|json`, `--out`, `--check`. It opens with the yardstick: a verdict for NIST SSDF,
+  OWASP ASVS 5.0.0 Level 2 and SLSA Build Level 2, with how many of each one's requirements build
+  evidence reaches. No evidence exits 3 and lists what is missing. All results are declared evidence
+  and the report says so.
+- **New framework catalog `owasp-asvs-5.0`**: OWASP ASVS 5.0.0 chapter V15, Levels 1 and 2 (13
+  requirements, ids `V15.x.y`), identifiers plus our own summaries (`tools/build_catalogs.py`).
+  bpcd lists it with the others. The server's default controls map to it in two places, so its
+  OSCAL export and conformance report cover it: BPC-SCAN-01 to V15.2.1 and BPC-SBOM-01 to V15.1.2
+  (both intersects-with). The default control set's version moves from 2026.10.3 to 2026.12.1.
+- **The plugin hook is no longer a silent no-op** (`plugin/hooks/bpc-hook.sh`,
+  `src/bpc/client/hooks.py`). At session start, without bpc it installs bpc in the background and
+  says so to the user and the agent, with the last failure if any; with bpc but no server connection
+  it says the session is not recorded and points at `bpc report`. It still always exits 0.
+- **The plugin installs `bpc` on first use** (`plugin/bin/bpc`, `plugin/bpc.lock`,
+  `plugin/lib/source_digest.py`): the source at the lock's release tag, refused unless its sha256
+  matches the lock, dependencies at the constraints' versions, in a private environment. New skill
+  `build-compliance-report`. `tools/pin_plugin_source.py --write` keeps the lock in step; a test
+  checks it.
+- Tests: `tests/buildreport/` with a fixture build and its report committed as goldens
+  (`tests/buildreport/golden/sample-build.md` and `.json`); CI job `zero-sibling` runs
+  `tools/zero_sibling_report_check.sh`, the plugin alone on a clean runner with no other
+  Bulletproof tool: install from the pinned tag, the report equal to the golden, and exit 3 with the
+  missing list for an empty project.
+
 ## 0.1.0.dev15 — 2026-11-28 One-machine install; setup pinned to dev14
 
 No change to bpcd's code or its dependencies. A one-machine Docker install, the setup pins
