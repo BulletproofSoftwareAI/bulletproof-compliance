@@ -5,6 +5,8 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 
 ## Unreleased
 
+### Added
+
 - **`bp-audit`: one ordered, verifiable timeline per build** (`src/bpc/audit/`). Reads whatever
   audit trails exist for one build or Claude Code session (an auditor bundle, an authz-broker
   ledger export, governance's audit.db, the validation gate's verdicts, the conductor kernel's
@@ -13,6 +15,15 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
   and exports hash-chained JSONL (optionally closed by a signed C2SP checkpoint) and a Markdown
   report. Read-only, no new dependency. Design and the bp-chain v1 trail format:
   `docs/design/2026-12-11-per-build-audit-view-design.md`.
+
+### Changes
+
+- **The compose files pull the 0.1.0 image from the organisation's namespace**:
+  `deploy/compose.yaml`, `deploy/compose.local.yaml` and `deploy/compose.host-proxy.yaml` name
+  `ghcr.io/bulletproofsoftwareai/bulletproof-compliance:0.1.0@sha256:287cf0ca…ddb30641`, the
+  digest the release workflow recorded in the v0.1.0 release's `image-digest.txt` (signed
+  keyless by the shared `tool-release` workflow). They pulled 0.1.0.dev15 from the
+  `bulletproofsoftware-ai` namespace before; `docs/deploy.md` names the new namespace.
 
 ## 0.1.0 — 2026-12-11 The first stable release: `bpc report`, and a plugin that installs bpc
 
