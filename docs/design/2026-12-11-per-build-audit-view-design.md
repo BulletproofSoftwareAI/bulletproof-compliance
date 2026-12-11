@@ -62,7 +62,7 @@ Each trail ships `<tool> audit verify` and `<tool> audit export --build <id>`. `
 - and it reports the rows after the last checkpoint as *unanchored* (a warning on a live trail, an error on an export). bp-audit cannot tell a live file from an export, so it labels those rows `chained` (never `verified`) and warns; `--chain-head` pins the end. This mirrors `bpc/core/verify.py:308-347` and `:421-523`.
 
 `export` writes **one JSONL file for one chain**: the rows in `seq` order, then the checkpoint lines (`{"kind":"chain",…}`).
-- **Scoped export:** a row that belongs to another build may be *elided* to `{"seq":n,"prev_hash":…,"hash":…,"elided":true}`. Its link and Merkle leaf still count, so the chain and the signed root stay checkable without revealing that build's content. An elided row cannot prove it was *not* part of this build, so the reader warns with the count and a full export settles it. An elided row's hash also cannot be recomputed, so nothing but a signed checkpoint binds the rows before it: a tool that elides must sign a checkpoint covering the elided rows, and the reader labels rows before an elided row that no verified checkpoint covers `unverified`.
+- **Scoped export:** a row that belongs to another build may be *elided* to `{"seq":n,"prev_hash":…,"hash":…,"elided":true}`. Its link and Merkle leaf still count, so the chain and the signed root stay checkable without revealing that build's content. An elided row cannot prove it was *not* part of this build, so the reader warns with the count and a full export settles it. An elided row's hash also cannot be recomputed, so nothing but a signed checkpoint binds the rows before it: a tool that elides must sign a checkpoint covering the elided rows, and the reader labels rows before an elided row that no verified checkpoint covers `unverified`. For the same reason an elided row past the last verified checkpoint could stand in for rows cut from the end, so `--chain-head` fails when one is there.
 - **The reader is already built:** `bp-audit show <id> --chain FILE [--chain-key KEY]` (`src/bpc/audit/chain.py`). A tool can test its export against it today. Optional row fields it uses are `kind` (one of the timeline kinds in §4), `summary`, `outcome` and `attrs`.
 
 ### 2.4 Test vectors (computed with `bpc.core`, 2026-12-11)
@@ -219,7 +219,7 @@ So §2.2's "best" path, anchoring each trail's root in compliance, is the one th
 | trail content that cannot be encoded (a lone surrogate) | replaced with U+FFFD; never a traceback |
 | a bp-chain key is given but no checkpoint it signed covers any row | `failed` (checkpoints stripped?); exit 1 |
 | `--chain-head` names a chain no export had rows of (emptied, fully elided, misnamed) | `error`; exit 1, never a head silently unused |
-| `--jsonl` or `--markdown` names a trail being read, or a path inside a trail directory (compared by file identity, so another case, a hard link or a symlink is caught; a trail database's -wal, -shm and -journal names count too) | refused before anything is written; exit 2 |
+| `--jsonl` or `--markdown` names a trail being read, or a path inside a trail directory (compared by file identity, so another case, a hard link or a symlink is caught; a trail database's -wal, -shm and -journal files count too, by identity and by case-folded name) | refused before anything is written; exit 2 |
 | a memory proof whose fields are not what the engine writes (request not a JSON object, unknown decision, timestamp not a time) | `failed`; exit 1 (a moved field boundary) |
 | a memory proof whose request does not hash to its h1 | `failed`; exit 1, since the tool name, session or build shown would not be the one proven |
 | a compliance bundle leaves out projects in the global log | `failed`; exit 1, since a dropped project could hold this build's records. `--compliance-allow-partial` accepts a bundle scoped on purpose and keeps a warning |
@@ -238,7 +238,7 @@ Services are read only when given.
 ## 9. Prototype (this PR)
 
 - **Code:** `src/bpc/audit/` (`model.py`, `keys.py`, `sources.py`, `chain.py`, `timeline.py`, `cli.py`); entry point `bp-audit`; no new dependency.
-- **Tests:** `tests/audit/`, 93 tests over fixture trails, including the §2.4 vectors and a bp-chain reader suite (`test_chain.py`).
+- **Tests:** `tests/audit/`, 97 tests over fixture trails, including the §2.4 vectors and a bp-chain reader suite (`test_chain.py`).
   - The broker export and memory proofs were made by **those tools' own code**: `fixtures/generate_broker_fixture.py` uses `aab.ledger.Ledger`, and `generate_memory_fixture.mjs` uses memory's `GuardrailProofEngine`. A passing verification is therefore cross-implementation evidence, not self-agreement.
   - The governance and memory SQLite schemas are copied verbatim from their sources.
   - The compliance bundle is written with `bpc hook`'s own `record_for` and the real `Ledger`.

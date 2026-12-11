@@ -267,7 +267,7 @@ def read_broker(path: Path, ids: Ids, *, public: Ed25519PublicKey | None = None,
     prev, bad = _BROKER_GENESIS, None
     for i, rec in enumerate(records, start=1):
         try:
-            if rec.get("seq") != i:
+            if type(rec.get("seq")) is not int or rec.get("seq") != i:  # true and 1.0 are not 1
                 bad = f"seq {i}: sequence gap or reorder"
             elif rec.get("prev_hash") != prev:
                 bad = f"seq {i}: prev_hash does not match the previous record"

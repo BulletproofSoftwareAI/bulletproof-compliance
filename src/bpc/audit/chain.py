@@ -53,7 +53,7 @@ def _links(rows: list[dict[str, Any]]) -> str | None:
     prev = GENESIS
     for i, row in enumerate(rows, start=1):
         h = row.get("hash")
-        if row.get("seq") != i:
+        if type(row.get("seq")) is not int or row.get("seq") != i:  # true and 1.0 are not 1
             return f"row {i}: seq {row.get('seq')!r} (deleted, inserted or reordered)"
         if row.get("prev_hash") != prev:
             return f"row {i}: prev_hash does not match the previous row"
@@ -139,7 +139,12 @@ def read_chain(path: Path, ids: Ids, *, public: Ed25519PublicKey | None = None,
         bad = "the checkpoints: a key was given but no checkpoint it signed covers any row (stripped?)"
     head = (heads or {}).get(chain)
     last = rows[-1].get("hash") if rows else None
-    if not bad and head is not None and last != head:
+    if not bad and head is not None and any(r.get("elided") for r in rows[anchored:]):
+        # An elided row's hash is not recomputed, so past the last verified checkpoint it could
+        # stand in for any number of cut rows and still end at the real head.
+        bad = ("the end: elided rows after the last verified signed checkpoint, so the head proves nothing "
+               "(sign a checkpoint covering them, or audit a full export)")
+    elif not bad and head is not None and last != head:
         bad = f"the end: the newest row's hash is {last!r}, not the expected {head!r} (rows cut from the end?)"
     if not bad and head is None:
         result.warnings.append(f"rows cut from the end (with their checkpoints) cannot be detected without the "

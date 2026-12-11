@@ -802,3 +802,16 @@ def test_an_output_on_a_trail_databases_side_file_is_refused(world, tmp_path):
     side = Path(str(world["governance"]) + "-wal")
     rc = main(["show", S1, "--governance", str(world["governance"]), "--jsonl", str(side)])
     assert rc == EXIT_USAGE and not side.exists()
+
+
+@pytest.mark.parametrize("how", ["case", "hardlink", "symlink"])
+def test_a_trail_databases_wal_cannot_be_overwritten_under_another_name(world, tmp_path, how):
+    wal = Path(str(world["governance"]) + "-wal")
+    wal.write_bytes(b"wal")
+    if how == "case":
+        out = wal.with_name(wal.name.upper())
+    else:
+        out = tmp_path / "alias.jsonl"
+        os.link(wal, out) if how == "hardlink" else out.symlink_to(wal)
+    rc = main(["show", S1, "--governance", str(world["governance"]), "--jsonl", str(out)])
+    assert rc == EXIT_USAGE and wal.read_bytes() == b"wal"

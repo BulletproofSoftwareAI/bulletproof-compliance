@@ -93,12 +93,14 @@ def _identity(path: Path) -> tuple[int, int] | None:
 def _refuse_outputs_on_trails(outputs: list[Path], trails: list[Path]) -> None:
     """An output must not be a trail, nor sit inside a trail directory. Compared by file
     identity, not by name, so a different case or a hard link cannot slip past."""
-    trail_ids = {i for i in map(_identity, trails) if i is not None}
-    # SQLite's own side files of a trail database belong to the trail too.
-    side = {(_identity(t.parent), t.name + suffix) for t in trails for suffix in ("-wal", "-shm", "-journal")}
+    # SQLite's own side files of a trail database belong to the trail too: by identity when they
+    # exist, and by name (case-folded, for case-insensitive disks) when they may appear.
+    side_paths = [Path(str(t) + suffix) for t in trails for suffix in ("-wal", "-shm", "-journal")]
+    trail_ids = {i for i in map(_identity, [*trails, *side_paths]) if i is not None}
+    side = {(_identity(p.parent), p.name.casefold()) for p in side_paths}
     for out in outputs:
         here = [out, *out.parents] if out.is_absolute() else [out, *Path.cwd().joinpath(out).parents]
-        if any(_identity(p) in trail_ids for p in here) or (_identity(out.parent), out.name) in side:
+        if any(_identity(p) in trail_ids for p in here) or (_identity(out.parent), out.name.casefold()) in side:
             raise AuditError(f"{out} is, or is inside, a trail being read: refusing to write it")
 
 

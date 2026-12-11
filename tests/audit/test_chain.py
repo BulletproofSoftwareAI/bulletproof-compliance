@@ -224,9 +224,11 @@ def _forged_around_an_elided_row():
 def test_an_edit_hidden_behind_an_elided_row_is_never_vouched_for(tmp_path):
     rows, forged = _forged_around_an_elided_row()
     path = write(tmp_path / "forged.jsonl", forged)
-    result = read_chain(path, frozenset({BUILD}), heads={"governance": rows[-1]["hash"]})
+    result = read_chain(path, frozenset({BUILD}))
     first = next(e for e in result.events if e.source_seq == 1)
     assert first.integrity == "unverified"  # nothing binds row 1 to row 3 through the elided row
+    pinned = read_chain(path, frozenset({BUILD}), heads={"governance": rows[-1]["hash"]})
+    assert pinned.integrity == "failed" and "the head proves nothing" in pinned.detail
 
 
 def test_a_signed_checkpoint_catches_an_edit_behind_an_elided_row(tmp_path):
@@ -236,3 +238,14 @@ def test_a_signed_checkpoint_catches_an_edit_behind_an_elided_row(tmp_path):
     result = read_chain(path, frozenset({BUILD}), public=public_key(b64url(signer.public_key)),
                         heads={"governance": rows[-1]["hash"]})
     assert result.integrity == "failed" and "root" in result.detail
+
+
+def test_an_elided_row_cannot_stand_in_for_a_cut_tail(tmp_path):
+    """Rows 4-6 cut and replaced by one elided row carrying the real head: key and head given, it fails."""
+    signer = generate_signer()
+    rows = chained([dict(VECTOR_ROWS[0], seq=n) if n < 4 else dict(VECTOR_ROWS[1], seq=n) for n in range(1, 7)])
+    forged = [*rows[:3], {"seq": 4, "prev_hash": rows[2]["hash"], "hash": rows[5]["hash"], "elided": True}]
+    path = write(tmp_path / "forged.jsonl", [*forged, checkpoint_line(rows[:3], signer)])
+    result = read_chain(path, frozenset({BUILD}), public=public_key(b64url(signer.public_key)),
+                        heads={"governance": rows[5]["hash"]})
+    assert result.integrity == "failed" and "the head proves nothing" in result.detail
