@@ -71,18 +71,43 @@ def discover(ids: list[str]) -> dict[str, list[Path]]:
     return found
 
 
+def _chain_heads(values: list[str]) -> dict[str, str]:
+    heads: dict[str, str] = {}
+    for value in values:
+        name, sep, head = value.partition("=")
+        if not sep or not name or not head:
+            raise AuditError(f"--chain-head takes CHAIN=HASH, not {value!r}")
+        heads[name] = head
+    return heads
+
+
+def _say(text: str, *, err: bool = False) -> None:
+    """Print one message with nothing in it a terminal would act on: messages can quote
+    trail and export content."""
+    print(inert(text), file=sys.stderr if err else sys.stdout)
+
+
 def _read(option: str, path: Path, ids: frozenset[str], args: argparse.Namespace) -> SourceResult:
     redact = args.redact
     if option == "compliance":
         anchor = raw_public_key(args.compliance_anchor) if args.compliance_anchor else None
+        witness = None
+        if args.compliance_witness:
+            wpath = Path(args.compliance_witness)
+            if wpath.stat().st_size > 64 * 1024:
+                raise AuditError(f"{wpath} is too large to be a witness checkpoint")
+            try:
+                witness = wpath.read_text(encoding="utf-8")
+            except UnicodeDecodeError as exc:
+                raise AuditError(f"cannot read the witness checkpoint {wpath}: {exc}") from None
         return sources.read_compliance(path, ids, anchor=anchor, allow_partial=args.compliance_allow_partial,
-                                       redact=redact)
+                                       witness=witness, redact=redact)
     if option == "broker":
         return sources.read_broker(path, ids, public=public_key(args.broker_key) if args.broker_key else None,
                                    head=args.broker_head, redact=redact)
     if option == "chain":
         return chain.read_chain(path, ids, public=public_key(args.chain_key) if args.chain_key else None,
-                                redact=redact)
+                                heads=_chain_heads(args.chain_head), redact=redact)
     if option == "memory":
         return sources.read_memory(path, ids, public=public_key(args.memory_key) if args.memory_key else None,
                                    head=args.memory_head, redact=redact)
@@ -121,9 +146,14 @@ def cmd_show(args: argparse.Namespace) -> int:
                 except Exception as exc:  # noqa: BLE001 - one unreadable trail never hides the others
                     results.append(SourceResult(name, str(path), status="error",
                                                 detail=f"could not be read: {type(exc).__name__}: {exc}"))
-        signer = FileSigner.load(args.sign_key) if args.sign_key else None
+        try:
+            signer = FileSigner.load(args.sign_key) if args.sign_key else None
+        except (KeyringError, OSError):
+            raise
+        except Exception as exc:  # noqa: BLE001 - e.g. an encrypted key: a usage error, not a traceback
+            raise AuditError(f"cannot load the signing key: {type(exc).__name__}: {exc}") from None
     except (AuditError, KeyringError, OSError) as exc:
-        print(f"bp-audit: {exc}", file=sys.stderr)
+        _say(f"bp-audit: {exc}", err=True)
         return EXIT_USAGE
 
     try:
@@ -132,7 +162,7 @@ def cmd_show(args: argparse.Namespace) -> int:
         data = timeline.jsonl(signer) if (args.jsonl or args.json) else b""
         report = markdown(timeline, lines[-1])
     except Exception as exc:  # noqa: BLE001 - a trail's content must never crash the run
-        print(f"bp-audit: cannot build the timeline: {type(exc).__name__}: {inert(str(exc))}", file=sys.stderr)
+        _say(f"bp-audit: cannot build the timeline: {type(exc).__name__}: {inert(str(exc))}", err=True)
         return EXIT_FAILED
     try:
         if args.jsonl:
@@ -140,7 +170,7 @@ def cmd_show(args: argparse.Namespace) -> int:
         if args.markdown:
             Path(args.markdown).write_text(report, encoding="utf-8")
     except OSError as exc:
-        print(f"bp-audit: cannot write the export: {exc}", file=sys.stderr)
+        _say(f"bp-audit: cannot write the export: {exc}", err=True)
         return EXIT_USAGE
     if args.json:
         sys.stdout.buffer.write(data)
@@ -148,14 +178,14 @@ def cmd_show(args: argparse.Namespace) -> int:
     else:
         sys.stdout.write(report)
     if timeline.failed_sources:
-        print(f"bp-audit: verification FAILED for: {', '.join(timeline.failed_sources)}", file=sys.stderr)
+        _say(f"bp-audit: verification FAILED for: {', '.join(timeline.failed_sources)}", err=True)
         return EXIT_FAILED
     unreadable = [f"{s.name} ({s.location})" for s in results if s.status == "error"]
     if unreadable:
-        print(f"bp-audit: could not read, so could not verify: {', '.join(unreadable)}", file=sys.stderr)
+        _say(f"bp-audit: could not read, so could not verify: {', '.join(unreadable)}", err=True)
         return EXIT_FAILED
     if not timeline.events:
-        print(f"bp-audit: no entries matched {', '.join(ids)}", file=sys.stderr)
+        _say(f"bp-audit: no entries matched {', '.join(ids)}", err=True)
         return EXIT_EMPTY
     return EXIT_OK
 
@@ -164,17 +194,17 @@ def cmd_verify(args: argparse.Namespace) -> int:
     try:
         key = raw_public_key(args.key) if args.key else None
     except (AuditError, OSError, ValueError) as exc:
-        print(f"bp-audit: {exc}", file=sys.stderr)
+        _say(f"bp-audit: {exc}", err=True)
         return EXIT_USAGE
     report = verify_export(Path(args.export), key)
     for e in report.errors:
-        print(f"ERROR   {e}")
+        _say(f"ERROR   {e}")
     for n in report.notes:
-        print(f"NOTE    {n}")
+        _say(f"NOTE    {n}")
     signed = {True: "signed checkpoint verified", False: "signature not checked", None: "not signed"}[report.signed]
     # Without a verified signature the export is only self-consistent: anyone can re-seal an edited copy.
     verdict = "FAILED" if not report.ok else "VERIFIED" if report.signed else "CONSISTENT (unsigned or no key)"
-    print(f"{verdict}: {report.count} entries; {signed}; {len(report.errors)} errors")
+    _say(f"{verdict}: {report.count} entries; {signed}; {len(report.errors)} errors")
     return EXIT_OK if report.ok else EXIT_FAILED
 
 
@@ -190,6 +220,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--compliance", action="append", default=[], metavar="BUNDLE",
                    help="a bpc auditor bundle, directory or .tar (bpcd export)")
     s.add_argument("--compliance-anchor", metavar="KEY", help="the ledger's pinned anchor public key, or a file")
+    s.add_argument("--compliance-witness", metavar="FILE",
+                   help="a witness checkpoint of the ledger's global log: catches a history cut short and re-signed")
     s.add_argument("--compliance-allow-partial", action="store_true",
                    help="accept a bundle that leaves out projects on purpose (otherwise it fails)")
     s.add_argument("--broker", action="append", default=[], metavar="JSONL", help="an `aab export` file")
@@ -209,6 +241,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--chain", action="append", default=[], metavar="JSONL",
                    help="a bp-chain v1 export (rows, then checkpoints) from any tool")
     s.add_argument("--chain-key", metavar="KEY", help="public key that signs the chains' checkpoints")
+    s.add_argument("--chain-head", action="append", default=[], metavar="CHAIN=HASH",
+                   help="the newest row's hash a chain's export must end at (repeatable, one per chain)")
     s.add_argument("--transcript", action="append", default=[], metavar="JSONL",
                    help="a Claude Code session transcript")
     s.add_argument("--discover", action="store_true",

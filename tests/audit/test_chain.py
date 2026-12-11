@@ -80,8 +80,9 @@ def export(tmp_path):
 
 
 def test_a_signed_scoped_export_verifies(export):
-    path, _, signer = export
-    result = read_chain(path, frozenset({BUILD}), public=public_key(b64url(signer.public_key)))
+    path, rows, signer = export
+    result = read_chain(path, frozenset({BUILD}), public=public_key(b64url(signer.public_key)),
+                        heads={"governance": rows[-1]["hash"]})
     assert (result.name, result.status, result.integrity) == ("governance", "ok", "verified")
     assert [(e.kind, e.integrity, e.tool_use_id) for e in result.events] == [
         ("decision", "verified", None), ("refusal", "verified", "toolu_02")]
@@ -177,3 +178,22 @@ def test_a_key_with_every_checkpoint_stripped_fails(export):
     result = read_chain(path, frozenset({BUILD}), public=key)
     assert result.integrity == "failed" and "no checkpoint it signed covers any row" in result.detail
     assert read_chain(path, frozenset({BUILD})).integrity == "chained"  # without a key: honest, not failed
+
+
+def test_rows_cut_from_the_end_with_their_checkpoint_are_caught_with_the_head(tmp_path):
+    signer = generate_signer()
+    rows = chained([VECTOR_ROWS[0], VECTOR_ROWS[1], dict(VECTOR_ROWS[1], seq=3), dict(VECTOR_ROWS[1], seq=4)])
+    full = write(tmp_path / "full.jsonl", [*rows, checkpoint_line(rows[:2], signer), checkpoint_line(rows, signer)])
+    cut = write(tmp_path / "cut.jsonl", [*rows[:2], checkpoint_line(rows[:2], signer)])
+    key = public_key(b64url(signer.public_key))
+    heads = {"governance": rows[-1]["hash"]}
+    assert read_chain(full, frozenset({BUILD}), public=key, heads=heads).integrity == "verified"
+    unknown = read_chain(cut, frozenset({BUILD}), public=key)
+    assert unknown.integrity == "verified"  # nothing in the file shows the cut...
+    assert any("cannot be detected without the chain head" in w for w in unknown.warnings)  # ...and it says so
+    result = read_chain(cut, frozenset({BUILD}), public=key, heads=heads)
+    assert result.integrity == "failed" and "rows cut from the end" in result.detail
+    key_text = b64url(signer.public_key)
+    assert main(["show", BUILD, "--chain", str(cut), f"--chain-key={key_text}",
+                 f"--chain-head=governance={rows[-1]['hash']}"]) == EXIT_FAILED
+    assert main(["show", BUILD, "--chain", str(cut), "--chain-head=nohash"]) == 2

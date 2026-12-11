@@ -87,7 +87,7 @@ Merkle root over the two rows: `34cecccf43b3f3da7aec8657402808ed9c6eb32c4b407b66
 
 bp-audit verifies all three in their own formats. None of them needs to move to bp-chain.
 
-**Truncation.** A chain alone cannot show that entries were cut from its end. compliance's signed checkpoints cover that; for the other two, pass the expected head: `--broker-head sha256:…` (the head `aab verify-ledger` reports) and `--memory-head <h2>` (the newest proof's h2, or the last proof under a Merkle batch root). Without one, the source carries a warning that a cut tail cannot be detected.
+**Truncation.** A chain alone cannot show that entries were cut from its end, and neither can its checkpoints when the newest ones are cut with the rows. For compliance, pass `--compliance-witness FILE`, a witness checkpoint of the global log; the verifier then catches a history rolled back, cut short or rewritten, and without one its `no_witness` warning shows. For the others, pass the expected head: `--chain-head <chain>=<hash>` (the newest row's hash, from the tool's `audit verify`), `--broker-head sha256:…` (the head `aab verify-ledger` reports) and `--memory-head <h2>` (the newest proof's h2, or the last proof under a Merkle batch root). Without one, the source carries a warning that a cut tail cannot be detected.
 
 ## 3. The build id, and how every tool stamps it
 
@@ -233,7 +233,7 @@ Services are read only when given.
 ## 9. Prototype (this PR)
 
 - **Code:** `src/bpc/audit/` (`model.py`, `keys.py`, `sources.py`, `chain.py`, `timeline.py`, `cli.py`); entry point `bp-audit`; no new dependency.
-- **Tests:** `tests/audit/`, 70 tests over fixture trails, including the §2.4 vectors and a bp-chain reader suite (`test_chain.py`).
+- **Tests:** `tests/audit/`, 77 tests over fixture trails, including the §2.4 vectors and a bp-chain reader suite (`test_chain.py`).
   - The broker export and memory proofs were made by **those tools' own code**: `fixtures/generate_broker_fixture.py` uses `aab.ledger.Ledger`, and `generate_memory_fixture.mjs` uses memory's `GuardrailProofEngine`. A passing verification is therefore cross-implementation evidence, not self-agreement.
   - The governance and memory SQLite schemas are copied verbatim from their sources.
   - The compliance bundle is written with `bpc hook`'s own `record_for` and the real `Ledger`.
@@ -252,7 +252,8 @@ Services are read only when given.
   - an export whose checkpoint was stripped and lines re-sealed is refused when a key is given;
   - hostile export headers and non-string ids fail cleanly rather than crash;
   - an edited memory request, a project dropped from a bundle, a named trail that is missing and a chain with its checkpoints stripped all exit 1;
-  - a signed export of a failed trail fails `verify`; terminal escapes and bidi overrides never reach stdout; a lone surrogate or a binary key file never gives a traceback;
+  - a signed export of a failed trail fails `verify`; terminal escapes and bidi overrides never reach stdout, stderr or `--json`; a lone surrogate, a binary key file, an encrypted signing key or an out-of-range time never gives a traceback;
+  - bp-chain rows cut from the end with their checkpoint are caught with `--chain-head`, and warned about without it; an older compliance bundle is caught with `--compliance-witness`;
   - every key format.
 - **Live check:** `bp-audit show <a real session id> --discover --redact` read a real 31,269-line transcript: 3,200 entries for that session, 121 refusals, and the export verified.
 - **Limits:**

@@ -120,14 +120,16 @@ _TAIL = re.compile(r"(\d+) record")
 
 
 def read_compliance(path: Path, ids: Ids, *, anchor: bytes | None = None, allow_partial: bool = False,
-                    redact: bool = False) -> SourceResult:
+                    witness: str | None = None, redact: bool = False) -> SourceResult:
     """An auditor bundle (`bpcd export`): verified with the ledger's own offline verifier.
 
     Records are matched on attrs.build_id and attrs.session_id (bpc hook writes the
     latter, src/bpc/client/hooks.py). With a pinned anchor key, anchored records are
     `verified`; without one, or after the last checkpoint, they are `chained`. A bundle
     that leaves out projects in the global log fails, since a dropped project could hold
-    this build's records; pass `allow_partial` only for a bundle scoped on purpose."""
+    this build's records; pass `allow_partial` only for a bundle scoped on purpose. A
+    history cut short and re-signed is caught only against a `witness` checkpoint (the
+    verifier's no_witness warning says so when there is none)."""
     result = SourceResult("compliance", str(path))
     if _missing(result, path):
         return result
@@ -135,7 +137,7 @@ def read_compliance(path: Path, ids: Ids, *, anchor: bytes | None = None, allow_
         bundle = load_bundle(path)
     except BundleError as exc:
         return _fail(result, f"not a readable bundle: {exc}")
-    report = verify_bundle(bundle, anchor_public_key=anchor, trust_bundle_anchor=anchor is None,
+    report = verify_bundle(bundle, anchor_public_key=anchor, trust_bundle_anchor=anchor is None, witness_note=witness,
                            strict=False, allow_missing_payloads=True, allow_partial=allow_partial)
     tails: dict[str, int] = {}
     for w in report.warnings:

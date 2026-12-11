@@ -117,11 +117,11 @@ def normalize_ts(value: Any) -> str | None:
         text = text[: frac.start(1) + 6] + text[frac.end(1):]
     try:
         parsed = datetime.fromisoformat(text)
-    except ValueError:
+        if parsed.tzinfo is None:
+            return None
+        return parsed.astimezone(UTC).strftime(TS_FORMAT)
+    except (ValueError, OverflowError):  # out of range (year 1 with an offset, say): not a usable time
         return None
-    if parsed.tzinfo is None:
-        return None
-    return parsed.astimezone(UTC).strftime(TS_FORMAT)
 
 
 def safe_text(value: Any) -> str:
@@ -162,7 +162,7 @@ def plain(value: Any, depth: int = 0) -> Any:
     if value is None or isinstance(value, bool):
         return value
     if isinstance(value, str):
-        return safe_text(value)
+        return inert(safe_text(value))
     if isinstance(value, int):
         return value if abs(value) <= MAX_SAFE_INT else str(value)
     if isinstance(value, float):
@@ -170,5 +170,5 @@ def plain(value: Any, depth: int = 0) -> Any:
     if isinstance(value, (list, tuple)):
         return [plain(v, depth + 1) for v in list(value)[:50]]
     if isinstance(value, dict):
-        return {safe_text(str(k)): plain(v, depth + 1) for k, v in list(value.items())[:50]}
+        return {inert(safe_text(str(k))): plain(v, depth + 1) for k, v in list(value.items())[:50]}
     return str(value)

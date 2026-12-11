@@ -611,3 +611,79 @@ def test_lines_that_are_not_json_are_counted_not_hidden(world, tmp_path):
     transcript.write_text(world["transcript"].read_text() + "not json\n")
     result = sources.read_transcript(transcript, frozenset({S1}))
     assert "1 line(s) are not JSON objects and were skipped" in result.warnings
+
+
+def test_verify_output_cannot_drive_the_terminal(world, capsys):
+    """Export values quoted in verify's messages are made inert too."""
+    from bpc.audit.timeline import line_hash
+    from bpc.core.canonical import canonical_bytes
+    export(world)
+    path = world["tmp"] / "audit.jsonl"
+    lines = [json.loads(x) for x in path.read_text().splitlines()]
+    trailer = {k: v for k, v in lines[-1].items() if k != "hash"}
+    trailer["count"] = "\x1b]0;title\x07\x1b[2J\u202e"
+    trailer["hash"] = line_hash(trailer)
+    lines[-1] = trailer
+    path.write_bytes(b"".join(canonical_bytes(x) + b"\n" for x in lines))
+    capsys.readouterr()
+    assert main(["verify", str(path)]) == EXIT_FAILED
+    out = capsys.readouterr().out
+    assert "trailer count" in out and not any(c in out for c in ("\x1b", "\x07", "\u202e"))
+
+
+def test_json_output_carries_no_control_characters(world, tmp_path, capsys):
+    kernel = tmp_path / "kernel.jsonl"
+    rows = [json.loads(x) for x in world["kernel"].read_text().splitlines()]
+    rows[0]["severity"] = "\u009b2J\u202e"
+    kernel.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    world["kernel"] = kernel
+    capsys.readouterr()
+    show(world, "--json")
+    out = capsys.readouterr().out
+    assert "\u009b" not in out and "\u202e" not in out and "\\u009b" not in out.lower()
+
+
+def test_an_encrypted_signing_key_is_a_usage_error(world, tmp_path, capsys):
+    key = Ed25519PrivateKey.generate()
+    pem = tmp_path / "enc.pem"
+    pem.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                      serialization.BestAvailableEncryption(b"pw")))
+    pem.chmod(0o600)
+    assert main(["show", S1, "--transcript", str(world["transcript"]), "--sign-key", str(pem)]) == EXIT_USAGE
+    assert "cannot load the signing key" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("raw", ["0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00"])
+def test_an_out_of_range_time_is_no_time(raw):
+    assert normalize_ts(raw) is None
+
+
+def test_an_older_bundle_is_caught_with_the_witness(tmp_path, capsys):
+    """A bundle exported before later records (a history cut short) verifies on its own;
+    the witness checkpoint of the newer global log catches it."""
+    from bpc.client.hooks import record_for
+    from bpc.core.bundle import export_bundle
+    from bpc.core.ledger import Ledger
+    from bpc.core.signing import generate_signer
+
+    signer = generate_signer()
+    lg = Ledger(tmp_path / "l.sqlite", tmp_path / "blobs", signer=signer, origin="bpc.test/acme")
+    try:
+        for n in range(2):
+            body = record_for("post-tool-use", {"cwd": str(tmp_path), "session_id": S1, "tool_name": "Bash",
+                                                "tool_use_id": f"toolu_{n}", "tool_input": {"command": "x"}})
+            lg.append("app", type=body["type"], actor_kind="agent", assurance="declared",
+                      idempotency_key=body["idempotency_key"], attrs=body["attrs"], client_ts=T_CLIENT)
+            cps = lg.checkpoint()
+            if n == 0:
+                old = export_bundle(lg, tmp_path / "old")
+        witness = next(c.note for c in cps if c.kind == "global")
+    finally:
+        lg.close()
+    (tmp_path / "witness.txt").write_text(witness)
+    anchor = f"--compliance-anchor={b64url(signer.public_key)}"
+    assert main(["show", S1, "--compliance", str(old), anchor]) == EXIT_OK
+    assert "no_witness" in capsys.readouterr().out
+    assert main(["show", S1, "--compliance", str(old), anchor,
+                 "--compliance-witness", str(tmp_path / "witness.txt")]) == EXIT_FAILED
+    assert "rollback" in capsys.readouterr().out

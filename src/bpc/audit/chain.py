@@ -105,10 +105,14 @@ def _checkpoints(chain: str, rows: list[dict[str, Any]], checkpoints: list[dict[
     return None, anchored
 
 
-def read_chain(path: Path, ids: Ids, *, public: Ed25519PublicKey | None = None, redact: bool = False) -> SourceResult:
+def read_chain(path: Path, ids: Ids, *, public: Ed25519PublicKey | None = None,
+               heads: dict[str, str] | None = None, redact: bool = False) -> SourceResult:
     """One chain's export. A row of another build may be elided to {"seq", "prev_hash",
     "hash", "elided": true}: its link and Merkle leaf still count. With the signer's
-    public key, rows a verified checkpoint covers are `verified`, later rows `chained`."""
+    public key, rows a verified checkpoint covers are `verified`, later rows `chained`.
+    Rows cut from the end together with their checkpoints leave a shorter chain that
+    still verifies: `heads` maps a chain name to the hash of its newest row (from the
+    tool's `audit verify`) so that is caught too; without it the result says so."""
     result = SourceResult("bp-chain", str(path))
     if _missing(result, path):
         return result
@@ -133,6 +137,13 @@ def read_chain(path: Path, ids: Ids, *, public: Ed25519PublicKey | None = None, 
         bad, anchored = _checkpoints(chain, rows, checkpoints, public, result)
     if not bad and public is not None and rows and not anchored:
         bad = "the checkpoints: a key was given but no checkpoint it signed covers any row (stripped?)"
+    head = (heads or {}).get(chain)
+    last = rows[-1].get("hash") if rows else None
+    if not bad and head is not None and last != head:
+        bad = f"the end: the newest row's hash is {last!r}, not the expected {head!r} (rows cut from the end?)"
+    if not bad and head is None:
+        result.warnings.append(f"rows cut from the end (with their checkpoints) cannot be detected without the "
+                               f"chain head (--chain-head {chain}=HASH)")
     if bad:
         result.integrity, result.detail = "failed", f"chain broken at {bad}"
     elif public is not None and anchored:
