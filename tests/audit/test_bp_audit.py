@@ -955,3 +955,21 @@ def test_a_second_spelling_of_the_signature_fails(world, tmp_path, capsys):
     path.write_bytes(b"".join(canonical_bytes(x) + b"\n" for x in lines))
     assert main(["verify", str(path), f"--key={pub}"]) == EXIT_FAILED
     assert "not in canonical base64" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("hidden", [
+    "\u200b", "\u2060", "\ufeff", "\u00ad", "\u2061", "\u180e", "\ufff9", "\u034f", "\u3164",
+    "\u2028", "\u2029", "\ue000", "\U000e0049\U000e0047\U000e004e",  # tag characters spelling "IGN"
+])
+def test_characters_that_show_nothing_are_made_visible(hidden):
+    from bpc.audit.model import inert
+
+    out = inert("a" + hidden + "b")
+    assert out == "a" + "\ufffd" * len(hidden) + "b"
+
+
+def test_text_and_emoji_joiners_are_kept():
+    from bpc.audit.model import inert
+
+    for text in ("café 日本", "\U0001f469\u200d\U0001f4bb", "tab\tand\nnewline"):
+        assert inert(text) == text

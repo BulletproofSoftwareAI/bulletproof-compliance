@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -144,20 +145,32 @@ def _opt_text(value: Any) -> str | None:
     return None if value is None else clip(value, 200)
 
 
-# Control characters (C0, DEL, C1) and bidirectional overrides: a terminal or viewer would act on
-# them (move the cursor, erase rows, set the title, reorder text), so text from a trail never keeps them.
-# Tab and newline are kept (clip folds them); everything else in C0, DEL and C1 goes.
-_UNSAFE_CODEPOINTS = (
-    [c for c in range(0x00, 0x20) if c not in (0x09, 0x0A)]
-    + list(range(0x7F, 0xA0))
-    + [0x061C, 0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069]
-    # Invisible characters that can hide text a reader would otherwise see (zero-width space,
-    # word joiner, byte order mark). Zero-width joiners are kept: emoji sequences use them.
-    + [0x200B, 0x2060, 0xFEFF]
-    # Lone surrogates: how Python carries a typed path's non-UTF-8 bytes. They cannot be printed.
-    + list(range(0xD800, 0xE000))
-)
-_INERT = {c: "\ufffd" for c in _UNSAFE_CODEPOINTS}
+class _InertTable(dict):
+    """A `str.translate` table, filled on first sight of each code point.
+
+    Replaced by U+FFFD: every character a terminal or viewer acts on or that shows nothing,
+    so text from a trail can neither move the cursor, reorder a line nor carry a message a
+    reader cannot see. That is the Unicode categories Cc (controls; tab and newline are kept,
+    clip folds them), Cf (format: bidi overrides, zero-width space, soft hyphen, tag characters
+    that can spell hidden ASCII), Cs (lone surrogates, how Python carries a typed path's
+    non-UTF-8 bytes), Co (private use), Zl and Zp (line and paragraph separators), plus the
+    blank letters and fillers that render as nothing. Zero-width (non-)joiners are kept:
+    emoji sequences and several scripts need them."""
+
+    _KEEP = frozenset({0x09, 0x0A, 0x200C, 0x200D})
+    _CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Zl", "Zp"})
+    _BLANK = frozenset({0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x180E, 0x3164, 0xFFA0})
+
+    def __missing__(self, cp: int) -> str:
+        unsafe = cp not in self._KEEP and (
+            cp in self._BLANK or unicodedata.category(chr(cp)) in self._CATEGORIES)
+        out = "\ufffd" if unsafe else chr(cp)
+        if len(self) < 65536:  # bound the cache: a hostile trail can hold every code point
+            self[cp] = out
+        return out
+
+
+_INERT = _InertTable()
 
 
 def inert(text: str) -> str:
