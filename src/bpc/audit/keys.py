@@ -6,6 +6,7 @@ import base64
 import binascii
 from pathlib import Path
 
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
@@ -54,8 +55,8 @@ def raw_public_key(value: str) -> bytes:
     if text.startswith("-----BEGIN"):
         try:
             key = serialization.load_pem_public_key(text.encode("ascii"))
-        except (ValueError, UnicodeEncodeError) as exc:
-            raise AuditError(f"not a PEM public key: {exc}") from None
+        except (ValueError, UnicodeEncodeError, UnsupportedAlgorithm) as exc:  # e.g. a curve this build lacks
+            raise AuditError(f"not a usable PEM public key: {exc}") from None
         if not isinstance(key, Ed25519PublicKey):
             raise AuditError("the PEM key is not an Ed25519 key")
         return key.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)

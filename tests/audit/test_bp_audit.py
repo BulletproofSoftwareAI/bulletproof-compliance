@@ -748,3 +748,23 @@ def test_an_output_inside_a_trail_directory_is_refused(world, capsys):
     before = sorted(os.listdir(gate))
     rc = main(["show", S1, "--validation-gate", str(gate), "--markdown", str(gate / "z.json")])
     assert rc == EXIT_USAGE and sorted(os.listdir(gate)) == before
+
+
+def test_a_public_key_this_build_cannot_load_is_a_usage_error(world, tmp_path, monkeypatch, capsys):
+    """cryptography raises UnsupportedAlgorithm (not ValueError) for some curves."""
+    from cryptography.exceptions import UnsupportedAlgorithm
+
+    from bpc.audit import keys
+
+    def unsupported(data):
+        raise UnsupportedAlgorithm("Curve 1.3.132.0.6 is not supported")
+
+    monkeypatch.setattr(keys.serialization, "load_pem_public_key", unsupported)
+    key = tmp_path / "pub.txt"
+    key.write_text("-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n")
+    with pytest.raises(AuditError):
+        keys.raw_public_key(str(key))
+    export(world)
+    capsys.readouterr()
+    assert main(["verify", str(world["tmp"] / "audit.jsonl"), "--key", str(key)]) == EXIT_USAGE
+    assert "not a usable PEM public key" in capsys.readouterr().err

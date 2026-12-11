@@ -238,7 +238,7 @@ Services are read only when given.
 ## 9. Prototype (this PR)
 
 - **Code:** `src/bpc/audit/` (`model.py`, `keys.py`, `sources.py`, `chain.py`, `timeline.py`, `cli.py`); entry point `bp-audit`; no new dependency.
-- **Tests:** `tests/audit/`, 86 tests over fixture trails, including the §2.4 vectors and a bp-chain reader suite (`test_chain.py`).
+- **Tests:** `tests/audit/`, 87 tests over fixture trails, including the §2.4 vectors and a bp-chain reader suite (`test_chain.py`).
   - The broker export and memory proofs were made by **those tools' own code**: `fixtures/generate_broker_fixture.py` uses `aab.ledger.Ledger`, and `generate_memory_fixture.mjs` uses memory's `GuardrailProofEngine`. A passing verification is therefore cross-implementation evidence, not self-agreement.
   - The governance and memory SQLite schemas are copied verbatim from their sources.
   - The compliance bundle is written with `bpc hook`'s own `record_for` and the real `Ledger`.
@@ -257,7 +257,7 @@ Services are read only when given.
   - an export whose checkpoint was stripped and lines re-sealed is refused when a key is given;
   - hostile export headers and non-string ids fail cleanly rather than crash;
   - an edited memory request, a project dropped from a bundle, a named trail that is missing and a chain with its checkpoints stripped all exit 1;
-  - a signed export of a failed trail fails `verify`; terminal escapes and bidi overrides never reach stdout, stderr or `--json`; a lone surrogate, a binary key file, an encrypted signing key or an out-of-range time never gives a traceback;
+  - a signed export of a failed trail fails `verify`; terminal escapes and bidi overrides never reach stdout, stderr or `--json`; a lone surrogate, a binary key file, an encrypted signing key, a key on an unsupported curve or an out-of-range time never gives a traceback;
   - bp-chain rows cut from the end with their checkpoint are caught with `--chain-head`, and warned about without it; an older compliance bundle is caught with `--compliance-witness`;
   - every key format.
 - **Live check:** `bp-audit show <a real session id> --discover --redact` read a real 31,269-line transcript: 3,200 entries for that session, 121 refusals, and the export verified.

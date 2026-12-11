@@ -206,7 +206,7 @@ def cmd_show(args: argparse.Namespace) -> int:
 def cmd_verify(args: argparse.Namespace) -> int:
     try:
         key = raw_public_key(args.key) if args.key else None
-    except (AuditError, OSError, ValueError) as exc:
+    except Exception as exc:  # noqa: BLE001 - any unusable key is a usage error, never a traceback
         _say(f"bp-audit: {exc}", err=True)
         return EXIT_USAGE
     report = verify_export(Path(args.export), key)
