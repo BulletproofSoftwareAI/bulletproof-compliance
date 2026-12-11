@@ -135,8 +135,9 @@ def _refuse_outputs_on_trails(outputs: list[Path], trails: list[Path]) -> None:
 
 
 def _write(path: Path, data: bytes) -> None:
-    """Write an output without following a symlink planted at its name."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o644)
+    """Write an output without following a symlink planted at its name. A new file is
+    readable by its owner only: an export can carry prompts and commands."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
     with os.fdopen(fd, "wb") as handle:
         handle.write(data)
 

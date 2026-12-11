@@ -146,12 +146,18 @@ def _opt_text(value: Any) -> str | None:
 
 # Control characters (C0, DEL, C1) and bidirectional overrides: a terminal or viewer would act on
 # them (move the cursor, erase rows, set the title, reorder text), so text from a trail never keeps them.
-_UNSAFE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+# Tab and newline are kept (clip folds them); everything else in C0, DEL and C1 goes.
+_UNSAFE_CODEPOINTS = (
+    [c for c in range(0x00, 0x20) if c not in (0x09, 0x0A)]
+    + list(range(0x7F, 0xA0))
+    + [0x061C, 0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069]
+)
+_INERT = {c: "\ufffd" for c in _UNSAFE_CODEPOINTS}
 
 
 def inert(text: str) -> str:
     """`text` with every control character and bidi override replaced by U+FFFD."""
-    return _UNSAFE.sub("\ufffd", text)
+    return text.translate(_INERT)
 
 
 def clip(value: Any, limit: int = TEXT_MAX) -> str:
