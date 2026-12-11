@@ -162,13 +162,34 @@ def yardstick() -> tuple[dict[str, Any], ...]:
 
 # ---------- evidence ----------
 
+UNSHOWABLE = "(a value too deeply nested or too large to show)"
+
+
+def _str(value: Any) -> str:
+    """str(value), as the conductor would format it, or UNSHOWABLE for hostile values."""
+    try:
+        return str(value)
+    except (RecursionError, ValueError):
+        return UNSHOWABLE
+
+
+def _scalar(value: Any) -> Any:
+    """A raw evidence value for the report: strings, booleans, small numbers and null as they are;
+    anything else as bounded text, so no agent-written value can break the output."""
+    if value is None or isinstance(value, (str, bool, float)):
+        return value
+    if isinstance(value, int) and abs(value) < 10 ** 18:
+        return value
+    return _text(value)
+
+
 def build_id(state: dict[str, Any]) -> str:
     """The id the conductor gives this build in its audit events (audit_emitter.py `_session_id`)."""
     gov = state.get("governance")
     sid = gov.get("audit_session_id") if isinstance(gov, dict) else None
     if isinstance(sid, str) and sid:
         return sid
-    seed = f"{state.get('project_name', '')}{state.get('initiated_at', '')}"
+    seed = f"{_str(state.get('project_name', ''))}{_str(state.get('initiated_at', ''))}"
     return hashlib.sha256(seed.encode("utf-8", "surrogatepass")).hexdigest()[:16]  # same as the conductor for valid text
 
 
@@ -248,7 +269,7 @@ def load_evidence(root: Path, build: str | None) -> Evidence:
     if build and build != found:
         raise BuildEvidenceError(
             f"no conductor evidence found for build {build} in {root}: {STATE_FILE} there is build {found} "
-            f"(project {state.get('project_name')!r}, started {state.get('initiated_at')!r})",
+            f"(project {_text(state.get('project_name'), 80)!r}, started {_text(state.get('initiated_at'), 40)!r})",
             [f"{STATE_FILE} for build {build}"])
     ev = Evidence(root, state, None, None, {STATE_FILE: hashlib.sha256(raw_state).hexdigest()})
 
@@ -320,7 +341,10 @@ class ControlResult:
 
 def _text(value: Any, limit: int = 120) -> str:
     """Agent-written text for the report: one line, bounded."""
-    s = value if isinstance(value, str) else json.dumps(value, sort_keys=True)
+    try:
+        s = value if isinstance(value, str) else json.dumps(value, sort_keys=True)
+    except (RecursionError, ValueError, TypeError):
+        s = UNSHOWABLE
     s = " ".join(s.split())
     return s if len(s) <= limit else s[: limit - 1] + "…"
 
@@ -614,7 +638,7 @@ def report_model(ev: Evidence, frameworks: list[str] | None = None) -> dict[str,
     state = ev.state
     phase = state.get("current_phase") if isinstance(state.get("current_phase"), dict) else {}
     step = state.get("current_step") if isinstance(state.get("current_step"), dict) else {}
-    tier = state.get("tier")
+    tier = _scalar(state.get("tier"))
     tier = tier.get("name") if isinstance(tier, dict) else tier
     counts = dict.fromkeys(CONTROL_STATUSES, 0)
     for r in results:
@@ -626,13 +650,14 @@ def report_model(ev: Evidence, frameworks: list[str] | None = None) -> dict[str,
         "assurance": "declared",
         "build": {
             "id": build_id(state),
-            "project": state.get("project_name"),
+            "project": _scalar(state.get("project_name")),
             "tier": tier,
-            "workflow_type": state.get("workflow_type"),
-            "started": state.get("initiated_at"),
-            "as_of": state.get("last_updated"),
-            "phase": {"number": phase.get("number"), "name": phase.get("name")},
-            "step": {"number": step.get("number"), "name": step.get("name"), "status": step.get("status")},
+            "workflow_type": _scalar(state.get("workflow_type")),
+            "started": _scalar(state.get("initiated_at")),
+            "as_of": _scalar(state.get("last_updated")),
+            "phase": {"number": _scalar(phase.get("number")), "name": _scalar(phase.get("name"))},
+            "step": {"number": _scalar(step.get("number")), "name": _scalar(step.get("name")),
+                     "status": _scalar(step.get("status"))},
         },
         "summary": counts,
         "yardstick": grade(results, rolled),
@@ -766,6 +791,9 @@ def cmd_report(args: argparse.Namespace) -> int:
         return 2
     try:
         ev = load_evidence(Path(args.path), args.build)
+    except OSError as exc:
+        print(f"bpc: cannot read the build evidence in {args.path}: {exc}", file=sys.stderr)
+        return EXIT_NO_EVIDENCE
     except BuildEvidenceError as exc:
         print(f"bpc: {exc}", file=sys.stderr)
         if exc.missing:
@@ -775,9 +803,13 @@ def cmd_report(args: argparse.Namespace) -> int:
             print("Run the build with the conductor in that directory, or point --path at the project that "
                   "holds its conductor-state.json.", file=sys.stderr)
         return EXIT_NO_EVIDENCE
-    model = report_model(ev, list(dict.fromkeys(args.framework)) or None)
-    text = (json.dumps(model, indent=2, sort_keys=True, ensure_ascii=False) + "\n" if args.format == "json"
-            else render_markdown(model))
+    try:
+        model = report_model(ev, list(dict.fromkeys(args.framework)) or None)
+        text = (json.dumps(model, indent=2, sort_keys=True, ensure_ascii=False) + "\n" if args.format == "json"
+                else render_markdown(model))
+    except (RecursionError, ValueError) as exc:  # a value no check anticipated; never a traceback or exit 1
+        print(f"bpc: the build evidence in {args.path} holds a value the report cannot show: {exc}", file=sys.stderr)
+        return EXIT_NO_EVIDENCE
     # Agent-written strings can hold lone surrogates, which UTF-8 cannot encode: show them escaped.
     text = text.encode("utf-8", "backslashreplace").decode("utf-8")
     if args.out:

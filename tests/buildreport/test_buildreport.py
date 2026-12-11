@@ -403,6 +403,30 @@ def test_deeply_nested_or_huge_number_evidence_is_reported_not_a_traceback(tmp_p
     assert r.status == "fail"
 
 
+@pytest.mark.parametrize("field", ["project_name", "tier", "workflow_type", "initiated_at", "last_updated"])
+@pytest.mark.parametrize("fmt", ["markdown", "json"])
+def test_values_that_load_but_are_too_deep_or_large_to_print_never_crash_the_output(tmp_path, field, fmt, capsys):
+    for i, raw in enumerate(["[" * 1500 + "]" * 1500, "1" + "0" * 4000]):  # loads, but deeper/larger than dumps likes
+        root = project(tmp_path, name=f"{field}-{fmt}-{i}")
+        (root / "conductor-state.json").write_text(f'{{"{field}": {raw}}}')
+        assert main(["report", "--path", str(root), "--format", fmt]) == 0, capsys.readouterr().err
+        assert capsys.readouterr().out
+
+
+def test_an_unreadable_evidence_directory_exits_3_with_the_reason(tmp_path, capsys):
+    root = project(tmp_path, state=sample_state())
+    att = root / "compliance-evidence" / "attestations"
+    att.mkdir(parents=True)
+    att.chmod(0)
+    try:
+        if os.access(att, os.R_OK):
+            pytest.skip("running as a user who can read anything")
+        assert main(["report", "--path", str(root)]) == 3
+        assert "cannot read the build evidence" in capsys.readouterr().err
+    finally:
+        att.chmod(0o755)
+
+
 def test_a_provenance_subject_of_the_wrong_shape_is_read_as_no_subjects(tmp_path):
     import base64
     env = envelope()
