@@ -1,6 +1,0 @@
-# Test fixtures made by authz-broker's own Ledger with a throwaway key generated for the fixture:
-# a did:key (a public key), sha256 digests and Ed25519 signatures. None is a secret.
-f047dfbaaaa07d54f874534b1f3fc84eda589ff0:tests/audit/fixtures/broker_node.txt:generic-api-key:1
-f047dfbaaaa07d54f874534b1f3fc84eda589ff0:tests/audit/fixtures/broker_export.jsonl:generic-api-key:1
-f047dfbaaaa07d54f874534b1f3fc84eda589ff0:tests/audit/fixtures/broker_export.jsonl:generic-api-key:2
-f047dfbaaaa07d54f874534b1f3fc84eda589ff0:tests/audit/fixtures/broker_export.jsonl:generic-api-key:4

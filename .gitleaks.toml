@@ -1,0 +1,14 @@
+# Secret scan settings, read by gitleaks from the repository root.
+[extend]
+useDefault = true
+
+# Test fixtures made by authz-broker's own Ledger with a throwaway key generated for the
+# fixture: a did:key (a public key), sha256 digests and Ed25519 signatures. None is a secret.
+# Allowed by path, not by commit fingerprint, so the allowance survives a squash merge.
+[[allowlists]]
+description = "bp-audit broker fixtures: public key, digests and signatures"
+targetRules = ["generic-api-key"]
+paths = [
+  '''^tests/audit/fixtures/broker_node\.txt$''',
+  '''^tests/audit/fixtures/broker_export\.jsonl$''',
+]
