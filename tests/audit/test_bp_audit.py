@@ -880,3 +880,24 @@ def test_a_path_that_is_not_utf8_is_reported_not_a_traceback(tmp_path, capsys):
 def test_discover_without_a_home_directory_is_a_usage_error(monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", "~nosuchuser-bp-audit/x")
     assert main(["show", S1, "--discover"]) == EXIT_USAGE
+
+
+def test_a_field_added_to_the_trailer_fails_even_with_a_valid_signature(world, tmp_path, capsys):
+    """The checkpoint does not cover the trailer, so a re-sealed trailer with extra claims must fail."""
+    from bpc.audit.timeline import line_hash
+    from bpc.core.canonical import canonical_bytes
+
+    pem, pub = _key_files(tmp_path)
+    _, lines = export(world, "--sign-key", str(pem))
+    lines[-1]["approved_by"] = "auditor"
+    lines[-1]["hash"] = line_hash({k: v for k, v in lines[-1].items() if k != "hash"})
+    path = world["out"] / "audit.jsonl"
+    path.write_bytes(b"".join(canonical_bytes(x) + b"\n" for x in lines))
+    assert main(["verify", str(path), f"--key={pub}"]) == EXIT_FAILED
+    assert "fields the format does not define: approved_by" in capsys.readouterr().out
+
+
+def test_invisible_characters_are_made_visible():
+    from bpc.audit.model import inert
+
+    assert inert("a\u200bb\u2060c\ufeffd") == "a\ufffdb\ufffdc\ufffdd"

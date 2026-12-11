@@ -116,6 +116,9 @@ class ExportReport:
         return not self.errors
 
 
+_TRAILER_FIELDS = frozenset({"_type", "count", "head", "merkle_root", "checkpoint", "prev_hash", "hash"})
+
+
 def verify_export(path: Path, public_key: bytes | None = None) -> ExportReport:
     """Check an export's chain, Merkle root and (with the key) its signed checkpoint.
 
@@ -186,6 +189,11 @@ def _verify_export(path: Path, public_key: bytes | None, report: ExportReport) -
         prev = line.get("hash")
     entries, trailer = lines[1:-1], lines[-1]
     report.count = len(entries)
+    # The signed checkpoint covers the entries, not the trailer, so the trailer may hold
+    # exactly the fields the format defines: anything else could be added and re-sealed.
+    extra = sorted(set(trailer) - _TRAILER_FIELDS)
+    if extra:
+        report.errors.append(f"the trailer carries fields the format does not define: {', '.join(map(str, extra))}")
     if trailer.get("count") != len(entries):
         report.errors.append(f"trailer count {trailer.get('count')} but {len(entries)} entries")
     if trailer.get("head") != (entries[-1]["hash"] if entries else lines[0]["hash"]):
