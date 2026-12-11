@@ -869,3 +869,14 @@ def test_a_head_for_a_trail_that_was_not_read_fails(world, tmp_path, option, val
 def test_an_empty_key_is_a_usage_error(world):
     export(world)
     assert main(["verify", str(world["out"] / "audit.jsonl"), "--key", ""]) == EXIT_USAGE
+
+
+def test_a_path_that_is_not_utf8_is_reported_not_a_traceback(tmp_path, capsys):
+    missing = os.fsdecode(bytes(tmp_path) + b"/\xff.jsonl")
+    assert main(["verify", missing]) == EXIT_FAILED
+    assert "\ufffd" in capsys.readouterr().out
+
+
+def test_discover_without_a_home_directory_is_a_usage_error(monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "~nosuchuser-bp-audit/x")
+    assert main(["show", S1, "--discover"]) == EXIT_USAGE

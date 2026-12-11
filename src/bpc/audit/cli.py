@@ -38,7 +38,10 @@ _SOURCE_OPTIONS = (
 
 def _claude_dir() -> Path:
     v = os.environ.get("CLAUDE_CONFIG_DIR")
-    return Path(v).expanduser() if v else Path.home() / ".claude"
+    try:
+        return Path(v).expanduser() if v else Path.home() / ".claude"
+    except RuntimeError as exc:  # no home directory, or a ~user that does not exist
+        raise AuditError(f"--discover cannot find the Claude Code directory ({exc}): name the trails instead") from None
 
 
 def discover(ids: list[str]) -> dict[str, list[Path]]:
