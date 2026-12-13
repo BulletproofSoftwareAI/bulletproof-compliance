@@ -5,6 +5,8 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 
 ## Unreleased
 
+## 0.1.1 — 2026-12-13 `bp-audit`, the per-build audit timeline
+
 ### Added
 
 - **`bp-audit`: one ordered, verifiable timeline per build** (`src/bpc/audit/`). Reads whatever
