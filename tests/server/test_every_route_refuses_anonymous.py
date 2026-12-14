@@ -13,7 +13,7 @@ from .conftest import PUBLIC_URL
 # checkpoints and proofs, which any witness may read (README, docs/design).
 PUBLIC = {
     ("GET", "/login"), ("POST", "/login"), ("POST", "/logout"),
-    ("GET", "/healthz"), ("GET", "/readyz"), ("GET", "/.well-known/jwks.json"),
+    ("GET", "/healthz"), ("GET", "/health"), ("GET", "/readyz"), ("GET", "/.well-known/jwks.json"),
     ("GET", "/v1/checkpoints/latest"), ("GET", "/v1/proofs/global/consistency"),
     ("GET", "/v1/checkpoints/global/{size}/timestamp"),
 }
@@ -38,7 +38,7 @@ def concrete(path: str) -> str:
 
 def test_the_route_list_is_the_one_this_test_knows(server):
     found = routes(server.client.app)
-    assert len(found) == 41, found  # on 2026-11-23; a new route changes this on purpose
+    assert len(found) == 42, found  # on 2026-12-14 (GET /health, health/v1); a new route changes this on purpose
     assert PUBLIC <= set(found), sorted(PUBLIC - set(found))
 
 

@@ -135,6 +135,12 @@ bpcd --data-dir /data init --check        # exit 0: the setup is finished
   should show the last value it has on a 503 and retry.
 - **Health.** `GET /readyz` reads the ledger and checks the newest global checkpoint's signature:
   200 when both work, 503 otherwise. It also reports `"timestamping": "on"` or `"off"`.
+  `GET /health` is the suite's shared `health/v1` answer (bulletproof-marketplace
+  `contracts/health-v1.md`), public and uncached: `{"contract":"health/v1","name":"compliance-server",
+  "version":...,"status":...,"checks":[...]}`. Its `ledger` check (required) is `down` when the ledger
+  cannot be read or its origin is not the configured one, and the answer is then 503. Its
+  `timestamping` check (optional) is `off` without a TSA, `degraded` after the last timestamp request
+  failed, else `ok`; it never makes the answer 503 and the route never calls the TSA.
 
 ## What the compose file does
 
