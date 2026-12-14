@@ -23,6 +23,8 @@ import stat
 import threading
 import time
 from dataclasses import dataclass, field
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as _pkg_version
 from pathlib import Path
 from typing import Any
 
@@ -89,6 +91,8 @@ class Services:
     # failed TOTP step-up codes per user (stepup.py)
     step_up_throttle: Throttle = field(default_factory=lambda: Throttle(STEP_UP_LIMIT, STEP_UP_WINDOW_S))
     last_sync: dict[str, Any] = field(default_factory=dict)
+    # health/v1: the outcome of the last timestamping attempt, "" until one ran (checkpoint_job)
+    tsa_last: str = ""
 
 
 def open_services(cfg: ServerConfig, *, oidc: GitHubOidc | None = None,
@@ -141,9 +145,52 @@ def stamp_latest(svc: Services) -> bool:
 def checkpoint_job(svc: Services) -> None:
     svc.ledger.checkpoint()
     try:
-        stamp_latest(svc)
+        if stamp_latest(svc):
+            svc.tsa_last = "ok"
     except TsaError:
+        svc.tsa_last = "failed"
         log.exception("timestamping the global checkpoint failed; it stays unstamped and is retried")
+
+
+HEALTH_NAME = "compliance-server"  # the catalog's name (bulletproof-marketplace catalog/services.json)
+_HEALTH_RANK = {"ok": 0, "degraded": 1, "down": 2}
+
+
+def server_version() -> str:
+    try:
+        return _pkg_version("bulletproof-compliance")
+    except PackageNotFoundError:
+        return "0.0.0"
+
+
+def health_checks(svc: Services) -> list[dict[str, str]]:
+    """health/v1 checks (bulletproof-marketplace contracts/health-v1.md). The ledger is required: one
+    read of its metadata, no signature check (that is /readyz). Timestamping is optional and reported
+    from in-process state only: the TSA is never called here. No detail names a project, path or URL."""
+    try:
+        origin_ok = svc.ledger.meta().get("origin") == svc.cfg.origin
+        ledger = ({"name": "ledger", "status": "ok", "detail": "readable"} if origin_ok else
+                  {"name": "ledger", "status": "down", "detail": "origin is not the configured one"})
+    except (sqlite3.Error, LedgerError) as exc:
+        ledger = {"name": "ledger", "status": "down", "detail": f"unreadable ({type(exc).__name__})"}
+    if svc.tsa_stamper is None:
+        tsa = {"name": "timestamping", "status": "off", "detail": "not configured"}
+    elif svc.tsa_last == "failed":
+        tsa = {"name": "timestamping", "status": "degraded", "detail": "last timestamp request failed"}
+    elif svc.tsa_last == "ok":
+        tsa = {"name": "timestamping", "status": "ok", "detail": "last timestamp stored"}
+    else:
+        tsa = {"name": "timestamping", "status": "ok", "detail": "no timestamp requested yet"}
+    return [ledger, tsa]
+
+
+def health_overall(checks: list[dict[str, str]]) -> str:
+    """The worst check status; `off` never counts."""
+    worst = "ok"
+    for c in checks:
+        if c["status"] != "off" and _HEALTH_RANK[c["status"]] > _HEALTH_RANK[worst]:
+            worst = c["status"]
+    return worst
 
 
 class ProcessLock:
@@ -816,6 +863,16 @@ def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_clie
     def healthz(request: Request) -> dict[str, Any]:
         svc = svc_of(request)
         return {"ok": True, "origin": svc.cfg.origin}
+
+    @app.get("/health")
+    def health(request: Request) -> JSONResponse:
+        """health/v1, public like /healthz (which stays as it is). 503 only when the ledger is down."""
+        checks = health_checks(svc_of(request))
+        status = health_overall(checks)
+        body = {"contract": "health/v1", "name": HEALTH_NAME, "version": server_version().lstrip("v"),
+                "status": status, "checks": checks}
+        return JSONResponse(body, status_code=503 if status == "down" else 200,
+                            headers={"Cache-Control": "no-store"})
 
     @app.get("/readyz")
     def readyz(request: Request) -> JSONResponse:

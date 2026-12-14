@@ -5,6 +5,17 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 
 ## Unreleased
 
+### Added
+
+- **`GET /health` in the suite's `health/v1` shape** (bulletproof-marketplace `contracts/health-v1.md`):
+  `contract`, `name` (`compliance-server`, the catalog's name), `version`, `status` and two checks.
+  `ledger` (required) reads the ledger's metadata once and is `down` when it cannot be read or its origin
+  is not the configured one; it does not check signatures (that stays `/readyz`). `timestamping`
+  (optional) is `off` without a TSA, `degraded` after a failed timestamp request and `ok` after a stored
+  one, from in-process state only: the TSA is never called by the route. Public like `/healthz`,
+  `Cache-Control: no-store`, HTTP 503 only when down; no detail names a project, path or URL. `/healthz`
+  and `/readyz` are unchanged. Conformance tests in `tests/server/test_health_v1.py`.
+
 ## 0.1.1 — 2026-12-13 `bp-audit`, the per-build audit timeline
 
 ### Added
