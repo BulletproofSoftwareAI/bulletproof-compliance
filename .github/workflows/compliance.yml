@@ -19,10 +19,46 @@ env:
   SYFT: anchore/syft@sha256:4cc92b64ca74ffca4c94d4c8fcc01f217731375300be14d0b6eeb2e82eaa110a   # 1.55.0
   GRYPE: anchore/grype@sha256:621d56d1d68106b787022c81546f7e0a36202a25d1239f0c20195fab8c16f7ea  # 0.121.0
 jobs:
+  # Docs-only fast path. Lists a pull request's files and outputs code=false only when every
+  # file is docs or media (docs/, media/, *.md, .gitignore, LICENSE). Any other event, an API
+  # error or an empty list gives code=true, so the jobs below run as before. Never fails.
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+      contents: read
+    outputs:
+      code: ${{ steps.f.outputs.code }}
+    steps:
+      - id: f
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set +e
+          code=true
+          if [ "$EVENT" = "pull_request" ]; then
+            # A rename counts both its old and its new path.
+            files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)')
+            rc=$?
+            printf '%s\n' "$files"
+            if [ "$rc" -eq 0 ] && [ -n "$files" ]; then
+              printf '%s\n' "$files" | grep -Ev '^(docs/|media/)|\.md$|^\.gitignore$|^LICENSE$' > /dev/null
+              [ "$?" -eq 1 ] && code=false
+            fi
+          fi
+          echo "code=$code"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          exit 0
+
   tests:
     # Pushes to main run GitHub-hosted: ./action/ingest below sends the result to BPC_SERVER, and
     # the self-hosted runner's proxy refuses that host by design (the operator's own servers).
     runs-on: ${{ github.event_name == 'push' && 'ubuntu-latest' || vars.BP_RUNNER_LINUX_SUDO || 'ubuntu-latest' }}
+    needs: changes
+    if: needs.changes.outputs.code != 'false'
     permissions:
       contents: read
       id-token: write  # for ./action/ingest, which runs on pushes to main only
@@ -73,7 +109,8 @@ jobs:
 
   image:
     runs-on: ubuntu-latest
-    if: github.event.pull_request.head.repo.fork != true
+    needs: changes
+    if: ${{ needs.changes.outputs.code != 'false' && (github.event.pull_request.head.repo.fork != true) }}
     permissions:
       contents: read
       id-token: write  # for ./action/ingest, which runs on pushes to main only
