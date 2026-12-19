@@ -706,16 +706,71 @@ def test_a_listed_file_whose_tests_were_all_skipped_is_not_seen(world):
                            '<testcase classname="tests.test_auth" name="test_login"><skipped/></testcase>')
     assert row["verdict"] == "no_passing_run" and row["unseen_test_files"] == ["tests/test_auth.py"]
     out = world["tmp"] / "dossier"
-    assert "The tracker lists `tests/test_auth.py` for it, but no test from that file ran" in (out / D.DOC_FILE).read_text()
+    assert ("The tracker lists `tests/test_auth.py` for it, but the recorded runs show no test from that file "
+            "that ran") in (out / D.DOC_FILE).read_text()
     assert verify(out, world["signer"]).ok
 
 
-def test_a_sub_requirement_test_does_not_prove_its_parent(world):
-    row = _one_requirement(world, [], '<testcase classname="c" name="test_FR_1_2_login"/>')
-    assert row["verdict"] == "no_passing_run" and row["tests"] == []
-    shutil.rmtree(world["tmp"] / "dossier")
-    row = _one_requirement(world, [], '<testcase classname="c" name="test_FR_1_login"/>')
-    assert row["verdict"] == "proven"
+def _ids(world, ids, junit):
+    brd = {"requirements": [{"id": i, "description": "x"} for i in ids]}
+    (world["inputs"] / "junit.xml").write_text(f"<testsuite>{junit}</testsuite>")
+    if (world["tmp"] / "dossier").exists():
+        shutil.rmtree(world["tmp"] / "dossier")
+    shutil.rmtree(world["build"])
+    write_build(world["build"], brd=brd)
+    return rows(make(world))
+
+
+def test_a_sub_requirement_test_goes_to_the_sub_requirement_when_the_tracker_has_it(world):
+    r = _ids(world, ["FR-1", "FR-1.2"], '<testcase classname="c" name="test_FR_1_login"/>'
+                                         '<testcase classname="c" name="test_FR_1_2_login"><failure/></testcase>')
+    assert r["FR-1"]["verdict"] == "proven" and [t["test"] for t in r["FR-1"]["tests"]] == ["c::test_FR_1_login"]
+    assert r["FR-1.2"]["verdict"] == "failing"
+
+
+def test_without_the_sub_requirement_its_tests_count_for_the_parent(world):
+    r = _ids(world, ["FR-1"], '<testcase classname="c" name="test_FR_1_login"/>'
+                              '<testcase classname="c" name="test_FR_1_2_login"><failure/></testcase>')
+    assert r["FR-1"]["verdict"] == "failing"
+
+
+def test_a_number_after_the_id_does_not_hide_a_failing_test(world):
+    r = _ids(world, ["FR-3"], '<testcase classname="c" name="test_FR_3_login"/>'
+                              '<testcase classname="c" name="test_FR_3_2fa_required"><failure/></testcase>'
+                              '<testcase classname="c" name="test_FR_3_404_on_missing"><error/></testcase>')
+    assert r["FR-3"]["verdict"] == "failing" and len(r["FR-3"]["tests"]) == 3
+    assert codes(verify(world["tmp"] / "dossier", world["signer"], require_complete=True)) == {"incomplete"}
+
+
+def test_gitleaks_csv_with_secrets_is_refused_as_a_scan_or_an_attachment(world):
+    header = "RuleID,Commit,File,SymlinkFile,Secret,Match,StartLine,EndLine,StartColumn,EndColumn,Author,Message,Date,Email,Fingerprint,Tags"
+    (world["inputs"] / "gl.csv").write_text(header + "\naws,abc,x,,EXAMPLE-not-a-real-value,k=EXAMPLE,1,1,1,9,Dev,m,d,dev@example.org,f,\n")
+    for kw in ({"scans": [world["inputs"] / "gl.csv"]}, {"attachments": [world["inputs"] / "gl.csv"]}):
+        with pytest.raises(D.DossierError, match="--redact"):
+            make(world, **kw)
+    (world["inputs"] / "gl.csv").write_text(header + "\naws,abc,x,,REDACTED,k=REDACTED,1,1,1,9,Dev,m,d,dev@example.org,f,\n")
+    model = json.loads((make(world, scans=[world["inputs"] / "gl.csv"]) / D.MODEL_FILE).read_text())
+    assert model["notes"] == ["evidence/scans/01-gl.csv: 1 gitleaks findings name the commit's author and email"]
+
+
+def test_gitleaks_junit_is_refused_as_a_recorded_run(world):
+    (world["inputs"] / "gl.xml").write_text('<testsuites><testsuite name="gitleaks" tests="1" failures="1">'
+                                            '<testcase classname="x" name="aws"><failure message="leak"/></testcase>'
+                                            '</testsuite></testsuites>')
+    with pytest.raises(D.DossierError, match="not a test run"):
+        make(world, runs=[world["inputs"] / "junit.xml", world["inputs"] / "gl.xml"])
+
+
+@pytest.mark.parametrize("snippet", ["a string", ["a", "list"], None])
+def test_odd_gitleaks_sarif_shapes_are_judged_not_crashed_on(world, snippet):
+    doc = json.loads(_gitleaks_sarif("REDACTED"))
+    doc["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["region"]["snippet"] = snippet
+    (world["inputs"] / "gl.sarif").write_text(json.dumps(doc))
+    if snippet is None:
+        assert verify(make(world, scans=[world["inputs"] / "gl.sarif"]), world["signer"]).ok
+    else:
+        with pytest.raises(D.DossierError, match="--redact"):
+            make(world, scans=[world["inputs"] / "gl.sarif"])
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root searches a mode-0444 directory")

@@ -3,4 +3,4 @@
 # Written by tools/pin_plugin_source.py --write; do not edit by hand.
 repository https://github.com/BulletproofSoftwareAI/bulletproof-compliance.git
 tag v0.1.1
-source-sha256 f363c58664351dbe900cf8f843b626d6f3f0bf294c27da5e50ce63dd08b481bd
+source-sha256 8bf70b43c1511f2ee562def8f09a8647636541de1ebc4d687b03346854988e66

@@ -50,7 +50,9 @@ from __future__ import annotations
 
 import argparse
 import binascii
+import csv
 import hashlib
+import io
 import json
 import os
 import re
@@ -260,15 +262,39 @@ def _gitleaks_findings(data: Any, name: str) -> list[tuple[str, str, bool]] | No
         if not (isinstance(driver, dict) and str(driver.get("name", "")).lower() == "gitleaks"):
             continue
         seen = True
-        for res in run.get("results") or []:
+        for res in run.get("results") if isinstance(run.get("results"), list) else []:
             if not isinstance(res, dict):
                 continue
-            snippets = [str(((loc.get("physicalLocation") or {}).get("region") or {}).get("snippet", {}).get("text", ""))
-                        for loc in res.get("locations") or [] if isinstance(loc, dict)]
+            snippets = []
+            for loc in res.get("locations") if isinstance(res.get("locations"), list) else []:
+                phys = loc.get("physicalLocation") if isinstance(loc, dict) else None
+                region = phys.get("region") if isinstance(phys, dict) else None
+                snippet = region.get("snippet") if isinstance(region, dict) else None
+                text = snippet.get("text") if isinstance(snippet, dict) else snippet
+                snippets.append("" if text is None else text if isinstance(text, str) else json.dumps(text))
             pf = res.get("partialFingerprints") if isinstance(res.get("partialFingerprints"), dict) else {}
             for text in snippets or [""]:
                 out.append(("REDACTED" if "REDACTED" in text else text, text, bool(pf.get("author") or pf.get("email"))))
     return out if seen else None
+
+
+_GITLEAKS_CSV_HEADER = "RuleID,Commit,File,SymlinkFile,Secret,Match"
+_GITLEAKS_JUNIT_RE = re.compile(rb"<testsuite\b[^>]*\bname=[\"']gitleaks[\"']")
+
+
+def _gitleaks_csv(raw: bytes) -> list[tuple[str, str, bool]] | None:
+    text = raw.decode("utf-8", "replace").lstrip("\ufeff")
+    if not text.startswith(_GITLEAKS_CSV_HEADER):
+        return None
+    return [(row.get("Secret") or "", row.get("Match") or "", bool(row.get("Author") or row.get("Email")))
+            for row in csv.DictReader(io.StringIO(text))]
+
+
+def run_problem(raw: bytes, name: str) -> str | None:
+    """A refusal for a --run file that is gitleaks' JUnit report, which carries what it found, not a test run."""
+    if _GITLEAKS_JUNIT_RE.search(raw[:65536]):
+        return f"{name}: this is gitleaks output, not a test run; give it to --scan as JSON or SARIF with --redact"
+    return None
 
 
 def scan_problems(raw: bytes, name: str) -> tuple[str | None, str | None]:
@@ -276,6 +302,8 @@ def scan_problems(raw: bytes, name: str) -> tuple[str | None, str | None]:
     gitleaks without --redact writes every secret it found (JSON Secret and Match, SARIF snippet): refused.
     Its findings carry commit authors' names and emails: noted, so whoever shares the dossier knows."""
     findings = _gitleaks_findings(_json_or_none(raw), name)
+    if findings is None:
+        findings = _gitleaks_csv(raw)
     if not findings:
         return None, None
     raw_secrets = sum(1 for secret, match, _ in findings
@@ -296,8 +324,7 @@ def _token_re(req_id: str) -> re.Pattern[str] | None:
     token = re.sub(r"[^A-Za-z0-9]", "_", req_id)
     if not (re.search(r"[A-Za-z]", token) and re.search(r"[0-9]", token)):
         return None
-    # `FR_1` names FR-1 in `test_FR_1_login` but not in `test_FR_1_2_login`, which is FR-1.2's test.
-    return re.compile(rf"(?:^|_){re.escape(token)}(?=_(?![0-9])|\[|$)")
+    return re.compile(rf"(?:^|_){re.escape(token)}(?=_|\[|$)")
 
 
 def _module(test_file: str) -> str | None:
@@ -313,15 +340,21 @@ def _in_module(cls: str, module: str) -> bool:
     return cls == module or cls.startswith(module + ".")
 
 
-def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]]) -> dict[str, Any]:
+def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]],
+                     tracker_ids: tuple[str, ...] = ()) -> dict[str, Any]:
     rid = _text(req.get("id"), 80) or ""
     pattern = _token_re(rid)
+    # A test named after a longer tracker id that extends this one (`test_FR_1_2_login` when FR-1.2 is in the
+    # tracker) belongs to that requirement only. Without such an id, `test_FR_3_2fa_required` is FR-3's.
+    token = re.sub(r"[^A-Za-z0-9]", "_", rid)
+    longer = [p for p in (_token_re(t) for t in tracker_ids
+                          if re.sub(r"[^A-Za-z0-9]", "_", t).startswith(token + "_")) if p is not None]
     files = req.get("test_files") if isinstance(req.get("test_files"), list) else []
     listed = sorted({f for f in files if isinstance(f, str) and f})
     modules = {m for m in (_module(f) for f in listed) if m}
     # A listed file none of whose tests ran in any recorded run (not found, not Python, or all skipped) is
     # evidence the dossier cannot see; the requirement is then never proven, whatever else passed.
-    unseen = [f[:200] for f in listed
+    unseen = [_text(f, 200) for f in listed
               if not (m := _module(f)) or not any(_in_module(tid.split("::", 1)[0], m) and outcome != "skipped"
                                                    for _, tests in runs for tid, outcome in tests.items())]
     links = []
@@ -330,7 +363,7 @@ def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]]
     for path, tests in runs:
         for tid, outcome in tests.items():
             cls, test = tid.split("::", 1)
-            if pattern is not None and pattern.search(test):
+            if pattern is not None and pattern.search(test) and not any(p.search(test) for p in longer):
                 links.append({"run": path, "test": tid, "outcome": outcome, "basis": "named"})
             elif any(_in_module(cls, m) for m in modules):
                 links.append({"run": path, "test": tid, "outcome": outcome, "basis": "test_file"})
@@ -382,7 +415,8 @@ def assemble(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: li
         notes.append(f"{BRD_FILE}: {len(skipped)} entries have no id and are not in the matrix")
     parsed = [(path, parse_junit(raw, path)) for path, raw in runs]
     tests_by_run = [(path, p["tests"]) for path, p in parsed]
-    rows = [_requirement_row(r, tests_by_run) for n, r in enumerate(reqs) if n not in skipped]
+    tracker_ids = tuple(_text(r["id"], 80) or "" for n, r in enumerate(reqs) if n not in skipped)
+    rows = [_requirement_row(r, tests_by_run, tracker_ids) for n, r in enumerate(reqs) if n not in skipped]
     if not rows:
         raise DossierError(f"{BRD_FILE} lists no requirements")
     run_records = []
@@ -482,8 +516,9 @@ def render_markdown(model: dict[str, Any]) -> str:
     for r in model["requirements"]:
         out.append(f"| {_cell(r['id'])} | {_cell(r['description'])} | {_cell(r['tracker_status'] or '-')} | "
                    f"{len(r['tests'])} | {_run_result(r['tests'])} | {VERDICT_LABEL[r['verdict']]} |")
-    out += ["", "Proven: at least one test for it passed and none failed. Failing: a test for it failed or "
-            "errored. No passing test: no test for it passed in a recorded run.", ""]
+    out += ["", "Proven: at least one test for it passed, none failed, and every test file the tracker lists "
+            "for it shows in the recorded runs. Failing: a test for it failed or errored. No passing test: "
+            "otherwise.", ""]
     out += ["## Recorded runs", "", "| Run file | When | Passed | Failed | Errors | Skipped | SHA-256 |",
             "|---|---|---|---|---|---|---|"]
     for run in model["runs"]:
@@ -526,8 +561,9 @@ def render_markdown(model: dict[str, Any]) -> str:
     for r in model["requirements"]:
         out += [f"### {_cell(r['id'])}: {VERDICT_LABEL[r['verdict']]}", ""]
         if r["unseen_test_files"]:
-            out += [f"- The tracker lists `{_code(f)}` for it, but no test from that file ran in a recorded run, "
-                    "so this requirement is not counted as proven." for f in r["unseen_test_files"]]
+            out += [f"- The tracker lists `{_code(f)}` for it, but the recorded runs show no test from that file "
+                    "that ran (only Python test files are matched to runs), so this requirement is not counted "
+                    "as proven." for f in r["unseen_test_files"]]
             out.append("")
         if not r["tests"]:
             out += ["No test in a recorded run checks this requirement.", ""]
@@ -641,6 +677,10 @@ def build_dossier(build_dir: Path | str, out: Path | str, signer: Signer, *, run
     run_files = collect(list(runs), RUNS_DIR, "recorded run")
     scan_files = collect(list(scans), SCANS_DIR, "scan")
     attach_files = collect(list(attachments), ATTACH_DIR, "attachment")
+    for path, raw in run_files:
+        refusal = run_problem(raw, path)
+        if refusal:
+            raise DossierError(refusal)
     for path, raw in scan_files + attach_files:
         refusal, _ = scan_problems(raw, path)
         if refusal:
@@ -821,7 +861,7 @@ def verify_dossier(root: Path | str, *, anchor_public_key: bytes, require_comple
     # 3. the folder holds exactly the listed files, byte for byte
     present, problems, ignored, dirs = _walk(root)
     for code, rel in problems:
-        report.fail(code, "this directory cannot be read, so its contents cannot be checked" if code == "unreadable"
+        report.fail(code, "this cannot be read, so it cannot be checked" if code == "unreadable"
                     else "links and special files are not allowed in a dossier", rel)
     implied = {"/".join(p.split("/")[:i]) for p in listed for i in range(1, p.count("/") + 1)}
     for rel in sorted(dirs - implied):
