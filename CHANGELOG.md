@@ -14,7 +14,9 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
   folder as a DSSE envelope with Ed25519 (`core/signing.py`). `verify` needs only a pinned public key and
   no network; it rejects a changed line, a wrong key, a missing, added or linked file, reordered entries,
   a document that is not what the model renders to, and a model that does not follow from its own
-  evidence even when re-signed. `keygen` makes a 0600 PEM key. No new dependency. Tests in
+  evidence even when re-signed. `keygen` makes a 0600 PEM key. `build` refuses gitleaks output (JSON or
+  SARIF, scan or attachment) that holds unredacted secrets, and a requirement is proven only when every
+  test file the tracker lists for it had a test that ran. No new dependency. Tests in
   `tests/dossier/`.
 
 - **`GET /health` in the suite's `health/v1` shape** (bulletproof-marketplace `contracts/health-v1.md`):

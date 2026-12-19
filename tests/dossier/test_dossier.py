@@ -645,3 +645,90 @@ def test_build_refuses_to_write_into_a_directory_that_appears_late(world, monkey
     with pytest.raises(D.DossierError, match="already exists"):
         make(world)
     assert list((world["tmp"] / "dossier").iterdir()) == []
+
+
+# ---------- review round 2 (Claude Opus) ----------
+
+def _gitleaks_sarif(snippet, email="dev@example.org"):
+    return json.dumps({"version": "2.1.0", "runs": [{"tool": {"driver": {"name": "gitleaks"}}, "results": [
+        {"ruleId": "aws-access-token", "message": {"text": "aws-access-token has detected secret for file x"},
+         "locations": [{"physicalLocation": {"artifactLocation": {"uri": "x"},
+                                             "region": {"startLine": 1, "snippet": {"text": snippet}}}}],
+         "partialFingerprints": {"commitSha": "abc", "author": "Dev", "email": email}}]}]})
+
+
+def test_gitleaks_sarif_that_holds_secrets_is_refused(world):
+    (world["inputs"] / "gl.sarif").write_text(_gitleaks_sarif("EXAMPLE-not-a-real-value"))
+    with pytest.raises(D.DossierError, match="--redact"):
+        make(world, scans=[world["inputs"] / "gl.sarif"])
+    assert not (world["tmp"] / "dossier").exists()
+
+
+def test_redacted_gitleaks_sarif_is_kept_with_a_note_about_authors(world):
+    (world["inputs"] / "gl.sarif").write_text(_gitleaks_sarif("REDACTED"))
+    model = json.loads((make(world, scans=[world["inputs"] / "gl.sarif"]) / D.MODEL_FILE).read_text())
+    assert model["scans"][0]["tool"] == "gitleaks"
+    assert model["notes"] == ["evidence/scans/01-gl.sarif: 1 gitleaks findings name the commit's author and email"]
+
+
+def test_gitleaks_output_with_secrets_is_refused_as_an_attachment_too(world):
+    (world["inputs"] / "report.json").write_text(json.dumps(
+        [{"RuleID": "generic-api-key", "File": "x", "Secret": "EXAMPLE-not-a-real-value", "Match": "k=EXAMPLE"}]))
+    with pytest.raises(D.DossierError, match="--redact"):
+        make(world, attachments=[world["inputs"] / "report.json"])
+
+
+def _one_requirement(world, test_files, junit):
+    brd = {"requirements": [{"id": "FR-1", "description": "x", "test_files": test_files}]}
+    (world["inputs"] / "junit.xml").write_text(f"<testsuite>{junit}</testsuite>")
+    shutil.rmtree(world["build"])
+    write_build(world["build"], brd=brd)
+    return rows(make(world))["FR-1"]
+
+
+NAMED_PASS = '<testcase classname="tests.test_misc" name="test_FR_1_smoke"/>'
+
+
+@pytest.mark.parametrize("listed, classname, verdict", [
+    ("./tests/test_auth.py", "tests.test_auth", "failing"),    # a leading ./ still maps to the module
+    ("tests/test_auth.py", "test_auth", "no_passing_run"),     # run from inside tests/: file not seen
+    ("tests/auth/login.test.ts", "login", "no_passing_run"),   # not Python: file not seen
+])
+def test_a_listed_file_the_runs_do_not_show_stops_a_named_test_proving_it(world, listed, classname, verdict):
+    row = _one_requirement(world, [listed], NAMED_PASS + f'<testcase classname="{classname}" name="test_login">'
+                                                         '<failure/></testcase>')
+    assert row["verdict"] == verdict
+    assert row["unseen_test_files"] == ([] if verdict == "failing" else [listed])
+
+
+def test_a_listed_file_whose_tests_were_all_skipped_is_not_seen(world):
+    row = _one_requirement(world, ["tests/test_auth.py"], NAMED_PASS +
+                           '<testcase classname="tests.test_auth" name="test_login"><skipped/></testcase>')
+    assert row["verdict"] == "no_passing_run" and row["unseen_test_files"] == ["tests/test_auth.py"]
+    out = world["tmp"] / "dossier"
+    assert "The tracker lists `tests/test_auth.py` for it, but no test from that file ran" in (out / D.DOC_FILE).read_text()
+    assert verify(out, world["signer"]).ok
+
+
+def test_a_sub_requirement_test_does_not_prove_its_parent(world):
+    row = _one_requirement(world, [], '<testcase classname="c" name="test_FR_1_2_login"/>')
+    assert row["verdict"] == "no_passing_run" and row["tests"] == []
+    shutil.rmtree(world["tmp"] / "dossier")
+    row = _one_requirement(world, [], '<testcase classname="c" name="test_FR_1_login"/>')
+    assert row["verdict"] == "proven"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root searches a mode-0444 directory")
+def test_a_listable_but_unsearchable_directory_fails_with_valid_json(world, capsys):
+    out = make(world)
+    odd = out / "evidence" / "odd"
+    odd.mkdir()
+    (odd / "f.txt").write_text("x")
+    odd.chmod(0o444)
+    try:
+        pub = b64url(world["signer"].public_key)
+        assert main(["dossier", "verify", str(out), "--anchor", pub, "--json"]) == 1
+        report = json.loads(capsys.readouterr().out)
+        assert "unreadable" in {e["code"] for e in report["errors"]}
+    finally:
+        odd.chmod(0o755)

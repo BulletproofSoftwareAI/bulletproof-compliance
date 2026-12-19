@@ -280,13 +280,21 @@ happened as recorded.
 bpc dossier keygen dossier-key.pem                     # prints the public key to give readers
 bpc dossier build --path <project> --key dossier-key.pem --out dossier/ \
     --run junit.xml --scan gitleaks.json --scan semgrep.json --attach docs/threat-model.md
+    # gitleaks.json from: gitleaks git --redact --report-format json --report-path gitleaks.json
 bpc dossier verify dossier/ --anchor <public-key>
 ```
 
-A requirement links to a test whose name carries its id in underscore form (`FR-2` in
-`test_FR_2_rejects_bad_urls`), or, when none does, to the tests in the files the tracker lists
-for it. Scan output from gitleaks, semgrep, trivy and SARIF tools is counted; other files are
-kept and hashed but not counted.
+Run gitleaks with `--redact`: the build refuses gitleaks output (JSON or SARIF, as a scan or an
+attachment) that holds the secrets it found, and notes in the dossier when findings name commit
+authors. A logged-in semgrep run writes each matched source line into its output; check that
+before you share the folder.
+
+A requirement links to every test whose name carries its id in underscore form (`FR-2` in
+`test_FR_2_rejects_bad_urls`, not in `test_FR_2_1_...`) and to every test in the Python files
+the tracker lists for it. It is proven only when a linked test passed, none failed, and each
+listed file had a test that ran; a listed file the runs do not show is named in the dossier.
+Scan output from gitleaks, semgrep, trivy and SARIF tools is counted; other files are kept and
+hashed but not counted.
 
 ## Place in the Bulletproof suite
 

@@ -38,11 +38,12 @@ What a signature cannot prove: that the recorded run happened as recorded. The
 key holder vouches for that. The run's own bytes are in the folder, so anyone can
 compare them with CI's copy.
 
-A requirement links to a test when the test's name carries the requirement id in
-underscore form (`FR-2` -> `test_FR_2_...`, the conductor's convention), or,
-when no test is named for it, to every test in the files the tracker lists for
-it. Its verdict is `proven` (at least one linked test passed and none failed),
-`failing` (a linked test failed or errored) or `no_passing_run`.
+A requirement links to every test whose name carries the requirement id in
+underscore form (`FR-2` -> `test_FR_2_...`, the conductor's convention; not
+`test_FR_2_1_...`, which is FR-2.1's), and to every test in the Python files the
+tracker lists for it. Its verdict is `proven` (at least one linked test passed,
+none failed, and every listed file had a test that ran), `failing` (a linked
+test failed or errored) or `no_passing_run`.
 """
 
 from __future__ import annotations
@@ -246,19 +247,43 @@ def summarise_scan(raw: bytes, name: str = "") -> tuple[str | None, int | None, 
     return None, None, None
 
 
+def _gitleaks_findings(data: Any, name: str) -> list[tuple[str, str, bool]] | None:
+    """(secret, match, names a person) per finding when data is gitleaks output, JSON or SARIF; else None."""
+    if _is_gitleaks(data, name):
+        return [(str(f.get("Secret", "")), str(f.get("Match") or ""), bool(f.get("Author") or f.get("Email")))
+                for f in data]
+    if not (isinstance(data, dict) and isinstance(data.get("runs"), list)):
+        return None
+    out, seen = [], False
+    for run in data["runs"]:
+        driver = run.get("tool", {}).get("driver", {}) if isinstance(run, dict) and isinstance(run.get("tool"), dict) else {}
+        if not (isinstance(driver, dict) and str(driver.get("name", "")).lower() == "gitleaks"):
+            continue
+        seen = True
+        for res in run.get("results") or []:
+            if not isinstance(res, dict):
+                continue
+            snippets = [str(((loc.get("physicalLocation") or {}).get("region") or {}).get("snippet", {}).get("text", ""))
+                        for loc in res.get("locations") or [] if isinstance(loc, dict)]
+            pf = res.get("partialFingerprints") if isinstance(res.get("partialFingerprints"), dict) else {}
+            for text in snippets or [""]:
+                out.append(("REDACTED" if "REDACTED" in text else text, text, bool(pf.get("author") or pf.get("email"))))
+    return out if seen else None
+
+
 def scan_problems(raw: bytes, name: str) -> tuple[str | None, str | None]:
-    """(refusal, note) for scan output before it goes into a folder meant to be shared.
-    gitleaks without --redact writes every secret it found in Secret and Match: refused. Its findings carry
-    commit authors' names and emails: noted, so whoever shares the dossier knows."""
-    data = _json_or_none(raw)
-    if not _is_gitleaks(data, name):
+    """(refusal, note) for a file before it goes into a folder meant to be shared, as a scan or an attachment.
+    gitleaks without --redact writes every secret it found (JSON Secret and Match, SARIF snippet): refused.
+    Its findings carry commit authors' names and emails: noted, so whoever shares the dossier knows."""
+    findings = _gitleaks_findings(_json_or_none(raw), name)
+    if not findings:
         return None, None
-    raw_secrets = sum(1 for f in data if str(f.get("Secret", "")) not in ("", "REDACTED")
-                      or (f.get("Match") and "REDACTED" not in str(f.get("Match"))))
+    raw_secrets = sum(1 for secret, match, _ in findings
+                      if secret not in ("", "REDACTED") or (match and "REDACTED" not in match))
     if raw_secrets:
         return (f"{name}: {raw_secrets} gitleaks findings hold the secret itself; re-run gitleaks with --redact "
                 "so the dossier never carries a secret"), None
-    people = sum(1 for f in data if f.get("Author") or f.get("Email"))
+    people = sum(1 for *_, person in findings if person)
     note = f"{name}: {people} gitleaks findings name the commit's author and email" if people else None
     return None, note
 
@@ -271,20 +296,34 @@ def _token_re(req_id: str) -> re.Pattern[str] | None:
     token = re.sub(r"[^A-Za-z0-9]", "_", req_id)
     if not (re.search(r"[A-Za-z]", token) and re.search(r"[0-9]", token)):
         return None
-    return re.compile(rf"(?:^|_){re.escape(token)}(?=_|\[|$)")
+    # `FR_1` names FR-1 in `test_FR_1_login` but not in `test_FR_1_2_login`, which is FR-1.2's test.
+    return re.compile(rf"(?:^|_){re.escape(token)}(?=_(?![0-9])|\[|$)")
 
 
 def _module(test_file: str) -> str | None:
+    """The JUnit classname prefix a listed Python test file's tests carry, or None when it has none."""
     if not isinstance(test_file, str) or not test_file.endswith(".py"):
         return None
-    return test_file[:-3].strip("/").replace("/", ".")
+    while test_file.startswith("./"):
+        test_file = test_file[2:]
+    return test_file[:-3].strip("/").replace("/", ".") or None
+
+
+def _in_module(cls: str, module: str) -> bool:
+    return cls == module or cls.startswith(module + ".")
 
 
 def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]]) -> dict[str, Any]:
     rid = _text(req.get("id"), 80) or ""
     pattern = _token_re(rid)
     files = req.get("test_files") if isinstance(req.get("test_files"), list) else []
-    modules = {m for m in (_module(f) for f in files) if m}
+    listed = sorted({f for f in files if isinstance(f, str) and f})
+    modules = {m for m in (_module(f) for f in listed) if m}
+    # A listed file none of whose tests ran in any recorded run (not found, not Python, or all skipped) is
+    # evidence the dossier cannot see; the requirement is then never proven, whatever else passed.
+    unseen = [f[:200] for f in listed
+              if not (m := _module(f)) or not any(_in_module(tid.split("::", 1)[0], m) and outcome != "skipped"
+                                                   for _, tests in runs for tid, outcome in tests.items())]
     links = []
     # Both sets count: a test that names the requirement, and every test in a file the tracker lists for it.
     # A failure in either makes the requirement failing; a passing named test cannot hide a failing listed one.
@@ -293,11 +332,11 @@ def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]]
             cls, test = tid.split("::", 1)
             if pattern is not None and pattern.search(test):
                 links.append({"run": path, "test": tid, "outcome": outcome, "basis": "named"})
-            elif any(cls == m or cls.startswith(m + ".") for m in modules):
+            elif any(_in_module(cls, m) for m in modules):
                 links.append({"run": path, "test": tid, "outcome": outcome, "basis": "test_file"})
     links.sort(key=lambda link: (link["run"], link["test"]))
     outcomes = {link["outcome"] for link in links}
-    verdict = ("failing" if outcomes & {"failed", "error"} else "proven" if "passed" in outcomes
+    verdict = ("failing" if outcomes & {"failed", "error"} else "proven" if "passed" in outcomes and not unseen
                else "no_passing_run")
     return {
         "id": rid,
@@ -305,6 +344,7 @@ def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]]
         "tracker_status": _text(req.get("status"), 40),
         "priority": _text(req.get("priority"), 40),
         "tests": links,
+        "unseen_test_files": unseen,
         "verdict": verdict,
     }
 
@@ -356,6 +396,10 @@ def assemble(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: li
         tool, findings, completed = summarise_scan(raw, path)
         scan_records.append({"path": path, "sha256": _sha(raw), "tool": tool, "findings": findings,
                              "completed": completed})
+        _, note = scan_problems(raw, path)
+        if note:
+            notes.append(note)
+    for path, raw in attachments:
         _, note = scan_problems(raw, path)
         if note:
             notes.append(note)
@@ -481,6 +525,10 @@ def render_markdown(model: dict[str, Any]) -> str:
     out += ["", "## Requirement detail", ""]
     for r in model["requirements"]:
         out += [f"### {_cell(r['id'])}: {VERDICT_LABEL[r['verdict']]}", ""]
+        if r["unseen_test_files"]:
+            out += [f"- The tracker lists `{_code(f)}` for it, but no test from that file ran in a recorded run, "
+                    "so this requirement is not counted as proven." for f in r["unseen_test_files"]]
+            out.append("")
         if not r["tests"]:
             out += ["No test in a recorded run checks this requirement.", ""]
             continue
@@ -520,7 +568,11 @@ def _walk(root: Path) -> tuple[list[str], list[tuple[str, str]], list[str], set[
         for name in filenames:
             p = base / name
             rel = p.relative_to(root).as_posix()
-            st = p.lstat()
+            try:
+                st = p.lstat()
+            except OSError:  # a directory that can be listed but not searched
+                problems.append(("unreadable", rel))
+                continue
             if stat.S_ISLNK(st.st_mode):
                 problems.append(("symlink", rel))
             elif not stat.S_ISREG(st.st_mode):
@@ -588,11 +640,11 @@ def build_dossier(build_dir: Path | str, out: Path | str, signer: Signer, *, run
 
     run_files = collect(list(runs), RUNS_DIR, "recorded run")
     scan_files = collect(list(scans), SCANS_DIR, "scan")
-    for path, raw in scan_files:
+    attach_files = collect(list(attachments), ATTACH_DIR, "attachment")
+    for path, raw in scan_files + attach_files:
         refusal, _ = scan_problems(raw, path)
         if refusal:
             raise DossierError(refusal)
-    attach_files = collect(list(attachments), ATTACH_DIR, "attachment")
     total = len(state_raw) + len(brd_raw) + sum(len(r) for _, r in run_files + scan_files + attach_files)
     if total > MAX_TOTAL_BYTES:
         raise DossierError(f"the evidence is over {MAX_TOTAL_BYTES // 1024 // 1024} MiB")
