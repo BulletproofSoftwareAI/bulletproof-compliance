@@ -1,0 +1,500 @@
+"""`bpc dossier`: one signed proof dossier per build, and the offline verifier that checks it.
+
+Every test that tampers with a dossier is a negative control for `test_a_built_dossier_verifies`: the same
+dossier verifies untouched, so a rejection can only come from the change the test made.
+"""
+
+import base64
+import json
+import os
+import shutil
+from pathlib import Path
+
+import pytest
+
+from bpc import dossier as D
+from bpc.cli import main
+from bpc.core.canonical import canonical_bytes
+from bpc.core.signing import FileSigner, b64url, dsse_sign, generate_signer
+
+CREATED = "2026-12-19T12:00:00.000000Z"
+
+STATE = {
+    "project_name": "demo",
+    "initiated_at": "2026-12-14T12:00:00Z",
+    "tier": "STANDARD",
+    "governance": {"audit_session_id": "build-0001"},
+    "verification_status": {
+        "post_implementation": "pass",
+        "pre_release": "pass",
+        "post_qa": "advisory_pass_with_findings",
+    },
+    "release_candidate": {"status": "refused", "candidate_tag": "v1.0.0-rc.1", "missing": ["secret_findings"]},
+}
+
+BRD = {
+    "requirements": [
+        {"id": "FR-1", "description": "Shorten a URL.", "status": "complete", "priority": "critical",
+         "test_files": ["tests/test_links.py"]},
+        {"id": "FR-2", "description": "Reject bad URLs | with a pipe\nand a newline.", "status": "complete",
+         "test_files": []},
+        {"id": "FR-10", "description": "Count clicks.", "status": "complete", "test_files": []},
+        {"id": "NFR-1", "description": "Fast enough.", "status": "implemented", "test_files": ["tests/test_perf.py"]},
+        {"id": "SC-1", "description": "Scan for secrets.", "status": "implemented", "test_files": []},
+    ]
+}
+
+JUNIT = """<?xml version="1.0" encoding="utf-8"?>
+<testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="1" tests="6"
+ timestamp="2026-12-19T08:14:11.131715-05:00">
+<testcase classname="tests.test_links" name="test_FR_1_create_returns_201" time="0.01"/>
+<testcase classname="tests.test_links" name="test_FR_1_FR_2_round_trip" time="0.01"/>
+<testcase classname="tests.test_urls" name="test_FR_2_rejects_javascript[javascript:x]" time="0.01"/>
+<testcase classname="tests.test_clicks" name="test_FR_10_counts" time="0.01"><failure message="boom">x</failure></testcase>
+<testcase classname="tests.test_perf" name="test_latency_budget" time="0.01"/>
+<testcase classname="tests.test_perf" name="test_latency_cold" time="0.01"><skipped message="slow"/></testcase>
+</testsuite></testsuites>
+"""
+
+GITLEAKS = [{"RuleID": "generic-api-key", "File": "x"}, {"RuleID": "generic-api-key", "File": "y"}]
+SEMGREP = {"results": [], "errors": [], "version": "1.0"}
+TRIVY = {"SchemaVersion": 2, "Results": [{"Target": "uv.lock", "Vulnerabilities": [{"VulnerabilityID": "CVE-1"}]}]}
+SARIF = {"version": "2.1.0", "runs": [{"tool": {"driver": {"name": "grype"}}, "results": [{}, {}, {}]}]}
+
+
+def write_build(root: Path, state=None, brd=None) -> Path:
+    root.mkdir(parents=True)
+    (root / "conductor-state.json").write_text(json.dumps(STATE if state is None else state))
+    if brd is not False:
+        (root / "BRD-tracker.json").write_text(json.dumps(BRD if brd is None else brd))
+    return root
+
+
+@pytest.fixture
+def world(tmp_path):
+    build = write_build(tmp_path / "build")
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    (inputs / "junit.xml").write_text(JUNIT)
+    (inputs / "gitleaks.json").write_text(json.dumps(GITLEAKS))
+    (inputs / "semgrep.json").write_text(json.dumps(SEMGREP))
+    (inputs / "trivy.json").write_text(json.dumps(TRIVY))
+    (inputs / "grype.sarif").write_text(json.dumps(SARIF))
+    (inputs / "threat-model.md").write_text("# Threat model\n\nSpoofing: mitigated.\n")
+    key = tmp_path / "keys" / "dossier.pem"
+    signer = FileSigner.load_or_create(key)
+    return {"tmp": tmp_path, "build": build, "inputs": inputs, "key": key, "signer": signer}
+
+
+def make(world, out_name="dossier", **kw) -> Path:
+    i = world["inputs"]
+    args = {
+        "runs": [i / "junit.xml"],
+        "scans": [i / "gitleaks.json", i / "semgrep.json", i / "trivy.json", i / "grype.sarif"],
+        "attachments": [i / "threat-model.md"],
+        "created_at": CREATED,
+        "commit": "7897df7bc685f74f129043423e6fef759513f966",
+    }
+    args.update(kw)
+    out = world["tmp"] / out_name
+    D.build_dossier(world["build"], out, world["signer"], **args)
+    return out
+
+
+def verify(path, signer, **kw):
+    return D.verify_dossier(path, anchor_public_key=signer.public_key, **kw)
+
+
+def codes(report):
+    return {f.code for f in report.errors}
+
+
+def resign(out: Path, signer) -> None:
+    """Re-sign whatever is in `out` now with a key the verifier trusts: an insider with the key, or a
+    generator bug. The verifier must still refuse a dossier whose content does not match its evidence."""
+    model = json.loads((out / D.MODEL_FILE).read_text())
+    D.write_signature(out, D.manifest_of(out, created_at=model["created_at"], build_id=model["build"]["id"]), signer)
+
+
+def edit_line(path: Path, needle: str, replacement: str) -> None:
+    lines = path.read_text().splitlines(keepends=True)
+    hits = [n for n, line in enumerate(lines) if needle in line]
+    assert hits, f"{needle!r} not in {path}"
+    lines[hits[0]] = lines[hits[0]].replace(needle, replacement)
+    path.write_text("".join(lines))
+
+
+# ---------- the positive case ----------
+
+def test_a_built_dossier_verifies(world):
+    out = make(world)
+    report = verify(out, world["signer"])
+    assert report.ok, [str(e) for e in report.errors]
+    assert report.errors == []
+    assert report.stats["requirements"] == 5
+    assert report.stats["proven"] == 3  # FR-1, FR-2, NFR-1
+    assert report.stats["failing"] == 1  # FR-10
+    assert report.stats["no_passing_run"] == 1  # SC-1
+    assert report.stats["files"] == len(json.loads(base64.b64decode(
+        json.loads((out / D.SIG_FILE).read_text())["payload"]))["files"])
+
+
+def test_the_dossier_layout(world):
+    out = make(world)
+    files = sorted(str(p.relative_to(out)) for p in out.rglob("*") if p.is_file())
+    assert files == [
+        "dossier.json",
+        "dossier.md",
+        "dossier.sig.json",
+        "evidence/attachments/01-threat-model.md",
+        "evidence/build/BRD-tracker.json",
+        "evidence/build/conductor-state.json",
+        "evidence/runs/01-junit.xml",
+        "evidence/scans/01-gitleaks.json",
+        "evidence/scans/02-semgrep.json",
+        "evidence/scans/03-trivy.json",
+        "evidence/scans/04-grype.sarif",
+    ]
+    env = json.loads((out / D.SIG_FILE).read_text())
+    assert env["payloadType"] == D.PAYLOAD_TYPE
+    assert env["signatures"][0]["keyid"] == world["signer"].kid
+
+
+def test_building_twice_gives_identical_bytes(world):
+    a, b = make(world, "a"), make(world, "b")
+    for name in (D.MODEL_FILE, D.DOC_FILE, D.SIG_FILE):
+        assert (a / name).read_bytes() == (b / name).read_bytes(), name
+
+
+# ---------- the matrix: requirement -> test -> run -> scan -> sign-off ----------
+
+def rows(out):
+    return {r["id"]: r for r in json.loads((out / D.MODEL_FILE).read_text())["requirements"]}
+
+
+def test_rows_link_to_tests_in_the_recorded_run(world):
+    r = rows(make(world))
+    assert [t["test"] for t in r["FR-1"]["tests"]] == [
+        "tests.test_links::test_FR_1_FR_2_round_trip", "tests.test_links::test_FR_1_create_returns_201"]
+    assert {t["run"] for t in r["FR-1"]["tests"]} == {"evidence/runs/01-junit.xml"}
+    assert {t["basis"] for t in r["FR-1"]["tests"]} == {"named"}
+    assert r["FR-1"]["verdict"] == "proven"
+    # FR-2 is named in two tests (one parametrised); FR-10's failing test must not count for FR-1 or FR-2.
+    assert [t["test"] for t in r["FR-2"]["tests"]] == [
+        "tests.test_links::test_FR_1_FR_2_round_trip", "tests.test_urls::test_FR_2_rejects_javascript[javascript:x]"]
+    assert r["FR-10"]["verdict"] == "failing"
+    assert r["FR-10"]["tests"][0]["outcome"] == "failed"
+
+
+def test_a_row_without_named_tests_falls_back_to_its_test_files(world):
+    nfr = rows(make(world))["NFR-1"]
+    assert [(t["test"], t["outcome"], t["basis"]) for t in nfr["tests"]] == [
+        ("tests.test_perf::test_latency_budget", "passed", "test_file"),
+        ("tests.test_perf::test_latency_cold", "skipped", "test_file"),
+    ]
+    assert nfr["verdict"] == "proven"
+
+
+def test_a_row_with_no_test_has_no_passing_run(world):
+    sc = rows(make(world))["SC-1"]
+    assert sc["tests"] == [] and sc["verdict"] == "no_passing_run"
+
+
+def test_only_skipped_tests_are_not_proof(world):
+    brd = {"requirements": [{"id": "NFR-1", "description": "x", "status": "complete",
+                             "test_files": ["tests/test_perf.py"]}]}
+    junit = JUNIT.replace('name="test_latency_budget" time="0.01"/>',
+                          'name="test_latency_budget" time="0.01"><skipped/></testcase>')
+    (world["inputs"] / "junit.xml").write_text(junit)
+    shutil.rmtree(world["build"])
+    write_build(world["build"], brd=brd)
+    assert rows(make(world))["NFR-1"]["verdict"] == "no_passing_run"
+
+
+def test_scans_signoff_and_attachments_are_in_the_model(world):
+    model = json.loads((make(world) / D.MODEL_FILE).read_text())
+    assert [(s["path"], s["tool"], s["findings"]) for s in model["scans"]] == [
+        ("evidence/scans/01-gitleaks.json", "gitleaks", 2),
+        ("evidence/scans/02-semgrep.json", "semgrep", 0),
+        ("evidence/scans/03-trivy.json", "trivy", 1),
+        ("evidence/scans/04-grype.sarif", "grype", 3),
+    ]
+    assert model["signoff"]["gates"] == [
+        {"gate": "post_implementation", "verdict": "pass"},
+        {"gate": "post_qa", "verdict": "advisory_pass_with_findings"},
+        {"gate": "pre_release", "verdict": "pass"},
+    ]
+    assert model["signoff"]["release_candidate"]["status"] == "refused"
+    assert model["attachments"][0]["path"] == "evidence/attachments/01-threat-model.md"
+    assert model["build"] == {"id": "build-0001", "project": "demo", "initiated_at": "2026-12-14T12:00:00Z",
+                              "tier": "STANDARD", "commit": "7897df7bc685f74f129043423e6fef759513f966"}
+    assert model["runs"][0]["counts"] == {"passed": 4, "failed": 1, "error": 0, "skipped": 1}
+
+
+def test_an_unrecognised_scan_is_kept_and_hashed_but_not_counted(world):
+    (world["inputs"] / "odd.json").write_text('{"hello": 1}')
+    model = json.loads((make(world, scans=[world["inputs"] / "odd.json"]) / D.MODEL_FILE).read_text())
+    assert model["scans"] == [{"path": "evidence/scans/01-odd.json", "tool": None, "findings": None,
+                               "sha256": model["scans"][0]["sha256"]}]
+
+
+def test_the_document_is_written_for_a_non_engineer(world):
+    text = (make(world) / D.DOC_FILE).read_text()
+    for phrase in ("## What this document is", "## How to check it", "## The matrix", "## Scans",
+                   "## Sign-off", "bpc dossier verify", "No person's sign-off is recorded"):
+        assert phrase in text, phrase
+    assert "Reject bad URLs \\| with a pipe and a newline." in text  # table-safe
+    assert "| FR-10 |" in text
+
+
+# ---------- negative controls: each must fail where the untouched dossier verifies ----------
+
+def test_one_line_altered_in_the_document_is_rejected(world):
+    out = make(world)
+    edit_line(out / D.DOC_FILE, "| FR-10 |", "| FR-1O |")
+    report = verify(out, world["signer"])
+    assert not report.ok
+    assert codes(report) == {"hash_mismatch"}
+    assert report.errors[0].path == D.DOC_FILE
+
+
+def test_one_line_altered_in_the_recorded_run_is_rejected(world):
+    out = make(world)
+    edit_line(out / "evidence/runs/01-junit.xml", '<failure message="boom">x</failure>', "")
+    assert codes(verify(out, world["signer"])) == {"hash_mismatch"}
+
+
+def test_a_different_key_is_rejected(world):
+    out = make(world)
+    report = D.verify_dossier(out, anchor_public_key=generate_signer().public_key)
+    assert not report.ok and codes(report) == {"bad_signature"}
+
+
+def test_a_dossier_signed_by_another_key_is_rejected(world):
+    out = make(world)
+    model = json.loads((out / D.MODEL_FILE).read_text())
+    D.write_signature(out, D.manifest_of(out, created_at=CREATED, build_id=model["build"]["id"]), generate_signer())
+    assert codes(verify(out, world["signer"])) == {"bad_signature"}
+
+
+def test_a_missing_file_is_rejected(world):
+    out = make(world)
+    (out / "evidence/scans/02-semgrep.json").unlink()
+    report = verify(out, world["signer"])
+    assert codes(report) == {"missing_file"}
+    assert report.errors[0].path == "evidence/scans/02-semgrep.json"
+
+
+def test_a_missing_signature_is_rejected(world):
+    out = make(world)
+    (out / D.SIG_FILE).unlink()
+    assert codes(verify(out, world["signer"])) == {"no_signature"}
+
+
+def test_an_added_file_is_rejected(world):
+    out = make(world)
+    (out / "evidence" / "extra.txt").write_text("not signed")
+    assert codes(verify(out, world["signer"])) == {"unlisted_file"}
+
+
+def test_reordered_manifest_entries_break_the_signature(world):
+    out = make(world)
+    env = json.loads((out / D.SIG_FILE).read_text())
+    manifest = json.loads(base64.b64decode(env["payload"]))
+    manifest["files"].reverse()
+    env["payload"] = base64.b64encode(canonical_bytes(manifest)).decode()
+    (out / D.SIG_FILE).write_text(json.dumps(env))
+    assert codes(verify(out, world["signer"])) == {"bad_signature"}
+
+
+def test_reordered_manifest_entries_are_rejected_even_when_signed(world):
+    out = make(world)
+    env = json.loads((out / D.SIG_FILE).read_text())
+    manifest = json.loads(base64.b64decode(env["payload"]))
+    manifest["files"].reverse()
+    signed = dsse_sign([world["signer"]], D.PAYLOAD_TYPE, canonical_bytes(manifest))
+    (out / D.SIG_FILE).write_text(json.dumps(signed))
+    assert codes(verify(out, world["signer"])) == {"manifest_order"}
+
+
+def test_reordered_requirement_rows_are_rejected_even_when_signed(world):
+    out = make(world)
+    model = json.loads((out / D.MODEL_FILE).read_text())
+    model["requirements"].reverse()
+    (out / D.MODEL_FILE).write_text(json.dumps(model, indent=2, sort_keys=True) + "\n")
+    (out / D.DOC_FILE).write_text(D.render_markdown(model))
+    resign(out, world["signer"])
+    assert codes(verify(out, world["signer"])) == {"model_mismatch"}
+
+
+def test_a_forged_verdict_is_rejected_even_when_signed(world):
+    out = make(world)
+    model = json.loads((out / D.MODEL_FILE).read_text())
+    for row in model["requirements"]:
+        if row["id"] == "FR-10":
+            row["verdict"] = "proven"
+            row["tests"][0]["outcome"] = "passed"
+    model["summary"] = {**model["summary"], "proven": 4, "failing": 0}
+    (out / D.MODEL_FILE).write_text(json.dumps(model, indent=2, sort_keys=True) + "\n")
+    (out / D.DOC_FILE).write_text(D.render_markdown(model))
+    resign(out, world["signer"])
+    report = verify(out, world["signer"])
+    assert codes(report) == {"model_mismatch"}
+    assert any("FR-10" in e.message for e in report.errors)
+
+
+def test_evidence_the_model_stops_citing_is_rejected_even_when_signed(world):
+    """Dropping an inconvenient scan (or run) from the model while its file stays signed must not verify."""
+    out = make(world)
+    model = json.loads((out / D.MODEL_FILE).read_text())
+    model["scans"] = model["scans"][:-1]
+    (out / D.MODEL_FILE).write_text(json.dumps(model, indent=2, sort_keys=True) + "\n")
+    (out / D.DOC_FILE).write_text(D.render_markdown(model))
+    resign(out, world["signer"])
+    report = verify(out, world["signer"])
+    assert codes(report) == {"model_mismatch"}
+    assert "evidence/scans/04-grype.sarif" in report.errors[0].message
+
+
+def test_a_document_that_disagrees_with_the_model_is_rejected_even_when_signed(world):
+    out = make(world)
+    edit_line(out / D.DOC_FILE, "| FR-10 |", "| FR-1O |")
+    resign(out, world["signer"])
+    assert codes(verify(out, world["signer"])) == {"document_mismatch"}
+
+
+def test_a_signed_manifest_naming_a_path_outside_the_dossier_is_rejected(world):
+    out = make(world)
+    env = json.loads((out / D.SIG_FILE).read_text())
+    manifest = json.loads(base64.b64decode(env["payload"]))
+    manifest["files"].insert(0, {"path": "../outside.txt", "sha256": "0" * 64, "size": 1})
+    signed = dsse_sign([world["signer"]], D.PAYLOAD_TYPE, canonical_bytes(manifest))
+    (out / D.SIG_FILE).write_text(json.dumps(signed))
+    assert "bad_manifest" in codes(verify(out, world["signer"]))
+
+
+def test_a_symbolic_link_in_the_dossier_is_rejected(world):
+    out = make(world)
+    target = out / "evidence/scans/02-semgrep.json"
+    copy = world["tmp"] / "semgrep-copy.json"
+    shutil.copyfile(target, copy)
+    target.unlink()
+    os.symlink(copy, target)
+    assert "symlink" in codes(verify(out, world["signer"]))
+
+
+def test_another_payload_type_is_rejected(world):
+    out = make(world)
+    env = json.loads((out / D.SIG_FILE).read_text())
+    signed = dsse_sign([world["signer"]], "application/vnd.bpc.something-else+json", base64.b64decode(env["payload"]))
+    (out / D.SIG_FILE).write_text(json.dumps(signed))
+    assert codes(verify(out, world["signer"])) == {"bad_signature"}
+
+
+def test_require_complete_fails_a_dossier_with_unproven_rows(world):
+    out = make(world)
+    report = verify(out, world["signer"], require_complete=True)
+    assert codes(report) == {"incomplete"}
+    assert {e.path for e in report.errors} == {"FR-10", "SC-1"}
+
+
+# ---------- what the generator refuses ----------
+
+def test_build_refuses_an_existing_output_directory(world):
+    out = world["tmp"] / "dossier"
+    out.mkdir()
+    (out / "keep.txt").write_text("x")
+    with pytest.raises(D.DossierError, match="already exists"):
+        make(world)
+    assert (out / "keep.txt").read_text() == "x"
+
+
+def test_build_refuses_a_build_without_requirements(world):
+    shutil.rmtree(world["build"])
+    write_build(world["build"], brd=False)
+    with pytest.raises(D.DossierError, match="BRD-tracker.json"):
+        make(world)
+
+
+def test_build_refuses_a_run_file_that_is_not_junit(world):
+    (world["inputs"] / "junit.xml").write_text("not xml at all")
+    with pytest.raises(D.DossierError, match="JUnit"):
+        make(world)
+
+
+def test_build_refuses_junit_with_a_doctype(world):
+    evil = ('<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa">]><testsuite>'
+            '<testcase classname="t" name="test_FR_1">&a;</testcase></testsuite>')
+    (world["inputs"] / "junit.xml").write_text(evil)
+    with pytest.raises(D.DossierError, match="DOCTYPE"):
+        make(world)
+
+
+def test_build_refuses_a_symlinked_input(world):
+    link = world["inputs"] / "link.xml"
+    os.symlink(world["inputs"] / "junit.xml", link)
+    with pytest.raises(D.DossierError, match="symbolic link"):
+        make(world, runs=[link])
+
+
+def test_build_needs_at_least_one_recorded_run(world):
+    with pytest.raises(D.DossierError, match="recorded test run"):
+        make(world, runs=[])
+
+
+def test_a_bad_commit_is_refused(world):
+    with pytest.raises(D.DossierError, match="commit"):
+        make(world, commit="not-a-sha")
+
+
+# ---------- the command line ----------
+
+def test_cli_keygen_build_verify_and_a_tampered_copy(world, capsys):
+    tmp = world["tmp"]
+    key = tmp / "cli" / "k.pem"
+    assert main(["dossier", "keygen", str(key)]) == 0
+    pub = capsys.readouterr().out.strip().splitlines()[0].split()[-1]
+    assert oct(key.stat().st_mode & 0o777) == "0o600"
+    assert main(["dossier", "keygen", str(key)]) == 2  # never overwrites a key
+    capsys.readouterr()
+    i = world["inputs"]
+    out = tmp / "cli-dossier"
+    assert main(["dossier", "build", "--path", str(world["build"]), "--key", str(key), "--out", str(out),
+                 "--run", str(i / "junit.xml"), "--scan", str(i / "gitleaks.json"),
+                 "--attach", str(i / "threat-model.md")]) == 0
+    assert f"Wrote {out}" in capsys.readouterr().err
+    assert main(["dossier", "verify", str(out), "--anchor", pub]) == 0
+    text = capsys.readouterr().out
+    assert "VERIFIED" in text and "5 requirements: 3 proven, 1 failing, 1 with no passing run" in text
+    assert main(["dossier", "verify", str(out), "--anchor", pub, "--require-complete"]) == 1
+    capsys.readouterr()
+    tampered = tmp / "cli-tampered"
+    shutil.copytree(out, tampered)
+    edit_line(tampered / D.DOC_FILE, "| FR-10 |", "| FR-1O |")
+    assert main(["dossier", "verify", str(tampered), "--anchor", pub, "--json"]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["ok"] is False and result["errors"][0]["code"] == "hash_mismatch"
+
+
+def test_cli_verify_needs_a_pinned_key(world, capsys):
+    out = make(world)
+    with pytest.raises(SystemExit):
+        main(["dossier", "verify", str(out)])
+    assert main(["dossier", "verify", str(out), "--anchor", "not-a-key"]) == 2
+    assert "--anchor" in capsys.readouterr().err
+
+
+def test_cli_verify_reads_the_key_from_a_file(world, capsys):
+    out = make(world)
+    keyfile = world["tmp"] / "anchor.txt"
+    keyfile.write_text(b64url(world["signer"].public_key) + "\n")
+    assert main(["dossier", "verify", str(out), "--anchor", str(keyfile)]) == 0
+
+
+def test_cli_build_refuses_a_key_others_can_read(world, capsys):
+    os.chmod(world["key"], 0o644)
+    out = world["tmp"] / "x"
+    assert main(["dossier", "build", "--path", str(world["build"]), "--key", str(world["key"]), "--out", str(out),
+                 "--run", str(world["inputs"] / "junit.xml")]) == 1
+    assert "only its owner" in capsys.readouterr().err
+    assert not out.exists()

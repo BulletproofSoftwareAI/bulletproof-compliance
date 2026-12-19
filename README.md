@@ -258,6 +258,36 @@ bp-audit verify build.jsonl --key <signer-public-key>
 The design, including the bp-chain v1 format for trails that keep no tamper evidence of their
 own, is `docs/design/2026-12-11-per-build-audit-view-design.md`.
 
+## What works today: the proof dossier for one build (`bpc dossier`)
+
+`bpc dossier build` writes one signed folder per build that joins every requirement in the
+build's `BRD-tracker.json` to the tests that check it, the recorded test run (JUnit XML) they
+passed or failed in, the scans and the gate verdicts the build recorded: requirement, test, run,
+scan, sign-off. `dossier.md` is written for a reader who is not an engineer; `dossier.json` holds
+the same matrix as data; every cited file is copied under `evidence/`. The folder is signed the
+way the ledger signs (a DSSE envelope, Ed25519, over a sorted manifest of every file's SHA-256).
+
+`bpc dossier verify` runs offline with only a public key you pin. It fails on a changed line in
+any file, a different key, a missing or added file, a link, reordered manifest entries, a
+`dossier.md` that is not what `dossier.json` renders to, and a `dossier.json` whose rows do not
+follow from the evidence in the folder (it works the matrix out again from the tracker and the
+recorded runs), so a re-signed but doctored dossier fails too. `--require-complete` also fails
+unless every requirement is proven. Exit 0 verified, 1 failed, 2 usage error. A signature shows
+who made the dossier and that nothing changed since; it cannot show that the recorded run
+happened as recorded.
+
+```bash
+bpc dossier keygen dossier-key.pem                     # prints the public key to give readers
+bpc dossier build --path <project> --key dossier-key.pem --out dossier/ \
+    --run junit.xml --scan gitleaks.json --scan semgrep.json --attach docs/threat-model.md
+bpc dossier verify dossier/ --anchor <public-key>
+```
+
+A requirement links to a test whose name carries its id in underscore form (`FR-2` in
+`test_FR_2_rejects_bad_urls`), or, when none does, to the tests in the files the tracker lists
+for it. Scan output from gitleaks, semgrep, trivy and SARIF tools is counted; other files are
+kept and hashed but not counted.
+
 ## Place in the Bulletproof suite
 
 [bulletproofsoftware](https://github.com/BulletproofSoftwareAI/bulletproofsoftware) installs
