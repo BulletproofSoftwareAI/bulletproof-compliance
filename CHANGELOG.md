@@ -7,6 +7,18 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 
 ### Added
 
+- **`bpc dossier`: a signed proof dossier per build, and its offline verifier** (`src/bpc/dossier.py`,
+  program plan row W7-7). `build` joins a conductor build's requirements to the tests that check them,
+  the recorded JUnit run, scans and recorded gate verdicts into `dossier.md` (for a non-engineer) and
+  `dossier.json`, copies every cited file under `evidence/`, and signs a sorted SHA-256 manifest of the
+  folder as a DSSE envelope with Ed25519 (`core/signing.py`). `verify` needs only a pinned public key and
+  no network; it rejects a changed line, a wrong key, a missing, added or linked file, reordered entries,
+  a document that is not what the model renders to, and a model that does not follow from its own
+  evidence even when re-signed. `keygen` makes a 0600 PEM key. `build` refuses gitleaks output (JSON or
+  SARIF, scan or attachment) that holds unredacted secrets, and a requirement is proven only when every
+  test file the tracker lists for it had a test that ran. No new dependency. Tests in
+  `tests/dossier/`.
+
 - **`GET /health` in the suite's `health/v1` shape** (bulletproof-marketplace `contracts/health-v1.md`):
   `contract`, `name` (`compliance-server`, the catalog's name), `version`, `status` and two checks.
   `ledger` (required) reads the ledger's metadata once and is `down` when it cannot be read or its origin
