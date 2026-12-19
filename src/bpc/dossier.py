@@ -56,9 +56,9 @@ import re
 import shutil
 import stat
 import sys
-import tempfile
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
+from xml.parsers import expat
 from pathlib import Path
 from typing import Any
 
@@ -153,9 +153,36 @@ def _safe_name(name: str) -> str:
 
 # ---------- recorded runs (JUnit XML) ----------
 
+def _refuse_doctype(*_args: Any) -> None:
+    raise _DoctypeFound
+
+
+class _DoctypeFound(Exception):
+    pass
+
+
+def _has_doctype(raw: bytes) -> bool:
+    """True when the document declares a DOCTYPE or an entity, in whatever encoding expat reads it in.
+    A byte regex alone misses UTF-16; this pre-pass runs expat itself with handlers that stop at the first
+    declaration, before anything is expanded."""
+    if _DOCTYPE_RE.search(raw):
+        return True
+    scanner = expat.ParserCreate()
+    scanner.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
+    scanner.StartDoctypeDeclHandler = _refuse_doctype
+    scanner.EntityDeclHandler = _refuse_doctype
+    try:
+        scanner.Parse(raw, True)
+    except _DoctypeFound:
+        return True
+    except expat.ExpatError:
+        return False  # not well-formed: ET.fromstring reports it below
+    return False
+
+
 def parse_junit(raw: bytes, name: str) -> dict[str, Any]:
     """{"timestamp": str|None, "tests": {test id: outcome}} from a JUnit XML file. Test id: classname::name."""
-    if _DOCTYPE_RE.search(raw):
+    if _has_doctype(raw):
         raise DossierError(f"{name}: a JUnit file with a DOCTYPE or ENTITY declaration is refused")
     try:
         root = ET.fromstring(raw)
@@ -181,20 +208,29 @@ def parse_junit(raw: bytes, name: str) -> dict[str, Any]:
 
 # ---------- scans ----------
 
-def summarise_scan(raw: bytes) -> tuple[str | None, int | None]:
-    """(tool, number of findings) for the formats recognised here; (None, None) otherwise."""
-    data = _json_or_none(raw)
+def _is_gitleaks(data: Any, name: str) -> bool:
     if isinstance(data, list) and data and all(isinstance(i, dict) and "RuleID" in i for i in data):
-        return "gitleaks", len(data)
+        return True
+    return data == [] and "gitleaks" in name.lower()  # a clean gitleaks run is an empty list
+
+
+def summarise_scan(raw: bytes, name: str = "") -> tuple[str | None, int | None, bool | None]:
+    """(tool, number of findings, completed) for the formats recognised here; (None, None, None) otherwise.
+    completed is False when the scan itself reports that it did not run cleanly."""
+    data = _json_or_none(raw)
+    if _is_gitleaks(data, name):
+        return "gitleaks", len(data), True
     if not isinstance(data, dict):
-        return None, None
+        return None, None, None
     if isinstance(data.get("runs"), list) and str(data.get("version", "")).startswith("2.1"):
         runs = [r for r in data["runs"] if isinstance(r, dict)]
         tool = None
         if runs:
             driver = runs[0].get("tool", {}).get("driver", {}) if isinstance(runs[0].get("tool"), dict) else {}
             tool = _text(driver.get("name"), 60) if isinstance(driver, dict) else None
-        return tool or "sarif", sum(len(r["results"]) for r in runs if isinstance(r.get("results"), list))
+        invocations = [i for r in runs if isinstance(r.get("invocations"), list) for i in r["invocations"]]
+        ok = not any(isinstance(i, dict) and i.get("executionSuccessful") is False for i in invocations)
+        return tool or "sarif", sum(len(r["results"]) for r in runs if isinstance(r.get("results"), list)), ok
     if "SchemaVersion" in data and "Results" in data:
         results = data["Results"] if isinstance(data["Results"], list) else []
         count = 0
@@ -203,16 +239,38 @@ def summarise_scan(raw: bytes) -> tuple[str | None, int | None]:
                 for kind in ("Vulnerabilities", "Misconfigurations", "Secrets"):
                     if isinstance(res.get(kind), list):
                         count += len(res[kind])
-        return "trivy", count
+        return "trivy", count, True
     if isinstance(data.get("results"), list) and ("errors" in data or "version" in data):
-        return "semgrep", len(data["results"])
-    return None, None
+        errors = data.get("errors") if isinstance(data.get("errors"), list) else []
+        return "semgrep", len(data["results"]), not errors
+    return None, None, None
+
+
+def scan_problems(raw: bytes, name: str) -> tuple[str | None, str | None]:
+    """(refusal, note) for scan output before it goes into a folder meant to be shared.
+    gitleaks without --redact writes every secret it found in Secret and Match: refused. Its findings carry
+    commit authors' names and emails: noted, so whoever shares the dossier knows."""
+    data = _json_or_none(raw)
+    if not _is_gitleaks(data, name):
+        return None, None
+    raw_secrets = sum(1 for f in data if str(f.get("Secret", "")) not in ("", "REDACTED")
+                      or (f.get("Match") and "REDACTED" not in str(f.get("Match"))))
+    if raw_secrets:
+        return (f"{name}: {raw_secrets} gitleaks findings hold the secret itself; re-run gitleaks with --redact "
+                "so the dossier never carries a secret"), None
+    people = sum(1 for f in data if f.get("Author") or f.get("Email"))
+    note = f"{name}: {people} gitleaks findings name the commit's author and email" if people else None
+    return None, note
 
 
 # ---------- the matrix ----------
 
-def _token_re(req_id: str) -> re.Pattern[str]:
+def _token_re(req_id: str) -> re.Pattern[str] | None:
+    """The pattern a test name must contain to name this requirement, or None when the id is too plain to
+    name anything (it needs a letter and a digit: `FR-1`, not `test` or `1`)."""
     token = re.sub(r"[^A-Za-z0-9]", "_", req_id)
+    if not (re.search(r"[A-Za-z]", token) and re.search(r"[0-9]", token)):
+        return None
     return re.compile(rf"(?:^|_){re.escape(token)}(?=_|\[|$)")
 
 
@@ -225,15 +283,18 @@ def _module(test_file: str) -> str | None:
 def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]]) -> dict[str, Any]:
     rid = _text(req.get("id"), 80) or ""
     pattern = _token_re(rid)
-    links = [{"run": path, "test": tid, "outcome": outcome, "basis": "named"}
-             for path, tests in runs for tid, outcome in tests.items()
-             if pattern.search(tid.split("::", 1)[1])]
-    if not links:
-        files = req.get("test_files") if isinstance(req.get("test_files"), list) else []
-        modules = {m for m in (_module(f) for f in files) if m}
-        links = [{"run": path, "test": tid, "outcome": outcome, "basis": "test_file"}
-                 for path, tests in runs for tid, outcome in tests.items()
-                 if any(tid.split("::", 1)[0] == m or tid.split("::", 1)[0].startswith(m + ".") for m in modules)]
+    files = req.get("test_files") if isinstance(req.get("test_files"), list) else []
+    modules = {m for m in (_module(f) for f in files) if m}
+    links = []
+    # Both sets count: a test that names the requirement, and every test in a file the tracker lists for it.
+    # A failure in either makes the requirement failing; a passing named test cannot hide a failing listed one.
+    for path, tests in runs:
+        for tid, outcome in tests.items():
+            cls, test = tid.split("::", 1)
+            if pattern is not None and pattern.search(test):
+                links.append({"run": path, "test": tid, "outcome": outcome, "basis": "named"})
+            elif any(cls == m or cls.startswith(m + ".") for m in modules):
+                links.append({"run": path, "test": tid, "outcome": outcome, "basis": "test_file"})
     links.sort(key=lambda link: (link["run"], link["test"]))
     outcomes = {link["outcome"] for link in links}
     verdict = ("failing" if outcomes & {"failed", "error"} else "proven" if "passed" in outcomes
@@ -292,8 +353,12 @@ def assemble(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: li
         run_records.append({"path": path, "sha256": _sha(raw), "timestamp": p["timestamp"], "counts": counts})
     scan_records = []
     for path, raw in scans:
-        tool, findings = summarise_scan(raw)
-        scan_records.append({"path": path, "sha256": _sha(raw), "tool": tool, "findings": findings})
+        tool, findings, completed = summarise_scan(raw, path)
+        scan_records.append({"path": path, "sha256": _sha(raw), "tool": tool, "findings": findings,
+                             "completed": completed})
+        _, note = scan_problems(raw, path)
+        if note:
+            notes.append(note)
     return {
         "format": FORMAT,
         "created_at": created_at,
@@ -320,9 +385,18 @@ def assemble(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: li
 # ---------- the document ----------
 
 def _cell(value: Any) -> str:
+    """Untrusted text as plain words in a Markdown table cell: no HTML, no links or images, no cell breaks."""
     text = "" if value is None else str(value)
     text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    return text.replace("\\", "\\\\").replace("|", "\\|").replace("`", "'")
+    text = text.replace("\\", "\\\\").replace("|", "\\|").replace("[", "\\[").replace("]", "\\]")
+    return text.replace("`", "'")
+
+
+def _code(value: Any) -> str:
+    """Untrusted text inside a code span, where Markdown and HTML are not interpreted: only the span's own
+    delimiter and the table's cell separator need care."""
+    text = "" if value is None else " ".join(str(value).split())
+    return text.replace("`", "'").replace("|", "\\|")
 
 
 def _run_result(tests: list[dict[str, Any]]) -> str:
@@ -335,8 +409,8 @@ def _run_result(tests: list[dict[str, Any]]) -> str:
 def render_markdown(model: dict[str, Any]) -> str:
     b, s = model["build"], model["summary"]
     out = [f"# Proof dossier: {_cell(b['project'] or 'unnamed project')}", ""]
-    facts = [f"Build `{_cell(b['id'])}`", f"started {_cell(b['initiated_at'] or 'unknown')}",
-             f"tier {_cell(b['tier'] or 'unknown')}", f"commit `{_cell(b['commit'] or 'not given')}`",
+    facts = [f"Build `{_code(b['id'])}`", f"started {_cell(b['initiated_at'] or 'unknown')}",
+             f"tier {_cell(b['tier'] or 'unknown')}", f"commit `{_code(b['commit'] or 'not given')}`",
              f"dossier made {_cell(model['created_at'])}"]
     out += [" · ".join(facts), ""]
     out += [
@@ -352,7 +426,7 @@ def render_markdown(model: dict[str, Any]) -> str:
         "bulletproof-compliance and run:", "",
         "    bpc dossier verify <this folder> --anchor <public key>", "",
         f"It prints VERIFIED or FAILED and needs no network. This dossier was signed by key "
-        f"`{_cell(model['signer']['kid'])}`. A signature shows who made the dossier and that nothing changed since; "
+        f"`{_code(model['signer']['kid'])}`. A signature shows who made the dossier and that nothing changed since; "
         "it does not show that the recorded run happened as recorded. The run's own file is in `evidence/runs/` "
         "to compare with your CI's copy.", "",
         "## The matrix", "",
@@ -370,14 +444,16 @@ def render_markdown(model: dict[str, Any]) -> str:
             "|---|---|---|---|---|---|---|"]
     for run in model["runs"]:
         c = run["counts"]
-        out.append(f"| `{_cell(run['path'])}` | {_cell(run['timestamp'] or 'not recorded')} | {c['passed']} | "
+        out.append(f"| `{_code(run['path'])}` | {_cell(run['timestamp'] or 'not recorded')} | {c['passed']} | "
                    f"{c['failed']} | {c['error']} | {c['skipped']} | `{run['sha256']}` |")
     out += ["", "## Scans", ""]
     if model["scans"]:
         out += ["| Scan file | Tool | Findings | SHA-256 |", "|---|---|---|---|"]
         for scan in model["scans"]:
             findings = "not counted" if scan["findings"] is None else scan["findings"]
-            out.append(f"| `{_cell(scan['path'])}` | {_cell(scan['tool'] or 'not recognised')} | {findings} | "
+            if scan["completed"] is False:
+                findings = f"{findings} (the scan reported that it did not run cleanly)"
+            out.append(f"| `{_code(scan['path'])}` | {_cell(scan['tool'] or 'not recognised')} | {findings} | "
                        f"`{scan['sha256']}` |")
     else:
         out.append("No scan output was given for this build.")
@@ -401,7 +477,7 @@ def render_markdown(model: dict[str, Any]) -> str:
                f"(`{ev['brd_tracker']['sha256']}`)")
     out.append(f"- `{ev['conductor_state']['path']}`: the build's own state and gate records "
                f"(`{ev['conductor_state']['sha256']}`)")
-    out += [f"- `{_cell(a['path'])}` (`{a['sha256']}`)" for a in model["attachments"]]
+    out += [f"- `{_code(a['path'])}` (`{a['sha256']}`)" for a in model["attachments"]]
     out += ["", "## Requirement detail", ""]
     for r in model["requirements"]:
         out += [f"### {_cell(r['id'])}: {VERDICT_LABEL[r['verdict']]}", ""]
@@ -409,7 +485,7 @@ def render_markdown(model: dict[str, Any]) -> str:
             out += ["No test in a recorded run checks this requirement.", ""]
             continue
         basis = {"named": "names it", "test_file": "is in a file the tracker lists for it"}
-        out += [f"- `{_cell(t['test'])}`: {t['outcome']} (the test {basis[t['basis']]}), in `{_cell(t['run'])}`"
+        out += [f"- `{_code(t['test'])}`: {t['outcome']} (the test {basis[t['basis']]}), in `{_code(t['run'])}`"
                 for t in r["tests"]]
         out.append("")
     if model["notes"]:
@@ -423,11 +499,20 @@ def model_json(model: dict[str, Any]) -> bytes:
 
 # ---------- manifest and signature ----------
 
-def _walk(root: Path) -> tuple[list[str], list[tuple[str, str]], list[str]]:
-    """(regular files, problems as (code, path), ignored names) under root, relative, never following a link."""
-    files, problems, ignored = [], [], []
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+def _walk(root: Path) -> tuple[list[str], list[tuple[str, str]], list[str], set[str]]:
+    """(regular files, problems as (code, path), ignored names, directories) under root, relative, never
+    following a link. A directory that cannot be read is a problem, never silently skipped."""
+    files, problems, ignored, dirs = [], [], [], set()
+
+    def unreadable(exc: OSError) -> None:
+        where = Path(exc.filename) if exc.filename else root
+        rel = where.relative_to(root).as_posix() if where != root else "."
+        problems.append(("unreadable", rel))
+
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=unreadable):
         base = Path(dirpath)
+        if base != root:
+            dirs.add(base.relative_to(root).as_posix())
         for d in list(dirnames):
             if (base / d).is_symlink():
                 problems.append(("symlink", (base / d).relative_to(root).as_posix()))
@@ -444,13 +529,13 @@ def _walk(root: Path) -> tuple[list[str], list[tuple[str, str]], list[str]]:
                 ignored.append(rel)
             elif rel != SIG_FILE:
                 files.append(rel)
-    return sorted(files), problems, ignored
+    return sorted(files), problems, ignored, dirs
 
 
 def manifest_of(root: Path | str, *, created_at: str, build_id: str) -> dict[str, Any]:
     """The manifest of every file in a dossier folder except the signature, sorted by path."""
     root = Path(root)
-    files, problems, _ = _walk(root)
+    files, problems, _, _ = _walk(root)
     if problems:
         raise DossierError(f"{root}: {problems[0][1]} is a {problems[0][0].replace('_', ' ')}")
     entries = []
@@ -492,6 +577,10 @@ def build_dossier(build_dir: Path | str, out: Path | str, signer: Signer, *, run
     state, brd = _json_or_none(state_raw), _json_or_none(brd_raw)
     if brd is None:
         raise DossierError(f"{BRD_FILE} is not valid JSON")
+    if not isinstance(state, dict):
+        raise DossierError(f"{STATE_FILE} is not a JSON object")
+    if build and build_id(state) != build:  # judged on the bytes that are signed, not an earlier read
+        raise DossierError(f"{STATE_FILE} in {build_dir} changed while it was read: it is no longer build {build}")
 
     def collect(paths: list[Path | str], folder: str, what: str) -> list[tuple[str, bytes]]:
         return [(f"{folder}/{n:02d}-{_safe_name(Path(p).name)}", _read_input(Path(p), what))
@@ -499,6 +588,10 @@ def build_dossier(build_dir: Path | str, out: Path | str, signer: Signer, *, run
 
     run_files = collect(list(runs), RUNS_DIR, "recorded run")
     scan_files = collect(list(scans), SCANS_DIR, "scan")
+    for path, raw in scan_files:
+        refusal, _ = scan_problems(raw, path)
+        if refusal:
+            raise DossierError(refusal)
     attach_files = collect(list(attachments), ATTACH_DIR, "attachment")
     total = len(state_raw) + len(brd_raw) + sum(len(r) for _, r in run_files + scan_files + attach_files)
     if total > MAX_TOTAL_BYTES:
@@ -511,24 +604,24 @@ def build_dossier(build_dir: Path | str, out: Path | str, signer: Signer, *, run
         raise DossierError(f"the evidence holds a value the dossier cannot sign: {exc}") from None
 
     out.parent.mkdir(parents=True, exist_ok=True)
-    work = Path(tempfile.mkdtemp(prefix=f".{out.name}.", dir=out.parent))
+    try:
+        os.mkdir(out, 0o700)  # exclusive: never writes into, or replaces, a directory someone else made
+    except FileExistsError:
+        raise DossierError(f"{out} already exists; give a new directory for the dossier") from None
     try:
         files = [(STATE_COPY, state_raw), (BRD_COPY, brd_raw), *run_files, *scan_files, *attach_files,
                  (MODEL_FILE, model_json(model)), (DOC_FILE, render_markdown(model).encode("utf-8"))]
         for rel, raw in files:
-            target = work / rel
+            target = out / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(raw)
             target.chmod(0o644)
-        write_signature(work, manifest_of(work, created_at=created_at, build_id=model["build"]["id"]), signer)
-        (work / SIG_FILE).chmod(0o644)
-        for dirpath, _, _ in os.walk(work):
+        write_signature(out, manifest_of(out, created_at=created_at, build_id=model["build"]["id"]), signer)
+        (out / SIG_FILE).chmod(0o644)
+        for dirpath, _, _ in os.walk(out):
             Path(dirpath).chmod(0o755)
-        if os.path.lexists(out):
-            raise DossierError(f"{out} appeared while the dossier was being written; nothing was replaced")
-        os.rename(work, out)
     except BaseException:
-        shutil.rmtree(work, ignore_errors=True)
+        shutil.rmtree(out, ignore_errors=True)  # only ever the directory this call created
         raise
     return model
 
@@ -594,7 +687,7 @@ def _cited_paths(model: dict[str, Any]) -> list[str]:
     for key in ("runs", "scans", "attachments"):
         items = model.get(key) if isinstance(model.get(key), list) else []
         out += [i.get("path") for i in items if isinstance(i, dict)]
-    return out
+    return [p for p in out if isinstance(p, str)]
 
 
 def _paths_under(model: dict[str, Any], key: str, folder: str) -> list[str] | None:
@@ -661,6 +754,12 @@ def verify_dossier(root: Path | str, *, anchor_public_key: bytes, require_comple
     problem = _check_manifest(manifest)
     if problem:
         return report.fail("bad_manifest", problem, SIG_FILE)
+    try:
+        canonical = canonical_bytes(manifest)
+    except CanonicalError as exc:
+        return report.fail("bad_manifest", f"the manifest cannot be canonically encoded: {exc}", SIG_FILE)
+    if payload != canonical:  # one signed form only: no duplicate keys, spacing or number spellings
+        return report.fail("bad_manifest", "the signed manifest is not in canonical JSON form", SIG_FILE)
     listed = [e["path"] for e in manifest["files"]]
     if listed != sorted(set(listed)):
         return report.fail("manifest_order", "the manifest's entries are not in canonical (sorted, unique) order",
@@ -668,9 +767,13 @@ def verify_dossier(root: Path | str, *, anchor_public_key: bytes, require_comple
     report.stats.update({"files": len(listed), "build": manifest["build_id"]})
 
     # 3. the folder holds exactly the listed files, byte for byte
-    present, problems, ignored = _walk(root)
+    present, problems, ignored, dirs = _walk(root)
     for code, rel in problems:
-        report.fail(code, "links and special files are not allowed in a dossier", rel)
+        report.fail(code, "this directory cannot be read, so its contents cannot be checked" if code == "unreadable"
+                    else "links and special files are not allowed in a dossier", rel)
+    implied = {"/".join(p.split("/")[:i]) for p in listed for i in range(1, p.count("/") + 1)}
+    for rel in sorted(dirs - implied):
+        report.fail("unlisted_dir", "this directory is not implied by any file in the signed manifest", rel)
     report.warnings += [Finding("ignored_file", "not part of the dossier; ignored", rel) for rel in ignored]
     bad = {rel for _, rel in problems}
     for rel in sorted(set(present) - set(listed)):
@@ -702,12 +805,6 @@ def verify_dossier(root: Path | str, *, anchor_public_key: bytes, require_comple
     model = _json_or_none(contents[MODEL_FILE])
     if not isinstance(model, dict) or model.get("format") != FORMAT or not isinstance(model.get("build"), dict):
         return report.fail("model_invalid", f"not a {FORMAT} model", MODEL_FILE)
-    try:
-        rendered = render_markdown(model).encode("utf-8")
-    except (KeyError, TypeError, AttributeError, ValueError):
-        return report.fail("model_invalid", "the model is missing fields the document needs", MODEL_FILE)
-    if rendered != contents[DOC_FILE]:
-        report.fail("document_mismatch", f"{DOC_FILE} is not what {MODEL_FILE} renders to", DOC_FILE)
 
     cited = _cited_paths(model)
     run_paths = _paths_under(model, "runs", RUNS_DIR)
@@ -734,12 +831,17 @@ def verify_dossier(root: Path | str, *, anchor_public_key: bytes, require_comple
             created_at=manifest["created_at"], commit=commit, public_key=anchor_public_key)
     except DossierError as exc:
         return report.fail("model_mismatch", f"the evidence cannot be read again: {exc}", MODEL_FILE)
-    for diff in _first_difference(model, expected):
-        report.fail("model_mismatch", diff, MODEL_FILE)
-    if expected["build"]["id"] != manifest["build_id"]:
-        report.fail("model_mismatch", "the manifest names another build", SIG_FILE)
-    if report.errors:
+    # Compared as bytes, not as parsed values: JSON equality would let true stand for 1 and a duplicate key
+    # hide its first value.
+    if model_json(expected) != contents[MODEL_FILE]:
+        diffs = _first_difference(model, expected) or [f"{MODEL_FILE} is not byte for byte what the evidence yields"]
+        for diff in diffs:
+            report.fail("model_mismatch", diff, MODEL_FILE)
         return report
+    if expected["build"]["id"] != manifest["build_id"]:
+        return report.fail("model_mismatch", "the manifest names another build", SIG_FILE)
+    if render_markdown(expected).encode("utf-8") != contents[DOC_FILE]:
+        return report.fail("document_mismatch", f"{DOC_FILE} is not what {MODEL_FILE} renders to", DOC_FILE)
 
     s = expected["summary"]
     report.stats.update({"project": expected["build"]["project"], "requirements": s["requirements"],

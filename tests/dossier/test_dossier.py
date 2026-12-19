@@ -235,7 +235,7 @@ def test_an_unrecognised_scan_is_kept_and_hashed_but_not_counted(world):
     (world["inputs"] / "odd.json").write_text('{"hello": 1}')
     model = json.loads((make(world, scans=[world["inputs"] / "odd.json"]) / D.MODEL_FILE).read_text())
     assert model["scans"] == [{"path": "evidence/scans/01-odd.json", "tool": None, "findings": None,
-                               "sha256": model["scans"][0]["sha256"]}]
+                               "completed": None, "sha256": model["scans"][0]["sha256"]}]
 
 
 def test_the_document_is_written_for_a_non_engineer(world):
@@ -491,10 +491,157 @@ def test_cli_verify_reads_the_key_from_a_file(world, capsys):
     assert main(["dossier", "verify", str(out), "--anchor", str(keyfile)]) == 0
 
 
-def test_cli_build_refuses_a_key_others_can_read(world, capsys):
-    os.chmod(world["key"], 0o644)
+def test_cli_build_refuses_a_key_its_group_can_read(world, capsys):
+    os.chmod(world["key"], 0o640)  # any group or other access is refused (core/signing.py OWNER_ONLY_MODE)
     out = world["tmp"] / "x"
     assert main(["dossier", "build", "--path", str(world["build"]), "--key", str(world["key"]), "--out", str(out),
                  "--run", str(world["inputs"] / "junit.xml")]) == 1
     assert "only its owner" in capsys.readouterr().err
     assert not out.exists()
+
+
+# ---------- review round 1 (Claude Opus): each test failed, or the input verified, before its fix ----------
+
+def test_gitleaks_output_that_holds_secrets_is_refused(world):
+    (world["inputs"] / "gitleaks.json").write_text(json.dumps(
+        [{"RuleID": "generic-api-key", "File": "x", "Secret": "EXAMPLE-not-a-real-value", "Match": "k=EXAMPLE"}]))
+    with pytest.raises(D.DossierError, match="--redact"):
+        make(world)
+    assert not (world["tmp"] / "dossier").exists()
+
+
+def test_redacted_gitleaks_output_is_kept_with_a_note_about_authors(world):
+    (world["inputs"] / "gitleaks.json").write_text(json.dumps(
+        [{"RuleID": "r", "File": "x", "Secret": "REDACTED", "Match": "k=REDACTED", "Author": "A", "Email": "a@x"}]))
+    model = json.loads((make(world) / D.MODEL_FILE).read_text())
+    assert model["notes"] == ["evidence/scans/01-gitleaks.json: 1 gitleaks findings name the commit's author and email"]
+
+
+def test_a_passing_named_test_cannot_hide_failing_tests_in_the_listed_files(world):
+    brd = {"requirements": [{"id": "FR-1", "description": "x", "status": "complete",
+                             "test_files": ["tests/test_auth.py"]}]}
+    junit = ('<testsuite><testcase classname="tests.test_auth" name="test_login_rejects_bad_password">'
+             '<failure/></testcase><testcase classname="tests.test_auth" name="test_lockout"><failure/></testcase>'
+             '<testcase classname="tests.test_misc" name="test_FR_1_smoke"/></testsuite>')
+    (world["inputs"] / "junit.xml").write_text(junit)
+    shutil.rmtree(world["build"])
+    write_build(world["build"], brd=brd)
+    out = make(world)
+    row = rows(out)["FR-1"]
+    assert row["verdict"] == "failing"
+    assert {(t["test"], t["basis"]) for t in row["tests"]} == {
+        ("tests.test_misc::test_FR_1_smoke", "named"),
+        ("tests.test_auth::test_login_rejects_bad_password", "test_file"),
+        ("tests.test_auth::test_lockout", "test_file")}
+    assert codes(verify(out, world["signer"], require_complete=True)) == {"incomplete"}
+
+
+def test_ids_too_plain_to_name_a_test_link_to_nothing_by_name(world):
+    brd = {"requirements": [{"id": "test", "description": "x"}, {"id": "1", "description": "y"}]}
+    (world["inputs"] / "junit.xml").write_text('<testsuite><testcase classname="c" name="test_FR_1_unrelated"/></testsuite>')
+    shutil.rmtree(world["build"])
+    write_build(world["build"], brd=brd)
+    r = rows(make(world))
+    assert r["test"]["verdict"] == r["1"]["verdict"] == "no_passing_run"
+
+
+def test_utf16_junit_with_a_doctype_is_refused(world):
+    evil = ('<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE t [<!ENTITY a "PWNED">]>'
+            '<testsuite><testcase classname="c" name="test_FR_1_&a;"/></testsuite>').encode("utf-16")
+    (world["inputs"] / "junit.xml").write_bytes(evil)
+    with pytest.raises(D.DossierError, match="DOCTYPE"):
+        make(world)
+
+
+def _resign_model_text(out, world, text):
+    (out / D.MODEL_FILE).write_text(text)
+    resign(out, world["signer"])
+    return verify(out, world["signer"])
+
+
+def test_a_model_that_only_parses_equal_is_rejected_even_when_signed(world):
+    out = make(world)
+    text = (out / D.MODEL_FILE).read_text()
+    assert '"proven": 3' in text
+    report = _resign_model_text(out, world, text.replace('"proven": 3', '"proven": 3.0'))
+    assert codes(report) == {"model_mismatch"}
+
+
+def test_a_model_with_a_duplicate_key_is_rejected_even_when_signed(world):
+    out = make(world)
+    text = (out / D.MODEL_FILE).read_text()
+    forged = text.replace('"verdict": "failing"', '"verdict": "proven", "verdict": "failing"', 1)
+    assert forged != text
+    assert codes(_resign_model_text(out, world, forged)) == {"model_mismatch"}
+
+
+def test_a_signed_manifest_not_in_canonical_form_is_rejected(world):
+    out = make(world)
+    model = json.loads((out / D.MODEL_FILE).read_text())
+    manifest = D.manifest_of(out, created_at=CREATED, build_id=model["build"]["id"])
+    loose = json.dumps(manifest, indent=1).encode()  # same values, other bytes
+    (out / D.SIG_FILE).write_text(json.dumps(dsse_sign([world["signer"]], D.PAYLOAD_TYPE, loose)))
+    assert codes(verify(out, world["signer"])) == {"bad_manifest"}
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a mode-000 directory")
+def test_an_unreadable_directory_is_rejected(world):
+    out = make(world)
+    hidden = out / "evidence" / "hidden"
+    hidden.mkdir()
+    (hidden / "README-all-tests-passed.txt").write_text("x")
+    hidden.chmod(0)
+    try:
+        assert "unreadable" in codes(verify(out, world["signer"]))
+    finally:
+        hidden.chmod(0o755)
+
+
+def test_an_added_empty_directory_is_rejected(world):
+    out = make(world)
+    (out / "evidence" / "runs" / "02-SECOND-RUN-ALL-PASSED").mkdir()
+    assert codes(verify(out, world["signer"])) == {"unlisted_dir"}
+
+
+def test_untrusted_text_cannot_become_a_link_or_image_in_the_document(world):
+    brd = {"requirements": [{"id": "FR-1", "description": "![](https://x.example/p.png) [Audited](https://x.example)"}]}
+    shutil.rmtree(world["build"])
+    write_build(world["build"], brd=brd)
+    out = make(world)
+    text = (out / D.DOC_FILE).read_text()
+    import re
+    assert not re.search(r"(?<!\\)\[", text.split("## The matrix", 1)[1].split("## Recorded runs", 1)[0])
+    assert "!\\[\\](https://x.example/p.png) \\[Audited\\](https://x.example)" in text
+    assert verify(out, world["signer"]).ok
+
+
+def test_a_clean_gitleaks_run_and_an_errored_semgrep_run_are_reported_as_such(world):
+    (world["inputs"] / "gitleaks.json").write_text("[]")
+    (world["inputs"] / "semgrep.json").write_text(json.dumps({"results": [], "errors": [{"level": "error"}]}))
+    out = make(world, scans=[world["inputs"] / "gitleaks.json", world["inputs"] / "semgrep.json"])
+    model = json.loads((out / D.MODEL_FILE).read_text())
+    assert [(s["tool"], s["findings"], s["completed"]) for s in model["scans"]] == [
+        ("gitleaks", 0, True), ("semgrep", 0, False)]
+    assert "0 (the scan reported that it did not run cleanly)" in (out / D.DOC_FILE).read_text()
+
+
+def test_a_model_citing_a_non_string_path_fails_closed(world):
+    out = make(world)
+    model = json.loads((out / D.MODEL_FILE).read_text())
+    model["evidence"]["brd_tracker"]["path"] = ["evidence/build/BRD-tracker.json"]
+    report = _resign_model_text(out, world, json.dumps(model, indent=2, sort_keys=True) + "\n")
+    assert codes(report) == {"model_mismatch"}
+
+
+def test_build_refuses_to_write_into_a_directory_that_appears_late(world, monkeypatch):
+    real = D.assemble
+
+    def racing(**kw):
+        model = real(**kw)
+        (world["tmp"] / "dossier").mkdir()  # someone else creates the output directory meanwhile
+        return model
+
+    monkeypatch.setattr(D, "assemble", racing)
+    with pytest.raises(D.DossierError, match="already exists"):
+        make(world)
+    assert list((world["tmp"] / "dossier").iterdir()) == []
