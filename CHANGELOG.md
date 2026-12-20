@@ -5,6 +5,11 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 
 ## Unreleased
 
+## 0.2.0 — 2026-12-20 `GET /health` in health/v1 shape, and `bpc dossier`
+
+A minor release: it adds a public endpoint and a `bpc` command and changes nothing that exists.
+`/healthz` and `/readyz` answer as before.
+
 ### Added
 
 - **`bpc dossier`: a signed proof dossier per build, and its offline verifier** (`src/bpc/dossier.py`,
@@ -27,6 +32,15 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
   one, from in-process state only: the TSA is never called by the route. Public like `/healthz`,
   `Cache-Control: no-store`, HTTP 503 only when down; no detail names a project, path or URL. `/healthz`
   and `/readyz` are unchanged. Conformance tests in `tests/server/test_health_v1.py`.
+
+### Changes
+
+- **Docs and media**: `media/` holds the system-overview set (a slide deck, a briefing document and
+  an explainer video, generated from the README) (#37), and `docs/media/infographic.png` is
+  regenerated in the suite's shared layout (#36).
+- **CI fast path for docs-only pull requests** (`.github/workflows/compliance.yml`, #38): a `changes`
+  job skips the build and test jobs when every changed file is docs or media; their required checks
+  count as passed. Pushes and other pull requests run in full.
 
 ## 0.1.1 — 2026-12-13 `bp-audit`, the per-build audit timeline
 
