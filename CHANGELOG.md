@@ -11,10 +11,12 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
   record is one run of a declared check command or of a guard hook, in conductor-kernel's
   `bulletproof.recorded-run.v1` format (program plan row W4-9): the command, its exit code, the SHA-256
   of its output and the code it ran on. The record and its output (named by the record, beside it) are
-  copied under `evidence/checks/`; `build` refuses an output that does not have the recorded hash, a
-  record in another format, and an output name that is not a plain file name. The dossier shows a
+  copied under `evidence/checks/`; `build` refuses an output without the recorded hash and size, a
+  record in another format or with no valid check name, an output name that is not a plain file name, and a
+  hook record whose decision is not what its recorded output says. The dossier shows a
   "Recorded checks" table and a result line naming each refused check; a check counts as passed only when
-  the record says passed, the exit code is 0, it did not time out and no hook denied or blocked.
+  the record says passed, the exit code is 0, it did not time out, it did not change the code while it ran
+  and no hook denied or blocked.
   `verify` works the rows out again from the copied records (a doctored verdict fails even when
   re-signed), prints the counts, and with `--require-complete` also fails a dossier with a refused check.
   A dossier made without `--check` has no `checks` field and verifies as before: the 0.2.0 dossier of a

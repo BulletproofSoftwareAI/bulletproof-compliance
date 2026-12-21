@@ -939,6 +939,12 @@ def test_size_name_and_code_change_rules(world):
     rec.write_text(json.dumps(data))
     with pytest.raises(D.DossierError, match="names no check"):
         make(world, checks=[rec])
+    rec = write_check(world["inputs"] / "runs5", "test")
+    data = json.loads(rec.read_text())
+    del data["code_changed_during_run"]
+    rec.write_text(json.dumps(data))
+    with pytest.raises(D.DossierError, match="not a recorded value"):
+        make(world, checks=[rec])
     rec = write_check(world["inputs"] / "runs3", "test", code_changed_during_run=True)
     out = make(world, checks=[rec], out_name="d-changed")
     assert json.loads((out / D.MODEL_FILE).read_text())["checks"][0]["verdict"] == "refused"
@@ -961,6 +967,34 @@ def test_a_truncated_recorder_output_is_accepted(world):
     rec = write_check(world["inputs"] / "runs", "test", output=big)
     out = make(world, checks=[rec])
     assert verify(out, world["signer"]).ok
+
+
+def test_malformed_outputs_are_clean_refusals(world):
+    rec = write_check(world["inputs"] / "runs", "test")
+    data = json.loads(rec.read_text())
+    (rec.parent / "dir.out").mkdir()
+    data["output_file"] = "dir.out"
+    rec.write_text(json.dumps(data))
+    with pytest.raises(D.DossierError, match="not a regular file"):
+        make(world, checks=[rec])
+    deep = b"[" * 100000 + b"]" * 100000
+    rec = write_check(world["inputs"] / "runs2", "guard", kind="hook", decision=None, output=deep)
+    out = make(world, checks=[rec])
+    assert verify(out, world["signer"]).ok
+    rec = write_check(world["inputs"] / "runs3", "test")
+    data = json.loads(rec.read_text())
+    data["output_bytes"] = True
+    rec.write_text(json.dumps(data))
+    with pytest.raises(D.DossierError, match="SHA-256 and size"):
+        make(world, checks=[rec], out_name="d-bool")
+
+
+def test_a_cut_refusal_is_still_a_refusal(world):
+    cut = b'{"decision": "block", "reason": "' + b"x" * 100 + b"\n[record-run: output truncated at 64 MiB]\n"
+    rec = write_check(world["inputs"] / "runs", "guard", kind="hook", decision="block", verdict="refused",
+                      output=cut)
+    out = make(world, checks=[rec])
+    assert json.loads((out / D.MODEL_FILE).read_text())["checks"][0]["verdict"] == "refused"
 
 
 def test_the_cli_takes_check_and_reports_it(world, capsys):
