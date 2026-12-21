@@ -69,6 +69,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import sys
@@ -469,17 +470,18 @@ def check_entry(path: str, raw: bytes, output_path: str, output_raw: bytes) -> d
             or size != len(output_raw):
         raise DossierError(f"{path}: its output {output_path} does not have the SHA-256 and size the record gives")
     decision = rec.get("hook_decision")
+    truncated = output_raw.endswith(b"[record-run: output truncated at 64 MiB]\n")
     if kind == "hook":
         if "hook_decision" not in rec or decision not in (None, "deny", "block"):
             raise DossierError(f"{path}: a hook record without a hook_decision of null, deny or block")
-        truncated = output_raw.endswith(b"[record-run: output truncated at 64 MiB]\n")
         # a refusal whose output was cut is still a refusal; a cut output never makes a pass
         if decision != _hook_decision_of(output_raw, exit_code) and not (truncated and decision is not None):
             raise DossierError(f"{path}: the record's hook_decision is not what the hook's recorded output says")
     elif decision is not None:
         raise DossierError(f"{path}: a command record with a hook_decision")
     passed = rec.get("verdict") == "passed" and exit_code == 0 and timed_out is False and decision is None \
-        and rec.get("code_changed_during_run") is False
+        and rec.get("code_changed_during_run") is False and not (kind == "hook" and truncated)
+    # a hook whose output was cut cannot show it allowed: its decision is unknown, so it is not a pass
     code = rec.get("code") if isinstance(rec.get("code"), dict) else {}
     return {
         "path": path,
@@ -489,7 +491,7 @@ def check_entry(path: str, raw: bytes, output_path: str, output_raw: bytes) -> d
         "check": name,
         "kind": kind,
         "declared": rec.get("declared") is True,
-        "command": _text(" ".join(argv), 200),
+        "command": _text(shlex.join(argv), 200),
         "exit_code": exit_code,
         "timed_out": timed_out,
         "hook_decision": _text(decision, 20),
@@ -812,16 +814,17 @@ def build_dossier(build_dir: Path | str, out: Path | str, signer: Signer, *, run
     attach_files = collect(list(attachments), ATTACH_DIR, "attachment")
     check_files = []
     for n, p in enumerate(checks, 1):
-        raw = _read_input(Path(p), "recorded check")
+        real = Path(os.path.realpath(p))  # resolved once: the record and its output are read from one folder
+        raw = _read_input(real, "recorded check")
         rec = _json_or_none(raw)
         name = rec.get("output_file") if isinstance(rec, dict) else None
         if not (isinstance(name, str) and _OUTPUT_NAME_RE.fullmatch(name)) or name == Path(p).name:
             raise DossierError(f"recorded check {p}: output_file must name a file beside the record")
         rel = f"{CHECKS_DIR}/{n:02d}-{_safe_name(Path(p).name)}"
         out_rel = f"{CHECKS_DIR}/{n:02d}-{_safe_name(name)}"
-        if out_rel == rel:
+        if out_rel.casefold() == rel.casefold():  # one file on a case-insensitive file system
             raise DossierError(f"recorded check {p}: its record and its output would have the same name")
-        output_raw = _read_input(Path(p).parent / name, "recorded check output", MAX_CHECK_OUTPUT_BYTES)
+        output_raw = _read_input(real.parent / name, "recorded check output", MAX_CHECK_OUTPUT_BYTES)
         check_files.append((rel, raw, out_rel, output_raw))
         if sum(len(r) + len(o) for _, r, _, o in check_files) > MAX_TOTAL_BYTES:  # before reading any more
             raise DossierError(f"the evidence is over {MAX_TOTAL_BYTES // 1024 // 1024} MiB")
@@ -957,7 +960,7 @@ def _check_paths(model: dict[str, Any]) -> list[tuple[str, str]] | None:
         p, op = (i.get("path"), i.get("output_path")) if isinstance(i, dict) else (None, None)
         prefix = f"{CHECKS_DIR}/{n:02d}-"
         if not (isinstance(p, str) and isinstance(op, str) and p.startswith(prefix) and op.startswith(prefix)
-                and p != op):
+                and p != op and all(x[len(prefix):] and "/" not in x[len(prefix):] for x in (p, op))):
             return None
         out.append((p, op))
     return out

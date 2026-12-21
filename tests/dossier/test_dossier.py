@@ -997,6 +997,33 @@ def test_a_cut_refusal_is_still_a_refusal(world):
     assert json.loads((out / D.MODEL_FILE).read_text())["checks"][0]["verdict"] == "refused"
 
 
+def test_a_cut_hook_output_is_never_a_pass(world):
+    cut = b'{"decision": "block", "reason": "' + b"x" * 100 + b"\n[record-run: output truncated at 64 MiB]\n"
+    rec = write_check(world["inputs"] / "runs", "guard", kind="hook", decision=None, verdict="passed", output=cut)
+    out = make(world, checks=[rec])
+    assert json.loads((out / D.MODEL_FILE).read_text())["checks"][0]["verdict"] == "refused"
+    assert verify(out, world["signer"]).ok
+
+
+def test_record_and_output_names_that_differ_only_in_case_are_refused(world):
+    runs = world["inputs"] / "runs"
+    rec = write_check(runs, "Gate+")
+    data = json.loads(rec.read_text())
+    data["output_file"] = "gate_.json"
+    (runs / "gate_.json").write_bytes((runs / "Gate+.out").read_bytes())
+    rec.write_text(json.dumps(data))
+    with pytest.raises(D.DossierError, match="same name"):
+        make(world, checks=[rec])
+
+
+def test_a_check_row_pointing_into_a_subfolder_does_not_verify(world):
+    out = make(world, checks=[write_check(world["inputs"] / "runs", "test")])
+    (out / "evidence/checks/01-sub").mkdir()
+    (out / "evidence/checks/01-test.json").rename(out / "evidence/checks/01-sub/test.json")
+    text = (out / D.MODEL_FILE).read_text().replace("evidence/checks/01-test.json", "evidence/checks/01-sub/test.json")
+    assert not _resign_model_text(out, world, text).ok
+
+
 def test_the_cli_takes_check_and_reports_it(world, capsys):
     rec = write_check(world["inputs"] / "runs", "test", exit_code=1, verdict="refused")
     out = world["tmp"] / "cli-dossier"
