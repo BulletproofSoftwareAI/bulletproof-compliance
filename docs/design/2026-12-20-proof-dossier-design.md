@@ -1,6 +1,6 @@
 # Proof dossier per build (`bpc dossier`): design
 
-Status: shipped in bulletproof-compliance 0.2.0 (`src/bpc/dossier.py`, added in #39 at `0c10266`, released as `v0.2.0` at `160922f`). This document records the design as built, the done check and its evidence, and what is still open.
+Status: shipped in bulletproof-compliance 0.2.0 (`src/bpc/dossier.py`, added in #39 at `0c10266`, released as `v0.2.0` at `160922f`). Recorded checks (`--check`, section 4) were added after 0.2.0 for the W7-8 demo. This document records the design as built, the done check and its evidence, and what is still open.
 
 Goal: one signed document per build that someone who is not an engineer can read, joining requirement → test → passing run → scan → sign-off, and an offline verifier that accepts it as built and rejects it after any change to a signed file (a `.DS_Store` a file browser adds is reported and ignored, section 5).
 
@@ -13,7 +13,7 @@ The generator and the verifier live in bulletproof-compliance as `bpc dossier`. 
 ```
 bpc dossier keygen KEYFILE
 bpc dossier build  [--path DIR] --key KEYFILE --out DOSSIER --run JUNIT.xml [--run JUNIT.xml]...
-                   [--scan FILE]... [--attach FILE]... [--commit SHA] [--build ID]
+                   [--check RECORD.json]... [--scan FILE]... [--attach FILE]... [--commit SHA] [--build ID]
 bpc dossier verify DOSSIER --anchor PUBLIC_KEY [--require-complete] [--json]
 ```
 
@@ -30,6 +30,7 @@ dossier.sig.json                 DSSE envelope, Ed25519, payload type applicatio
 evidence/build/conductor-state.json
 evidence/build/BRD-tracker.json
 evidence/runs/NN-<name>          recorded test runs (JUnit XML)
+evidence/checks/NN-<name>        recorded check runs (bulletproof.recorded-run.v1) and, beside each, its output
 evidence/scans/NN-<name>         scan output (gitleaks JSON, semgrep JSON, trivy JSON and SARIF 2.1 are counted; others are kept, not counted; an empty gitleaks report is recognised only when its file name contains "gitleaks")
 evidence/attachments/NN-<name>   anything else the build cites (threat model, review reports)
 ```
@@ -42,6 +43,7 @@ The signed payload is a manifest of every other file with its SHA-256 and size, 
 - **Test → run.** Each link carries the test's outcome in one recorded run. A test seen twice in one JUnit file keeps its worst outcome; across runs each run's outcome is kept as its own link, and a failure in any of them makes the row failing.
 - **Verdict.** `proven`: at least one linked test passed, none failed or errored, and every listed test file had a test that ran. `failing`: a linked test failed or errored. `no_passing_run`: anything else. The document says "Proven", "Failing" or "No passing test".
 - **Scan.** Scans cover the whole build, not single rows. Each records its tool, its finding count and a completed flag (all three empty for a format the dossier does not count). The flag is false only when the scan itself says it did not run cleanly (semgrep errors, a SARIF invocation marked unsuccessful); native gitleaks JSON and trivy JSON reports are always marked completed.
+- **Recorded checks.** A `--check` record is one run of a declared check command or a guard hook, written by conductor-kernel's `scripts/record-run.py` (W4-9, format `bulletproof.recorded-run.v1`): the command, its exit code, the SHA-256 of its output and the code fingerprint. `build` copies the record and the output file it names (a plain file name beside it) and refuses an output without the recorded hash. A check's verdict is `passed` only when the record says passed, the exit code is 0, it did not time out and no hook denied or blocked; otherwise `refused`. The document gets a "Recorded checks" table and a result line naming each refused check. A dossier built without `--check` has no `checks` field, so dossiers made by 0.2.0 verify unchanged.
 - **Sign-off.** The gate verdicts the build recorded in `conductor-state.json`, and the release-candidate status with the first 20 things it was missing. These too cover the whole build. The document always says that no person's sign-off is recorded, because no input carries one yet (section 7).
 
 ## 5. What `verify` checks, in order
@@ -52,7 +54,7 @@ The signed payload is a manifest of every other file with its SHA-256 and size, 
 3. The folder holds exactly the listed files, byte for byte, with no symbolic links or special files (`missing_file`, `hash_mismatch`, `unlisted_file`, `unlisted_dir`, `symlink`, `not_regular`, `unreadable`). A `.DS_Store` written by a file browser is reported as an `ignored_file` warning, never signed and never fails the check.
 4. `dossier.json` is a model in this format (`model_invalid`); it cites every evidence file and only files in the folder; and it is byte for byte what the evidence in the folder yields when the matrix is worked out again, for the build the manifest names (`model_mismatch`).
 5. `dossier.md` is exactly what that model renders to (`document_mismatch`).
-6. With `--require-complete`, every row of the matrix is `proven` (`incomplete`). Tracker entries with no id are not rows (section 4), so this flag does not catch them; the dossier's notes do.
+6. With `--require-complete`, every row of the matrix is `proven` and no recorded check was refused (`incomplete`). Tracker entries with no id are not rows (section 4), so this flag does not catch them; the dossier's notes do.
 
 Checks 4 and 5 mean that a dossier whose claims do not follow from its own evidence fails even when it has been re-signed with the right key: a forged verdict, a reordered row, a dropped citation or a document that says something other than its model.
 
@@ -105,7 +107,7 @@ Result: met. The second half of the plan's done line, "every requirement row lin
 ## 7. Open
 
 - **Dashboard rendering.** W7-7's other half: the bulletproofsoftware dashboard's current-project view renders the dossier. Not built. The dashboard would read `dossier.json` after `bpc dossier verify --json` passes, never before.
-- **Inputs from rows still open.** On 2026-12-13 (ledger F0) W2-8 (per-PR evidence bundles), W4-9 (recorded check runs), W4-12 (threat model) and W4-13 (human decisions) were open. The dossier joins what exists today: the tracker, JUnit runs, scans, recorded gate verdicts, and attachments for a threat model or review reports. As each row lands, it becomes another input: W4-9's recorded runs (exit code and output hash) next to the JUnit runs, W4-13's human decisions as sign-off rows signed by the person, W4-12's threat model as a required attachment, W2-8's bundles cited per pull request.
+- **Inputs from rows still open.** On 2026-12-13 (ledger F0) W2-8 (per-PR evidence bundles), W4-9 (recorded check runs), W4-12 (threat model) and W4-13 (human decisions) were open. The dossier joins what exists today: the tracker, JUnit runs, scans, recorded gate verdicts, and attachments for a threat model or review reports. As each row lands, it becomes another input. W4-9's recorded runs are now an input (`--check`, section 4); still to come: W4-13's human decisions as sign-off rows signed by the person, W4-12's threat model as a required attachment, W2-8's bundles cited per pull request.
 - **Key distribution.** The reader pins the public key out of band. There is no key-transparency log or certificate chain for dossier keys yet; keyless signing (Sigstore) would be the conventional next step if dossiers are published.
 - **gitleaks field check.** The refusal of unredacted gitleaks output (section 2) looks at known fields only. Tightening the `Match` and SARIF snippet rule (refuse a field with any text outside `REDACTED` markers) is a follow-up in code.
-- **W7-8 (ledger F7).** The planted-flaw demo needs this dossier to record each refusal and the clean run, and needs W4-9, W2-7 and W2-13 to refuse the plants.
+- **W7-8 (ledger F7).** The planted-flaw demo (bulletproof-marketplace `demo/planted-flaw/`) records each refusal and the clean run through `--check`.

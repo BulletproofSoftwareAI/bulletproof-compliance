@@ -5,6 +5,21 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 
 ## Unreleased
 
+### Added
+
+- **Recorded checks in the proof dossier** (`bpc dossier build --check RECORD.json`, repeatable). A
+  record is one run of a declared check command or of a guard hook, in conductor-kernel's
+  `bulletproof.recorded-run.v1` format (program plan row W4-9): the command, its exit code, the SHA-256
+  of its output and the code it ran on. The record and its output (named by the record, beside it) are
+  copied under `evidence/checks/`; `build` refuses an output that does not have the recorded hash, a
+  record in another format, and an output name that is not a plain file name. The dossier shows a
+  "Recorded checks" table and a result line naming each refused check; a check counts as passed only when
+  the record says passed, the exit code is 0, it did not time out and no hook denied or blocked.
+  `verify` works the rows out again from the copied records (a doctored verdict fails even when
+  re-signed), prints the counts, and with `--require-complete` also fails a dossier with a refused check.
+  A dossier made without `--check` has no `checks` field and verifies as before: the 0.2.0 dossier of a
+  real build verifies unchanged. Used by the W7-8 planted-flaw demo to record each refusal.
+
 ## 0.2.0 — 2026-12-20 `GET /health` in health/v1 shape, and `bpc dossier`
 
 A minor release: it adds a public endpoint and a `bpc` command and changes nothing that exists.
