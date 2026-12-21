@@ -787,3 +787,249 @@ def test_a_listable_but_unsearchable_directory_fails_with_valid_json(world, caps
         assert "unreadable" in {e["code"] for e in report["errors"]}
     finally:
         odd.chmod(0o755)
+
+
+# ---------- recorded checks (bulletproof.recorded-run.v1, W4-9) ----------
+
+def write_check(folder: Path, name: str, *, exit_code=0, verdict="passed", kind="command", decision=None,
+                output=b"3 passed\n", record_sha=None, declared=True, **extra) -> Path:
+    """A record as conductor-kernel's scripts/record-run.py writes it, with its output beside it."""
+    import hashlib
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{name}.out").write_bytes(output)
+    rec = {"format": "bulletproof.recorded-run.v1", "check": name, "argv": ["python3", "-m", "pytest", "-q"],
+           "kind": kind, "started_at": "2026-12-20T10:00:00.000000Z", "finished_at": "2026-12-20T10:00:02.000000Z",
+           "duration_s": 2.0, "exit_code": exit_code, "timed_out": False, "verdict": verdict,
+           "output_file": f"{name}.out", "output_sha256": record_sha or hashlib.sha256(output).hexdigest(),
+           "output_bytes": len(output), "code": {"commit": "7897df7", "fingerprint": "sha256:" + "a" * 64},
+           "code_changed_during_run": False, "recorder": "bulletproof-conductor-kernel scripts/record-run.py",
+           "declared": declared and kind == "command", "timeout_s": 1800, **extra}
+    if kind == "hook":
+        rec["hook_decision"] = decision
+    path = folder / f"{name}.json"
+    path.write_text(json.dumps(rec))
+    return path
+
+
+def test_recorded_checks_are_cited_and_verify(world):
+    runs = world["inputs"] / "runs"
+    test = write_check(runs, "test")
+    guard = write_check(runs, "credential-guard", kind="hook", decision="deny", verdict="refused",
+                        output=b'{"hookSpecificOutput": {"permissionDecision": "deny"}}\n')
+    out = make(world, checks=[test, guard])
+    assert verify(out, world["signer"]).ok
+    model = json.loads((out / D.MODEL_FILE).read_text())
+    assert [(c["check"], c["verdict"], c["kind"]) for c in model["checks"]] == [
+        ("test", "passed", "command"), ("credential-guard", "refused", "hook")]
+    assert (out / "evidence/checks/01-test.json").is_file() and (out / "evidence/checks/02-credential-guard.out").is_file()
+    doc = (out / D.DOC_FILE).read_text()
+    assert "**Recorded checks: 1 passed, 1 refused (credential-guard).**" in doc
+    assert "## Recorded checks" in doc and "| credential-guard |" in doc and "hook decision deny" in doc
+
+
+def test_a_dossier_without_checks_has_no_checks_field(world):
+    out = make(world)
+    model = json.loads((out / D.MODEL_FILE).read_text())
+    assert "checks" not in model
+    assert "Recorded checks" not in (out / D.DOC_FILE).read_text()
+
+
+def test_a_failing_exit_code_is_refused_whatever_the_record_says(world):
+    rec = write_check(world["inputs"] / "runs", "test", exit_code=1, verdict="passed")
+    out = make(world, checks=[rec])
+    assert json.loads((out / D.MODEL_FILE).read_text())["checks"][0]["verdict"] == "refused"
+
+
+def test_build_refuses_a_check_whose_output_does_not_match(world):
+    rec = write_check(world["inputs"] / "runs", "test", record_sha="0" * 64)
+    with pytest.raises(D.DossierError, match="does not have the SHA-256"):
+        make(world, checks=[rec])
+
+
+def test_build_refuses_a_check_that_is_not_a_record(world):
+    bad = world["inputs"] / "bad.json"
+    bad.write_text('{"format": "something-else", "output_file": "x.out"}')
+    (world["inputs"] / "x.out").write_text("x")
+    with pytest.raises(D.DossierError, match="not a bulletproof.recorded-run.v1 record"):
+        make(world, checks=[bad])
+
+
+def test_build_refuses_an_output_path_outside_the_record_folder(world):
+    rec = write_check(world["inputs"] / "runs", "test")
+    data = json.loads(rec.read_text())
+    data["output_file"] = "../junit.xml"
+    rec.write_text(json.dumps(data))
+    with pytest.raises(D.DossierError, match="output_file must name a file beside the record"):
+        make(world, checks=[rec])
+
+
+def test_an_altered_check_output_is_rejected(world):
+    rec = write_check(world["inputs"] / "runs", "test")
+    out = make(world, checks=[rec])
+    (out / "evidence/checks/01-test.out").write_text("0 passed\n")
+    assert "hash_mismatch" in codes(verify(out, world["signer"]))
+
+
+def test_a_doctored_check_verdict_is_rejected_even_when_signed(world):
+    rec = write_check(world["inputs"] / "runs", "test", exit_code=1, verdict="refused")
+    out = make(world, checks=[rec])
+    model = json.loads((out / D.MODEL_FILE).read_text())
+    model["checks"][0]["verdict"] = "passed"
+    (out / D.MODEL_FILE).write_bytes(D.model_json(model))
+    (out / D.DOC_FILE).write_text(D.render_markdown(model))
+    resign(out, world["signer"])
+    assert "model_mismatch" in codes(verify(out, world["signer"]))
+
+
+def test_a_check_output_swapped_and_resigned_is_rejected(world):
+    rec = write_check(world["inputs"] / "runs", "test")
+    out = make(world, checks=[rec])
+    (out / "evidence/checks/01-test.out").write_text("tampered\n")
+    resign(out, world["signer"])
+    assert "model_mismatch" in codes(verify(out, world["signer"]))
+
+
+def test_require_complete_fails_a_refused_check(world):
+    passing = write_check(world["inputs"] / "runs", "test")
+    refused = write_check(world["inputs"] / "runs2", "suppression-guard", exit_code=1, verdict="refused")
+    good_brd = {"requirements": [{"id": "FR-1", "description": "x", "status": "complete", "test_files": []}]}
+    world["build"] = write_build(world["tmp"] / "build2", brd=good_brd)
+    out = make(world, checks=[passing, refused], out_name="d2")
+    report = verify(out, world["signer"], require_complete=True)
+    assert codes(report) == {"incomplete"}
+    assert [e.path for e in report.errors] == ["evidence/checks/02-suppression-guard.json"]
+    out = make(world, checks=[passing], out_name="d3")
+    assert verify(out, world["signer"], require_complete=True).ok
+
+
+def test_a_hook_record_must_agree_with_its_output(world):
+    deny = b'{"hookSpecificOutput": {"permissionDecision": "deny"}}\n'
+    rec = write_check(world["inputs"] / "runs", "guard", kind="hook", decision=None, verdict="passed", output=deny)
+    with pytest.raises(D.DossierError, match="not what the hook's recorded output says"):
+        make(world, checks=[rec])
+    rec = write_check(world["inputs"] / "runs2", "guard", kind="hook", decision="allow", output=b"")
+    with pytest.raises(D.DossierError, match="hook_decision of null, deny or block"):
+        make(world, checks=[rec])
+
+
+def test_the_output_must_be_the_file_the_record_names(world):
+    rec = write_check(world["inputs"] / "runs", "test")
+    out = make(world, checks=[rec])
+    model = json.loads((out / D.MODEL_FILE).read_text())
+    old = out / model["checks"][0]["output_path"]
+    new_rel = "evidence/checks/01-other.out"
+    old.rename(out / new_rel)
+    model["checks"][0]["output_path"] = new_rel
+    (out / D.MODEL_FILE).write_bytes(D.model_json(model))
+    (out / D.DOC_FILE).write_text(D.render_markdown(model))
+    resign(out, world["signer"])
+    assert "model_mismatch" in codes(verify(out, world["signer"]))
+
+
+def test_size_name_and_code_change_rules(world):
+    rec = write_check(world["inputs"] / "runs", "test")
+    data = json.loads(rec.read_text())
+    data["output_bytes"] = 100
+    rec.write_text(json.dumps(data))
+    with pytest.raises(D.DossierError, match="SHA-256 and size"):
+        make(world, checks=[rec])
+    rec = write_check(world["inputs"] / "runs2", "test")
+    data = json.loads(rec.read_text())
+    del data["check"]
+    rec.write_text(json.dumps(data))
+    with pytest.raises(D.DossierError, match="names no check"):
+        make(world, checks=[rec])
+    rec = write_check(world["inputs"] / "runs5", "test")
+    data = json.loads(rec.read_text())
+    del data["code_changed_during_run"]
+    rec.write_text(json.dumps(data))
+    with pytest.raises(D.DossierError, match="not a recorded value"):
+        make(world, checks=[rec])
+    rec = write_check(world["inputs"] / "runs3", "test", code_changed_during_run=True)
+    out = make(world, checks=[rec], out_name="d-changed")
+    assert json.loads((out / D.MODEL_FILE).read_text())["checks"][0]["verdict"] == "refused"
+    rec = write_check(world["inputs"] / "runs4", "test", exit_code=None, verdict="refused")
+    out = make(world, checks=[rec], out_name="d-none")
+    assert "| not recorded |" in (out / D.DOC_FILE).read_text()
+
+
+def test_an_exec_command_is_not_called_declared(world):
+    declared = write_check(world["inputs"] / "runs", "test")
+    adhoc = write_check(world["inputs"] / "runs2", "suppression-guard", declared=False)
+    out = make(world, checks=[declared, adhoc])
+    doc = (out / D.DOC_FILE).read_text()
+    assert "| test | `python3 -m pytest -q` | declared command |" in doc
+    assert "| suppression-guard | `python3 -m pytest -q` | command |" in doc
+
+
+def test_a_truncated_recorder_output_is_accepted(world):
+    big = b"x" * (D.MAX_INPUT_BYTES) + b"\n[record-run: output truncated at 64 MiB]\n"
+    rec = write_check(world["inputs"] / "runs", "test", output=big)
+    out = make(world, checks=[rec])
+    assert verify(out, world["signer"]).ok
+
+
+def test_malformed_outputs_are_clean_refusals(world):
+    rec = write_check(world["inputs"] / "runs", "test")
+    data = json.loads(rec.read_text())
+    (rec.parent / "dir.out").mkdir()
+    data["output_file"] = "dir.out"
+    rec.write_text(json.dumps(data))
+    with pytest.raises(D.DossierError, match="not a regular file"):
+        make(world, checks=[rec])
+    deep = b"[" * 100000 + b"]" * 100000
+    rec = write_check(world["inputs"] / "runs2", "guard", kind="hook", decision=None, output=deep)
+    out = make(world, checks=[rec])
+    assert verify(out, world["signer"]).ok
+    rec = write_check(world["inputs"] / "runs3", "test")
+    data = json.loads(rec.read_text())
+    data["output_bytes"] = True
+    rec.write_text(json.dumps(data))
+    with pytest.raises(D.DossierError, match="SHA-256 and size"):
+        make(world, checks=[rec], out_name="d-bool")
+
+
+def test_a_cut_refusal_is_still_a_refusal(world):
+    cut = b'{"decision": "block", "reason": "' + b"x" * 100 + b"\n[record-run: output truncated at 64 MiB]\n"
+    rec = write_check(world["inputs"] / "runs", "guard", kind="hook", decision="block", verdict="refused",
+                      output=cut)
+    out = make(world, checks=[rec])
+    assert json.loads((out / D.MODEL_FILE).read_text())["checks"][0]["verdict"] == "refused"
+
+
+def test_a_cut_hook_output_is_never_a_pass(world):
+    cut = b'{"decision": "block", "reason": "' + b"x" * 100 + b"\n[record-run: output truncated at 64 MiB]\n"
+    rec = write_check(world["inputs"] / "runs", "guard", kind="hook", decision=None, verdict="passed", output=cut)
+    out = make(world, checks=[rec])
+    assert json.loads((out / D.MODEL_FILE).read_text())["checks"][0]["verdict"] == "refused"
+    assert verify(out, world["signer"]).ok
+
+
+def test_record_and_output_names_that_differ_only_in_case_are_refused(world):
+    runs = world["inputs"] / "runs"
+    rec = write_check(runs, "Gate+")
+    data = json.loads(rec.read_text())
+    data["output_file"] = "gate_.json"
+    (runs / "gate_.json").write_bytes((runs / "Gate+.out").read_bytes())
+    rec.write_text(json.dumps(data))
+    with pytest.raises(D.DossierError, match="same name"):
+        make(world, checks=[rec])
+
+
+def test_a_check_row_pointing_into_a_subfolder_does_not_verify(world):
+    out = make(world, checks=[write_check(world["inputs"] / "runs", "test")])
+    (out / "evidence/checks/01-sub").mkdir()
+    (out / "evidence/checks/01-test.json").rename(out / "evidence/checks/01-sub/test.json")
+    text = (out / D.MODEL_FILE).read_text().replace("evidence/checks/01-test.json", "evidence/checks/01-sub/test.json")
+    assert not _resign_model_text(out, world, text).ok
+
+
+def test_the_cli_takes_check_and_reports_it(world, capsys):
+    rec = write_check(world["inputs"] / "runs", "test", exit_code=1, verdict="refused")
+    out = world["tmp"] / "cli-dossier"
+    assert main(["dossier", "build", "--path", str(world["build"]), "--key", str(world["key"]), "--out", str(out),
+                 "--run", str(world["inputs"] / "junit.xml"), "--check", str(rec)]) == 0
+    assert "1 recorded checks, 1 refused" in capsys.readouterr().err
+    pub = b64url(world["signer"].public_key)
+    assert main(["dossier", "verify", str(out), "--anchor", pub]) == 0
+    assert "1 recorded checks, 1 refused" in capsys.readouterr().out

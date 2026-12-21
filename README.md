@@ -272,14 +272,19 @@ any file, a different key, a missing or added file, a link, reordered manifest e
 `dossier.md` that is not what `dossier.json` renders to, and a `dossier.json` whose rows do not
 follow from the evidence in the folder (it works the matrix out again from the tracker and the
 recorded runs), so a re-signed but doctored dossier fails too. `--require-complete` also fails
-unless every requirement is proven. Exit 0 verified, 1 failed, 2 usage error. A signature shows
+unless every requirement is proven and no recorded check was refused. Exit 0 verified, 1 failed, 2 usage error. A signature shows
 who made the dossier and that nothing changed since; it cannot show that the recorded run
 happened as recorded.
+
+`--check RECORD.json` cites a recorded run of a check or a guard hook (conductor-kernel's
+`scripts/record-run.py`, format `bulletproof.recorded-run.v1`) with its output, so a refusal is part of
+the signed evidence.
 
 ```bash
 bpc dossier keygen dossier-key.pem                     # prints the public key to give readers
 bpc dossier build --path <project> --key dossier-key.pem --out dossier/ \
-    --run junit.xml --scan gitleaks.json --scan semgrep.json --attach docs/threat-model.md
+    --run junit.xml --check .conductor/runs/test.json \
+    --scan gitleaks.json --scan semgrep.json --attach docs/threat-model.md
     # gitleaks.json from: gitleaks git --redact --report-format json --report-path gitleaks.json
 bpc dossier verify dossier/ --anchor <public-key>
 ```
