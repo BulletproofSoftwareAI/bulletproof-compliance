@@ -2,7 +2,7 @@
 
 Status: shipped in bulletproof-compliance 0.2.0 (`src/bpc/dossier.py`, added in #39 at `0c10266`, released as `v0.2.0` at `160922f`). This document records the design as built, the done check and its evidence, and what is still open.
 
-Goal: one signed document per build that someone who is not an engineer can read, joining requirement → test → passing run → scan → sign-off, and an offline verifier that accepts it as built and rejects it after any change.
+Goal: one signed document per build that someone who is not an engineer can read, joining requirement → test → passing run → scan → sign-off, and an offline verifier that accepts it as built and rejects it after any change to a signed file (a `.DS_Store` a file browser adds is reported and ignored, section 5).
 
 ## 1. Decision in one paragraph
 
@@ -12,13 +12,13 @@ The generator and the verifier live in bulletproof-compliance as `bpc dossier`. 
 
 ```
 bpc dossier keygen KEYFILE
-bpc dossier build  --path DIR --key KEYFILE --out DOSSIER --run JUNIT.xml [--run ...]
+bpc dossier build  [--path DIR] --key KEYFILE --out DOSSIER --run JUNIT.xml [--run ...]
                    [--scan FILE ...] [--attach FILE ...] [--commit SHA] [--build ID]
 bpc dossier verify DOSSIER --anchor PUBLIC_KEY [--require-complete] [--json]
 ```
 
-- `keygen` writes an Ed25519 private key with mode 0600 and prints the public key and key id. `build` refuses a key file that other users can read.
-- `build` reads `conductor-state.json` and `BRD-tracker.json` from `--path`, at least one JUnit XML run, any scans and attachments, and writes a new folder. It refuses an existing output folder, a tracker with no requirements, a run that is not JUnit, any XML with a DOCTYPE or ENTITY declaration, a symlinked input, and a commit that is not 7 to 64 hex characters.
+- `keygen` writes an Ed25519 private key with mode 0600 and prints the public key and key id. `build` refuses a key file that anyone but its owner can read or write.
+- `build` reads `conductor-state.json` and `BRD-tracker.json` from `--path` (default: the current directory), at least one JUnit XML run, any scans and attachments (each file with its own flag), and writes a new folder. `--build ID` insists the state file is that build. It refuses: an existing output folder; a missing tracker, or one with no requirements; a run that is not JUnit, or that is gitleaks' JUnit report; a JUnit run with a DOCTYPE or ENTITY declaration (checked before parsing, which shuts out XXE and entity expansion); gitleaks output, as a scan or an attachment, that holds the secrets it found (run gitleaks with `--redact`); a symlinked input; and a commit that is not 7 to 64 lower-case hex characters. When redacted gitleaks findings name commit authors, the dossier notes it.
 - `verify` needs only the folder and a public key the reader pinned from somewhere they trust, never from the folder. It makes no network call.
 
 ## 3. The folder
@@ -34,28 +34,29 @@ evidence/scans/NN-<name>         scan output (gitleaks, semgrep, trivy and SARIF
 evidence/attachments/NN-<name>   anything else the build cites (threat model, review reports)
 ```
 
-The signed payload is a manifest of every other file with its SHA-256 and size, sorted by path, encoded as RFC 8785 canonical JSON. Limits: 64 MiB per input, 512 MiB in all, 1000 files, 200 000 test cases.
+The signed payload is a manifest of every other file with its SHA-256 and size, sorted by path, encoded as RFC 8785 canonical JSON. Limits: `conductor-state.json` and `BRD-tracker.json` 5 MiB each (the shared conductor reader's cap); each run, scan or attachment 64 MiB; the evidence 512 MiB in all; 1000 files in the manifest; 200 000 test cases per JUnit file; the signature file 4 MiB.
 
 ## 4. How the matrix is worked out
 
-- **Requirement → test.** A requirement links to every test whose name carries its id in underscore form (`FR-2` → `test_FR_2_…`, the conductor's convention; `test_FR_2_1_…` belongs to FR-2.1), and to every test in the Python files the tracker lists for it.
-- **Test → run.** Each linked test carries its outcome in the recorded run. A test seen twice keeps its worst outcome.
+- **Requirement → test.** A requirement links to every test whose name carries its id in underscore form (`FR-2` → `test_FR_2_…`, the conductor's convention), and to every test in the Python files the tracker lists for it. A name that carries a longer tracker id extending this one (`test_FR_2_1_…` when FR-2.1 is in the tracker) belongs to that requirement only; without such an id it counts for FR-2.
+- **Test → run.** Each link carries the test's outcome in one recorded run. A test seen twice in one JUnit file keeps its worst outcome; across runs each run's outcome is kept as its own link, and a failure in any of them makes the row failing.
 - **Verdict.** `proven`: at least one linked test passed, none failed, and every listed test file had a test that ran. `failing`: a linked test failed or errored. `no_passing_run`: anything else. The document says "Proven", "Failing" or "No passing test".
-- **Scan.** Each scan records its tool, its finding count and whether it completed.
-- **Sign-off.** The gate verdicts the build recorded in `conductor-state.json`, and the release-candidate status with anything it was missing. The document says plainly when no person's sign-off is recorded.
+- **Scan.** Scans cover the whole build, not single rows. Each records its tool, its finding count and whether it completed (all three empty for a format the dossier does not count).
+- **Sign-off.** The gate verdicts the build recorded in `conductor-state.json`, and the release-candidate status with the first 20 things it was missing. These too cover the whole build. The document always says that no person's sign-off is recorded, because no input carries one yet (section 7).
 
 ## 5. What `verify` checks, in order
 
-1. The DSSE signature, by the pinned key only, with this payload type (`no_signature`, `bad_signature`).
-2. The manifest is well formed, its paths are safe and it is in canonical order (`bad_manifest`, `manifest_order`).
-3. The folder holds exactly the listed files, byte for byte, with no links or other file types (`missing_file`, `hash_mismatch`, `unlisted_file`, `unlisted_dir`, `symlink`, `not_regular`). A `.DS_Store` written by a file browser is reported and ignored, never signed.
-4. `dossier.md` is exactly what `dossier.json` renders to (`document_mismatch`).
-5. `dossier.json` is exactly what the evidence in the folder yields when the matrix is worked out again, and it cites every evidence file (`model_invalid`, `model_mismatch`).
+0. The path is a directory (`not_a_dossier`) holding `dossier.sig.json` (`no_signature`).
+1. The DSSE signature, by the pinned key only, with this payload type (`bad_signature`).
+2. The manifest is well formed, its paths are safe, it is in canonical JSON form (`bad_manifest`) and its entries are in sorted, unique order (`manifest_order`).
+3. The folder holds exactly the listed files, byte for byte, with no symbolic links or special files (`missing_file`, `hash_mismatch`, `unlisted_file`, `unlisted_dir`, `symlink`, `not_regular`, `unreadable`). A `.DS_Store` written by a file browser is reported as an `ignored_file` warning, never signed and never fails the check.
+4. `dossier.json` is a model in this format (`model_invalid`); it cites every evidence file and only files in the folder; and it is byte for byte what the evidence in the folder yields when the matrix is worked out again, for the build the manifest names (`model_mismatch`).
+5. `dossier.md` is exactly what that model renders to (`document_mismatch`).
 6. With `--require-complete`, every requirement is `proven` (`incomplete`).
 
-Check 5 means a doctored dossier that has been re-signed with the right key still fails: its claims do not follow from its own evidence.
+Checks 4 and 5 mean that a dossier whose claims do not follow from its own evidence fails even when it has been re-signed with the right key: a forged verdict, a reordered row, a dropped citation or a document that says something other than its model.
 
-What a signature cannot prove: that the recorded run happened as recorded. The key holder vouches for that. The run's bytes are in the folder, so anyone can compare them with CI's copy.
+What this cannot catch: the key holder replacing the evidence and the claims together, consistently, and signing the result. The model's `build.commit` is also the signer's assertion: the verifier checks only that it looks like a commit id, because nothing in the folder records which commit was tested. A signature proves who made the dossier and that nothing changed since; it cannot prove that the recorded run happened as recorded. The key holder vouches for that. The run's bytes are in the folder, so anyone can compare them with CI's copy.
 
 ## 6. Done check (deployment ledger F6, program plan row W7-7)
 
@@ -63,7 +64,7 @@ What a signature cannot prove: that the recorded run happened as recorded. The k
 
 ### 6.1 Unit tests
 
-`tests/dossier/test_dossier.py` (`68 passed` on main at `160922f`, 2026-12-20). Each tampering test is a negative control against `test_a_built_dossier_verifies` on the same fixture: one line altered in `dossier.md` and, separately, in the recorded run (`hash_mismatch`); a different pinned key and a dossier signed by another key (`bad_signature`); a missing, added or symlinked file; reordered manifest entries, unsigned and re-signed; reordered rows, a forged verdict and a dropped scan citation, each re-signed (`model_mismatch`); a document that disagrees with its model, re-signed (`document_mismatch`); a path traversal in the signed manifest (`bad_manifest`); and the generator refusals in section 2. The mutation pass recorded in #39 disabled each verifier check in turn, and at least one test failed for each.
+`tests/dossier/test_dossier.py` (`68 passed` on main at `160922f`, 2026-12-20). Each tampering test is a negative control against `test_a_built_dossier_verifies` on the same fixture: one line altered in `dossier.md` and, separately, in the recorded run (`hash_mismatch`); a different pinned key and a dossier signed by another key (`bad_signature`); a missing, added or symlinked file; reordered manifest entries, unsigned and re-signed; reordered rows, a forged verdict and a dropped scan citation, each re-signed (`model_mismatch`); a document that disagrees with its model, re-signed (`document_mismatch`); a path traversal in the signed manifest (`bad_manifest`); and generator refusals (an existing output folder, a missing tracker, a non-JUnit run, a DOCTYPE, a symlinked input, no run, a bad commit, a key others can read, unredacted gitleaks output, gitleaks JUnit as a run). The `.DS_Store` exception has no test of its own. The mutation pass recorded in #39 disabled each verifier check in turn, and at least one test failed for each.
 
 ### 6.2 On a real build, with the released 0.2.0
 
@@ -95,6 +96,7 @@ exit=1
 
 $ bpc dossier verify dossier --anchor FBMeW5QGPgVwZxNcMJ4-cnPkLlhZ7mSk7TZuCBbuMDM --require-complete
 ERROR   incomplete: SC-1: verdict no_passing_run
+FAILED: dossier for build 5cc7369ab99194f7 (project Snip, a URL-shortener API), 10 files, 36 requirements: 35 proven, 0 failing, 1 with no passing run
 exit=1
 ```
 
