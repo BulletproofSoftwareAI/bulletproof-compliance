@@ -792,7 +792,7 @@ def test_a_listable_but_unsearchable_directory_fails_with_valid_json(world, caps
 # ---------- recorded checks (bulletproof.recorded-run.v1, W4-9) ----------
 
 def write_check(folder: Path, name: str, *, exit_code=0, verdict="passed", kind="command", decision=None,
-                output=b"3 passed\n", record_sha=None) -> Path:
+                output=b"3 passed\n", record_sha=None, declared=True, **extra) -> Path:
     """A record as conductor-kernel's scripts/record-run.py writes it, with its output beside it."""
     import hashlib
     folder.mkdir(parents=True, exist_ok=True)
@@ -802,7 +802,8 @@ def write_check(folder: Path, name: str, *, exit_code=0, verdict="passed", kind=
            "duration_s": 2.0, "exit_code": exit_code, "timed_out": False, "verdict": verdict,
            "output_file": f"{name}.out", "output_sha256": record_sha or hashlib.sha256(output).hexdigest(),
            "output_bytes": len(output), "code": {"commit": "7897df7", "fingerprint": "sha256:" + "a" * 64},
-           "code_changed_during_run": False, "recorder": "bulletproof-conductor-kernel scripts/record-run.py"}
+           "code_changed_during_run": False, "recorder": "bulletproof-conductor-kernel scripts/record-run.py",
+           "declared": declared and kind == "command", "timeout_s": 1800, **extra}
     if kind == "hook":
         rec["hook_decision"] = decision
     path = folder / f"{name}.json"
@@ -899,6 +900,67 @@ def test_require_complete_fails_a_refused_check(world):
     assert [e.path for e in report.errors] == ["evidence/checks/02-suppression-guard.json"]
     out = make(world, checks=[passing], out_name="d3")
     assert verify(out, world["signer"], require_complete=True).ok
+
+
+def test_a_hook_record_must_agree_with_its_output(world):
+    deny = b'{"hookSpecificOutput": {"permissionDecision": "deny"}}\n'
+    rec = write_check(world["inputs"] / "runs", "guard", kind="hook", decision=None, verdict="passed", output=deny)
+    with pytest.raises(D.DossierError, match="not what the hook's recorded output says"):
+        make(world, checks=[rec])
+    rec = write_check(world["inputs"] / "runs2", "guard", kind="hook", decision="allow", output=b"")
+    with pytest.raises(D.DossierError, match="hook_decision of null, deny or block"):
+        make(world, checks=[rec])
+
+
+def test_the_output_must_be_the_file_the_record_names(world):
+    rec = write_check(world["inputs"] / "runs", "test")
+    out = make(world, checks=[rec])
+    model = json.loads((out / D.MODEL_FILE).read_text())
+    old = out / model["checks"][0]["output_path"]
+    new_rel = "evidence/checks/01-other.out"
+    old.rename(out / new_rel)
+    model["checks"][0]["output_path"] = new_rel
+    (out / D.MODEL_FILE).write_bytes(D.model_json(model))
+    (out / D.DOC_FILE).write_text(D.render_markdown(model))
+    resign(out, world["signer"])
+    assert "model_mismatch" in codes(verify(out, world["signer"]))
+
+
+def test_size_name_and_code_change_rules(world):
+    rec = write_check(world["inputs"] / "runs", "test")
+    data = json.loads(rec.read_text())
+    data["output_bytes"] = 100
+    rec.write_text(json.dumps(data))
+    with pytest.raises(D.DossierError, match="SHA-256 and size"):
+        make(world, checks=[rec])
+    rec = write_check(world["inputs"] / "runs2", "test")
+    data = json.loads(rec.read_text())
+    del data["check"]
+    rec.write_text(json.dumps(data))
+    with pytest.raises(D.DossierError, match="names no check"):
+        make(world, checks=[rec])
+    rec = write_check(world["inputs"] / "runs3", "test", code_changed_during_run=True)
+    out = make(world, checks=[rec], out_name="d-changed")
+    assert json.loads((out / D.MODEL_FILE).read_text())["checks"][0]["verdict"] == "refused"
+    rec = write_check(world["inputs"] / "runs4", "test", exit_code=None, verdict="refused")
+    out = make(world, checks=[rec], out_name="d-none")
+    assert "| not recorded |" in (out / D.DOC_FILE).read_text()
+
+
+def test_an_exec_command_is_not_called_declared(world):
+    declared = write_check(world["inputs"] / "runs", "test")
+    adhoc = write_check(world["inputs"] / "runs2", "suppression-guard", declared=False)
+    out = make(world, checks=[declared, adhoc])
+    doc = (out / D.DOC_FILE).read_text()
+    assert "| test | `python3 -m pytest -q` | declared command |" in doc
+    assert "| suppression-guard | `python3 -m pytest -q` | command |" in doc
+
+
+def test_a_truncated_recorder_output_is_accepted(world):
+    big = b"x" * (D.MAX_INPUT_BYTES) + b"\n[record-run: output truncated at 64 MiB]\n"
+    rec = write_check(world["inputs"] / "runs", "test", output=big)
+    out = make(world, checks=[rec])
+    assert verify(out, world["signer"]).ok
 
 
 def test_the_cli_takes_check_and_reports_it(world, capsys):

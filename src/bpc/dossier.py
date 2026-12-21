@@ -94,6 +94,10 @@ RUNS_DIR, SCANS_DIR, ATTACH_DIR = "evidence/runs", "evidence/scans", "evidence/a
 CHECKS_DIR = "evidence/checks"
 RUN_RECORD_FORMAT = "bulletproof.recorded-run.v1"
 _OUTPUT_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+_CHECK_NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")  # the recorder's rule for a check name
+_STDERR_MARK = b"\n--- stderr ---\n"  # the recorder appends stderr after this line
+# the recorder keeps the first 64 MiB of output and appends a one-line truncation notice
+MAX_CHECK_OUTPUT_BYTES = 64 * 1024 * 1024 + 1024
 IGNORED_NAMES = frozenset({".DS_Store"})  # written by a file browser that opened the folder; never signed
 
 MAX_INPUT_BYTES = 64 * 1024 * 1024
@@ -122,8 +126,9 @@ class DossierError(ValueError):
 
 # ---------- reading inputs ----------
 
-def _read_input(path: Path, what: str) -> bytes:
-    """A regular file, never through a symbolic link, at most MAX_INPUT_BYTES."""
+def _read_input(path: Path, what: str, limit: int | None = None) -> bytes:
+    """A regular file, never through a symbolic link, at most MAX_INPUT_BYTES (or `limit`)."""
+    limit = MAX_INPUT_BYTES if limit is None else limit
     path = Path(path)
     if path.is_symlink():
         raise DossierError(f"{what} {path} is a symbolic link; give the file itself")
@@ -137,9 +142,9 @@ def _read_input(path: Path, what: str) -> bytes:
         st = os.fstat(fh.fileno())
         if not stat.S_ISREG(st.st_mode):
             raise DossierError(f"{what} {path} is not a regular file")
-        data = fh.read(MAX_INPUT_BYTES + 1)
-    if len(data) > MAX_INPUT_BYTES:
-        raise DossierError(f"{what} {path} is over {MAX_INPUT_BYTES // 1024 // 1024} MiB")
+        data = fh.read(limit + 1)
+    if len(data) > limit:
+        raise DossierError(f"{what} {path} is over {limit // 1024 // 1024} MiB")
     return data
 
 
@@ -414,29 +419,65 @@ def _sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def _hook_decision_of(output_raw: bytes, exit_code: Any) -> str | None:
+    """What a Claude Code hook's own output says, read as the recorder reads it: 'block' for exit 2, 'deny' for a
+    PreToolUse deny, 'block' for a {"decision": "block"}, else None."""
+    if exit_code == 2:
+        return "block"
+    stdout = output_raw.split(_STDERR_MARK, 1)[0]
+    try:
+        data = json.loads(stdout.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    hso = data.get("hookSpecificOutput")
+    if isinstance(hso, dict) and hso.get("permissionDecision") == "deny":
+        return "deny"
+    return "block" if data.get("decision") == "block" else None
+
+
 def check_entry(path: str, raw: bytes, output_path: str, output_raw: bytes) -> dict[str, Any]:
     """The dossier's row for one recorded check run. Raises DossierError when the record cannot be cited."""
     rec = _json_or_none(raw)
     if not isinstance(rec, dict) or rec.get("format") != RUN_RECORD_FORMAT:
         raise DossierError(f"{path}: not a {RUN_RECORD_FORMAT} record")
+    name, kind, out_name = rec.get("check"), rec.get("kind"), rec.get("output_file")
+    if not (isinstance(name, str) and _CHECK_NAME_RE.fullmatch(name)):
+        raise DossierError(f"{path}: the record names no check (check)")
+    if kind not in ("command", "hook"):
+        raise DossierError(f"{path}: the record's kind is not command or hook")
+    m = re.match(rf"^{re.escape(CHECKS_DIR)}/\d{{2}}-", path)
+    if not (m and isinstance(out_name, str) and _OUTPUT_NAME_RE.fullmatch(out_name)
+            and output_path == m.group(0) + _safe_name(out_name)):
+        raise DossierError(f"{path}: its output is not the file the record names (output_file)")
     argv, exit_code, timed_out = rec.get("argv"), rec.get("exit_code"), rec.get("timed_out")
     if not (isinstance(argv, list) and argv and all(isinstance(a, str) for a in argv)):
         raise DossierError(f"{path}: the record names no command (argv)")
     if not (exit_code is None or (isinstance(exit_code, int) and not isinstance(exit_code, bool))) or \
             not isinstance(timed_out, bool):
         raise DossierError(f"{path}: the record's exit_code or timed_out is not a recorded value")
-    if rec.get("output_sha256") != _sha(output_raw):
-        raise DossierError(f"{path}: its output {output_path} does not have the SHA-256 the record gives")
+    if rec.get("output_sha256") != _sha(output_raw) or rec.get("output_bytes") != len(output_raw):
+        raise DossierError(f"{path}: its output {output_path} does not have the SHA-256 and size the record gives")
     decision = rec.get("hook_decision")
-    passed = rec.get("verdict") == "passed" and exit_code == 0 and timed_out is False and decision is None
+    if kind == "hook":
+        if "hook_decision" not in rec or decision not in (None, "deny", "block"):
+            raise DossierError(f"{path}: a hook record without a hook_decision of null, deny or block")
+        if decision != _hook_decision_of(output_raw, exit_code):
+            raise DossierError(f"{path}: the record's hook_decision is not what the hook's recorded output says")
+    elif decision is not None:
+        raise DossierError(f"{path}: a command record with a hook_decision")
+    passed = rec.get("verdict") == "passed" and exit_code == 0 and timed_out is False and decision is None \
+        and rec.get("code_changed_during_run") is not True
     code = rec.get("code") if isinstance(rec.get("code"), dict) else {}
     return {
         "path": path,
         "sha256": _sha(raw),
         "output_path": output_path,
         "output_sha256": _sha(output_raw),
-        "check": _text(rec.get("check"), 40),
-        "kind": _text(rec.get("kind"), 20),
+        "check": name,
+        "kind": kind,
+        "declared": rec.get("declared") is True,
         "command": _text(" ".join(argv), 200),
         "exit_code": exit_code,
         "timed_out": timed_out,
@@ -590,16 +631,20 @@ def render_markdown(model: dict[str, Any]) -> str:
                    f"{c['failed']} | {c['error']} | {c['skipped']} | `{run['sha256']}` |")
     if model.get("checks"):
         out += ["", "## Recorded checks", "",
-                "Each row is one recorded run of a check the build declared, or of a guard given the change it "
-                "was asked to allow. Refused means the check did not pass: it exited non-zero, timed out, or the "
-                "guard denied the change. The record and the check's own output are in `evidence/checks/`.", "",
+                "Each row is one recorded run: of a check the project declared (kind \"declared command\"), of "
+                "another command (\"command\"), or of a guard hook given the change it was asked to allow "
+                "(\"hook\"). Refused means it did not pass: it exited non-zero, timed out, changed the code while "
+                "it ran, or the guard denied or blocked the change. The record and its own output are in "
+                "`evidence/checks/`.", "",
                 "| Check | Command | Kind | Exit code | Verdict | Record | Output SHA-256 |",
                 "|---|---|---|---|---|---|---|"]
         for c in model["checks"]:
-            exit_text = "timed out" if c["timed_out"] else c["exit_code"]
+            exit_text = "timed out" if c["timed_out"] else "not recorded" if c["exit_code"] is None \
+                else c["exit_code"]
+            kind_text = "declared command" if c["kind"] == "command" and c.get("declared") else c["kind"]
             if c["hook_decision"]:
                 exit_text = f"{exit_text}, hook decision {_cell(c['hook_decision'])}"
-            out.append(f"| {_cell(c['check'])} | `{_code(c['command'])}` | {_cell(c['kind'])} | {exit_text} | "
+            out.append(f"| {_cell(c['check'])} | `{_code(c['command'])}` | {_cell(kind_text)} | {exit_text} | "
                        f"{c['verdict'].capitalize()} | `{_code(c['path'])}` | `{c['output_sha256']}` |")
     out += ["", "## Scans", ""]
     if model["scans"]:
@@ -704,7 +749,7 @@ def manifest_of(root: Path | str, *, created_at: str, build_id: str) -> dict[str
         raise DossierError(f"{root}: {problems[0][1]} is a {problems[0][0].replace('_', ' ')}")
     entries = []
     for rel in files:
-        raw = _read_input(root / rel, "dossier file")
+        raw = _read_input(root / rel, "dossier file", MAX_CHECK_OUTPUT_BYTES)
         entries.append({"path": rel, "sha256": _sha(raw), "size": len(raw)})
     return {"format": FORMAT, "created_at": created_at, "build_id": build_id, "files": entries}
 
@@ -765,7 +810,8 @@ def build_dossier(build_dir: Path | str, out: Path | str, signer: Signer, *, run
         out_rel = f"{CHECKS_DIR}/{n:02d}-{_safe_name(name)}"
         if out_rel == rel:
             raise DossierError(f"recorded check {p}: its record and its output would have the same name")
-        check_files.append((rel, raw, out_rel, _read_input(Path(p).parent / name, "recorded check output")))
+        check_files.append((rel, raw, out_rel, _read_input(Path(p).parent / name, "recorded check output",
+                                                           MAX_CHECK_OUTPUT_BYTES)))
     for path, raw in run_files:
         refusal = run_problem(raw, path)
         if refusal:
@@ -860,8 +906,8 @@ def _check_manifest(manifest: Any) -> str | None:
         if not isinstance(entry["sha256"], str) or not _SHA256_RE.fullmatch(entry["sha256"]):
             return f"manifest entry {path} has no lower-case hex SHA-256"
         size = entry["size"]
-        if not isinstance(size, int) or isinstance(size, bool) or not 0 <= size <= MAX_INPUT_BYTES:
-            return f"manifest entry {path} has a size outside 0..{MAX_INPUT_BYTES}"
+        if not isinstance(size, int) or isinstance(size, bool) or not 0 <= size <= MAX_CHECK_OUTPUT_BYTES:
+            return f"manifest entry {path} has a size outside 0..{MAX_CHECK_OUTPUT_BYTES}"
     return None
 
 
@@ -990,7 +1036,7 @@ def verify_dossier(root: Path | str, *, anchor_public_key: bytes, require_comple
             report.fail("missing_file", "listed in the signed manifest but not in the folder", rel)
             continue
         try:
-            raw = _read_input(root / rel, "dossier file")
+            raw = _read_input(root / rel, "dossier file", MAX_CHECK_OUTPUT_BYTES)
         except DossierError as exc:
             report.fail("unreadable", str(exc), rel)
             continue
