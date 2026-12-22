@@ -1,0 +1,41 @@
+name: bulletproof-compliance resend
+description: >
+  Send the evidence records that action/ingest kept in this run because the server could not be
+  reached (`on-unreachable: warn`). Run it in a job of the same workflow, after the jobs that send
+  evidence: the server takes the commit from the run's own GitHub OIDC token, so a separate run would
+  file the evidence under another commit. While the server stays down, run that job again. A record that
+  names another run, commit or project is refused. Needs `permissions: id-token: write` on the job.
+inputs:
+  server:
+    description: bpcd URL, as for action/ingest
+    required: true
+  project:
+    description: bpcd project id, as for action/ingest
+    required: true
+  kept:
+    description: >
+      `all` sends every record kept in this run, in earlier attempts and matrix legs too. Any job of a run
+      can upload an artifact, so use it only when you trust every job of the workflow. Otherwise list the
+      `kept` outputs of the action/ingest steps, separated by spaces and passed on as job outputs: only
+      those records are sent. Job outputs hold the last attempt and one matrix leg only.
+    required: true
+  on-unreachable:
+    description: fail or warn, as for action/ingest
+    required: false
+    default: fail
+runs:
+  using: composite
+  steps:
+    - name: Fetch the kept records
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+      with:
+        pattern: bpc-unsent-*
+        path: ${{ runner.temp }}/bpc-unsent-download
+    - name: Send the kept records
+      shell: bash
+      env:
+        BPC_SERVER: ${{ inputs.server }}
+        BPC_PROJECT: ${{ inputs.project }}
+        BPC_KEPT: ${{ inputs.kept }}
+        BPC_ON_UNREACHABLE: ${{ inputs.on-unreachable }}
+      run: python3 "$GITHUB_ACTION_PATH/../ingest/send.py" --kept "$RUNNER_TEMP/bpc-unsent-download"

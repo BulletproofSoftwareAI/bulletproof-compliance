@@ -5,6 +5,21 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 
 ## Unreleased
 
+### Added
+
+- **CI evidence can be sent later when the server gives no answer.** `action/ingest` tries three times
+  instead of once. With the new input `on-unreachable: warn` the step then passes with a warning and keeps the
+  record as a build artifact, and the new `action/resend` sends it from the same run, also days later. The default
+  stays `fail`. A refused record always fails the step. On a public repository the kept record can be read by
+  anyone signed in to GitHub, the attached file included.
+
+### Changed
+
+- **`action/ingest`: the legs of a matrix no longer collide.** Two legs that sent different results under the same
+  name got HTTP 409 for the second one. The record's key now also holds a fingerprint of the content.
+- **`action/ingest` shows only an error text sent as JSON, as the server does.** The HTML page of a proxy in between
+  is left out, because it can name hosts.
+
 ## 0.3.0 — 2026-12-22 The GDPR as evidence, a stricter proof dossier, the amended EU AI Act
 
 A minor release that also fixes a fault in 0.2.0. What to know before upgrading:

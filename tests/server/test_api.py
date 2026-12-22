@@ -90,6 +90,26 @@ def test_github_oidc_token_writes_ci_verified_records_with_server_set_ci_context
     assert actor.startswith(f"github-actions:{REPO}/.github/workflows/ci.yml")
 
 
+def test_ci_evidence_sent_twice_is_stored_once(server):
+    """What action/ingest and action/resend rely on: a try repeated in one run attempt gets the stored record
+    back, and a kept record sent from a later attempt gets 409 when the first try had arrived after all."""
+    body = {"type": "test_run", "idempotency_key": "gha:71:1:tests:pytest:test_run:0f",
+            "attrs": {"name": "pytest", "status": "passed"}, "payload_b64": "PHRlc3RzdWl0ZS8+"}
+    kept = {**body, "client_ts": "2026-12-22T09:00:00.000000Z"}
+
+    def post(record, attempt):
+        return server.post_record(record, token=server.issuer.token(aud=PUBLIC_URL, repository=REPO, run_id="71",
+                                                                    run_attempt=attempt))
+    first, again = post(body, "1"), post(body, "1")
+    assert (first.status_code, again.status_code) == (201, 200), again.text
+    assert again.json()["replayed"] is True and again.json()["record"] == first.json()["record"]
+    assert post(body, "2").status_code == 409 and post(kept, "1").status_code == 409
+    # Not arrived before: the kept record is stored with the time it was made and the same run and commit.
+    late = post({**kept, "idempotency_key": "gha:71:1:image:grype:scan"}, "2")
+    assert late.status_code == 201 and late.json()["record"]["client_ts"] == kept["client_ts"], late.text
+    assert late.json()["record"]["attrs"]["ci"]["sha"] == first.json()["record"]["attrs"]["ci"]["sha"]
+
+
 def test_oidc_callers_cannot_forge_ci_context_or_actor(server):
     tok = server.issuer.token(aud=PUBLIC_URL, repository=REPO)
     forged = {"type": "test_run", "idempotency_key": "x", "attrs": {"ci": {"sha": "f" * 40}}}

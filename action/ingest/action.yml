@@ -27,10 +27,23 @@ inputs:
     description: optional result file to attach (JUnit XML, SARIF, CycloneDX JSON, ...; max 5 MiB)
     required: false
     default: ""
+  on-unreachable:
+    description: >
+      what to do when the server gives no answer in three short tries. "fail" fails the step. "warn"
+      passes it with a warning and keeps the record, the attached file included, as a build artifact
+      of this run, for action/resend. Anyone who can read the repository's artifacts can read it. A
+      record the server refuses fails the step either way.
+    required: false
+    default: fail
+outputs:
+  kept:
+    description: SHA-256 of the kept record, or empty when the record is on the server
+    value: ${{ steps.send.outputs.kept }}
 runs:
   using: composite
   steps:
     - name: Send evidence
+      id: send
       shell: bash
       env:
         BPC_SERVER: ${{ inputs.server }}
@@ -39,4 +52,12 @@ runs:
         BPC_NAME: ${{ inputs.name }}
         BPC_STATUS: ${{ inputs.status }}
         BPC_FILE: ${{ inputs.file }}
+        BPC_ON_UNREACHABLE: ${{ inputs.on-unreachable }}
       run: python3 "$GITHUB_ACTION_PATH/send.py"  # the runner sets it: no expression in the script
+    - name: Keep the record that was not sent
+      if: steps.send.outputs.kept != ''
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+      with:
+        name: ${{ steps.send.outputs.artifact }}
+        path: ${{ steps.send.outputs.kept-file }}
+        if-no-files-found: error

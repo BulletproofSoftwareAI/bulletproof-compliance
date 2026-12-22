@@ -2,7 +2,8 @@
 # Evidence is sent only from pushes to main: bpcd's default CI policy trusts no other ref, and a pull
 # request's workflow and code are written by its author. Pull requests still run the tests, image and scan.
 # Needs two repository variables: BPC_SERVER (the bpcd URL) and BPC_PROJECT (the project this repository
-# is connected to). Until BPC_SERVER is set the tests, image, SBOM and scan still run; only sending the
+# is connected to). GitHub prints the inputs of every step: a secret BPC_SERVER with the same value as the
+# variable keeps the URL out of the log. Until the variable BPC_SERVER is set the tests, image, SBOM and scan still run; only sending the
 # evidence is skipped. On the server, `bpcd report sbom`, `bpcd report conformance PROJECT nist-ssdf-1.1`
 # and the portal then issue the product's own SBOM/VEX bundle and SSDF report from this evidence.
 name: compliance
@@ -13,8 +14,10 @@ on:
     branches: [main]
 permissions:
   contents: read
+# A push run is never cancelled: its evidence belongs to its own commit, and running resend-evidence again
+# for an older commit must not stop the run of a newer one.
 concurrency:
-  group: compliance-${{ github.ref }}
+  group: compliance-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 env:
   SYFT: anchore/syft@sha256:4cc92b64ca74ffca4c94d4c8fcc01f217731375300be14d0b6eeb2e82eaa110a   # 1.55.0
@@ -87,10 +90,11 @@ jobs:
       - uses: ./action/ingest
         if: always() && github.event_name == 'push' && vars.BPC_SERVER != '' && steps.test.outcome != 'skipped'
         with:
-          server: ${{ vars.BPC_SERVER }}
+          server: ${{ secrets.BPC_SERVER || vars.BPC_SERVER }}
           project: ${{ vars.BPC_PROJECT }}
           type: test_run
           name: pytest
+          on-unreachable: warn
           status: ${{ steps.test.outcome == 'success' && 'passed' || 'failed' }}
           file: junit.xml
 
@@ -140,17 +144,38 @@ jobs:
       - uses: ./action/ingest
         if: github.event_name == 'push' && vars.BPC_SERVER != ''
         with:
-          server: ${{ vars.BPC_SERVER }}
+          server: ${{ secrets.BPC_SERVER || vars.BPC_SERVER }}
           project: ${{ vars.BPC_PROJECT }}
           type: sbom
           name: syft
+          on-unreachable: warn
           file: sbom.cdx.json
       - uses: ./action/ingest
         if: always() && github.event_name == 'push' && vars.BPC_SERVER != '' && steps.scan.outcome != 'skipped'
         with:
-          server: ${{ vars.BPC_SERVER }}
+          server: ${{ secrets.BPC_SERVER || vars.BPC_SERVER }}
           project: ${{ vars.BPC_PROJECT }}
           type: scan
           name: grype
+          on-unreachable: warn
           status: ${{ steps.scan.outcome == 'success' && 'passed' || 'failed' }}
           file: grype.sarif
+
+  # Sends what bpcd could not be reached for above, and in earlier attempts of this run. When that fails
+  # too, it warns with the number of missing records and the command that runs this job again. `all` is
+  # safe here: only jobs of this file, from main, run in a push run.
+  resend-evidence:
+    runs-on: ubuntu-latest
+    needs: [tests, image]
+    if: ${{ !cancelled() && github.event_name == 'push' && vars.BPC_SERVER != '' }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: ./action/resend
+        with:
+          server: ${{ secrets.BPC_SERVER || vars.BPC_SERVER }}
+          project: ${{ vars.BPC_PROJECT }}
+          kept: all
+          on-unreachable: warn
