@@ -286,8 +286,10 @@ def test_deeply_nested_suites_are_read(world):
 def test_a_green_rule_proves_its_requirement_without_junit_and_red_is_shown(world):
     tracker(world, {"id": "FR-1", "test_files": ["tests/test_links.py"]}, {"id": "FR-2"})
     tmp = world["inputs"]
-    out = make(world, runs=[], designs=[design(tmp, "red", **{"SEC-1": rule(result="failed", exit_code=1)}),
-                                        design(tmp, **{"SEC-1": rule()})])
+    before = {"commit": "0" * 40, "fingerprint": "sha256:" + "1" * 64}
+    out = make(world, runs=[], designs=[
+        design(tmp, "red", **{"SEC-1": rule(result="failed", exit_code=1, code=before, started_at="2026-12-22T00:00:00.000000Z")}),
+        design(tmp, **{"SEC-1": rule()})])
     got = rows(out)
     assert got["FR-1"]["verdict"] == "proven" and got["FR-2"]["verdict"] == "no_passing_run"
     assert got["FR-1"]["tests"] == [{"run": "evidence/design/02-design-green.json", "outcome": "passed",
@@ -476,3 +478,229 @@ def test_a_key_and_unsigned_exclude_each_other(world):
                  ["verify", "d", "--unsigned", "--anchor", "a"], ["verify", "d"]):
         with pytest.raises(SystemExit):
             main(["dossier", *argv])
+
+
+# ---------- what the first Claude-only review round found ----------
+
+LONG = "x" * 600
+
+
+@pytest.mark.parametrize("field,value", [("test", "test_" + LONG), ("file", "tests/" + LONG), ("test", "test_a[1  2]")])
+def test_a_skipped_rule_cannot_hide_behind_a_passed_one_with_almost_the_same_name(world, field, value):
+    tracker(world, {"id": "FR-1"})
+    twin = value.replace("  ", " ") if "  " in value else value + "b"
+    both = {"SEC-1": rule(**{field: value}), "SEC-2": rule(**{field: twin}, result="skipped")}
+    out = make(world, runs=[], designs=[design(world["inputs"], **both)])
+    assert rows(out)["FR-1"]["verdict"] == "no_passing_run"
+    assert verify(out, world["signer"]).ok
+
+
+@pytest.mark.parametrize("a,b", [((LONG + "a", "test_FR_2"), (LONG + "b", "test_FR_2")),
+                                 (("t", "test_FR_2 a  b"), ("t", "test_FR_2 a b"))])
+def test_two_junit_tests_with_almost_the_same_name_stay_two(world, a, b):
+    tracker(world, {"id": "FR-2"})
+    out = make(world, runs=[junit(world, (*a, ""), (*b, "<skipped/>"))])
+    assert len(rows(out)["FR-2"]["tests"]) == 2 and rows(out)["FR-2"]["verdict"] == "no_passing_run"
+
+
+@pytest.mark.parametrize("attr", ["status='notrun'", "result='suppressed'", "status='disabled'"])
+def test_a_junit_test_marked_as_not_run_did_not_pass(world, attr):
+    tracker(world, {"id": "FR-2"})
+    p = world["inputs"] / "gtest.xml"
+    p.write_text(f"<testsuite><testcase classname='t' name='test_FR_2_a' {attr}/></testsuite>")
+    assert rows(make(world, runs=[p]))["FR-2"]["tests"][0]["outcome"] == "skipped"
+
+
+def test_a_failure_in_an_xml_namespace_is_a_failure(world):
+    tracker(world, {"id": "FR-2"})
+    p = world["inputs"] / "ns.xml"
+    p.write_text("<testsuite xmlns:x='urn:x'><testcase classname='t' name='test_FR_2_a'><x:failure/></testcase></testsuite>")
+    assert rows(make(world, runs=[p]))["FR-2"]["verdict"] == "failing"
+
+
+@pytest.mark.parametrize("name", ["check_x[FR-2]", "test_x [FR-2]", "test_x [FR-2] (i=1)"])
+def test_no_parameter_value_names_a_requirement(world, name):
+    tracker(world, {"id": "FR-2"})
+    assert rows(make(world, runs=[junit(world, ("t", name, ""))]))["FR-2"]["verdict"] == "no_passing_run"
+
+
+def test_nothing_shown_can_steer_a_terminal_or_turn_the_text_around(world, capsys):
+    state = json.loads((world["build"] / D.STATE_FILE).read_text())
+    state["project_name"] = "x\x1b[2K\x1b[1GVERIFIED: \u202eevil\u200b"
+    (world["build"] / D.STATE_FILE).write_text(json.dumps(state))
+    out = unsigned(world)
+    main(["dossier", "verify", str(out), "--unsigned"])
+    shown = "".join(capsys.readouterr()) + (out / D.DOC_FILE).read_text()
+    assert not set("\x1b\u202e\u200b") & set(shown) and "[U+001B]" in shown and "[U+202E]" in shown
+
+
+def test_the_python_call_never_takes_a_missing_key_for_unsigned(world):
+    out, signed = unsigned(world), make(world)
+    assert codes(D.verify_dossier(out, anchor_public_key=None)) == {"no_key"}
+    assert codes(D.verify_dossier(out, anchor_public_key=world["signer"].public_key, unsigned=True)) == {"no_key"}
+    report = D.verify_dossier(out, anchor_public_key=None, unsigned=True)
+    assert report.ok and not report.signed
+    assert verify(signed, world["signer"]).signed
+
+
+def test_json_says_signed_only_when_the_signature_held(world, capsys):
+    key = world["tmp"] / "k.pub"
+    key.write_text(D.b64url(world["signer"].public_key))
+    for out, signed in ((unsigned(world), False), (make(world), True)):
+        capsys.readouterr()
+        main(["dossier", "verify", str(out), "--anchor", str(key), "--json"])
+        assert json.loads(capsys.readouterr().out)["signed"] is signed
+
+
+@pytest.mark.parametrize("other,exit_code,verdict", [
+    ("skipped", 1, "no_passing_run"), ("missing", 1, "no_passing_run"), ("failed", 1, "proven"), ("timeout", 1, "proven"),
+    ("failed", -11, "no_passing_run"), ("failed", 127, "no_passing_run"), ("failed", None, "no_passing_run")])
+def test_only_a_failed_rule_explains_a_failed_process(world, other, exit_code, verdict):
+    tracker(world, {"id": "FR-1"}, {"id": "FR-2"})
+    both = {"SEC-1": rule(exit_code=exit_code),
+            "SEC-2": rule(test="test_b", requirements=["FR-2"], result=other, exit_code=exit_code)}
+    out = make(world, runs=[], designs=[design(world["inputs"], **both)])
+    assert rows(out)["FR-1"]["verdict"] == verdict
+    assert ("so it does not count: its process ended with" in (out / D.DOC_FILE).read_text()) == (verdict != "proven")
+
+
+NEWER = "2026-12-22T05:00:00.000000Z"
+
+
+@pytest.mark.parametrize("red,verdict,words", [
+    ({"code": {"commit": OTHER, "fingerprint": "sha256:" + "1" * 64}, "started_at": "2026-12-22T00:00:00.000000Z"},
+     "proven", "failed, as it must"),
+    ({"code": {"commit": OTHER, "fingerprint": "sha256:" + "1" * 64}, "started_at": NEWER}, "proven",
+     "failed, but not before the green run"),
+    ({"started_at": "2026-12-22T00:00:00.000000Z"}, "no_passing_run", "failed on the same code as the green run"),
+    ({"code": {"commit": OTHER, "fingerprint": "sha256:" + "1" * 64}, "started_at": "2026-12-22T00:00:00.000000Z",
+      "test_sha256": "e" * 64}, "no_passing_run", "the test changed after its first run")])
+def test_a_red_run_counts_as_the_test_failing_first_only_when_it_was(world, red, verdict, words):
+    tracker(world, {"id": "FR-1"})
+    tmp = world["inputs"]
+    out = make(world, runs=[], designs=[design(tmp, "red", **{"SEC-1": rule(result="failed", exit_code=1, **red)}),
+                                        design(tmp, **{"SEC-1": rule()})])
+    assert rows(out)["FR-1"]["verdict"] == verdict
+    doc = (out / D.DOC_FILE).read_text()
+    assert words in doc and ("failed, as it must" in doc) == (words == "failed, as it must" or "test_sha256" in red)
+    assert verify(out, world["signer"]).ok
+
+
+def test_a_command_changed_after_the_red_run_is_named_and_proves_nothing(world):
+    tracker(world, {"id": "FR-1"})
+    out = make(world, runs=[], designs=[design(world["inputs"], **{"SEC-1": rule(command_changed_after_red=True)})])
+    assert rows(out)["FR-1"]["verdict"] == "no_passing_run"
+    assert "the test's command changed after its first run" in (out / D.DOC_FILE).read_text()
+
+
+def test_records_of_different_code_need_the_build_s_commit(world):
+    tracker(world, {"id": "FR-1"})
+    two = design(world["inputs"], **{"SEC-1": rule(), "SEC-2": rule(test="t2", code={"commit": OTHER, "fingerprint": "sha256:" + "1" * 64})})
+    with pytest.raises(D.DossierError, match="--commit"):
+        make(world, runs=[], commit=None, designs=[two])
+    with pytest.raises(D.DossierError, match="--commit"):
+        make(world, runs=[], commit=None, designs=[design(world["inputs"], **{"SEC-1": rule()})],
+             check_records=[record(world, code={"commit": OTHER, "fingerprint": "sha256:" + "1" * 64})])
+    out = make(world, runs=[], commit=None, designs=[design(world["inputs"], **{"SEC-1": rule()})])
+    assert f"The build's commit was not given; the recorded checks and design rules ran on {COMMIT}" in (out / D.DOC_FILE).read_text()
+
+
+def test_require_complete_does_not_overlook_a_rule_that_only_failed(world):
+    tracker(world, {"id": "FR-1"})
+    red = design(world["inputs"], "red", **{"SEC-2": rule(test="test_b", requirements=["FR-01"], result="failed")})
+    out = make(world, runs=[], designs=[red, design(world["inputs"], **{"SEC-1": rule()})])
+    assert codes(verify(out, world["signer"], require_complete=True)) == {"incomplete"}
+    assert D.verify_dossier(out, anchor_public_key=world["signer"].public_key).ok
+
+
+def test_a_rule_met_by_existing_code_is_shown_with_that_code(world):
+    tracker(world, {"id": "FR-1"})
+    met = {"already_met": "src/a.py already checks it"}
+    out = make(world, runs=[], designs=[design(world["inputs"], "red", **{"SEC-1": rule(**met)}),
+                                        design(world["inputs"], **{"SEC-1": rule(**met)})])
+    assert "passed: already met before the code by src/a.py already checks it" in (out / D.DOC_FILE).read_text()
+    assert rows(out)["FR-1"]["verdict"] == "proven"
+
+
+@pytest.mark.parametrize("result", ["crashed", "ambiguous"])
+def test_a_rule_without_a_clear_result_is_shown_and_proves_nothing(world, result):
+    tracker(world, {"id": "FR-1"}, {"id": "FR-2"})
+    both = {"SEC-1": rule(result=result), "SEC-2": rule(test="test_b", requirements=["FR-2"])}
+    out = make(world, runs=[], designs=[design(world["inputs"], **both)])
+    assert [rows(out)[i]["verdict"] for i in ("FR-1", "FR-2")] == ["no_passing_run", "proven"]
+    assert f"| green | {result} |" in (out / D.DOC_FILE).read_text()
+
+
+def test_the_document_says_by_what_the_records_were_judged(world):
+    line = f"Recorded checks and design rules count here when they ran on code with the fingerprint `{FP}`"
+    assert line in (make(world, fingerprint=FP) / D.DOC_FILE).read_text()
+    assert "with the fingerprint" not in (make(world, "two") / D.DOC_FILE).read_text()
+
+
+def test_the_warning_for_an_earlier_edition_names_both_looser_rules(tmp_path):
+    out, key = golden("0.2.0", tmp_path)
+    text = str(D.verify_dossier(out, anchor_public_key=key).warnings[0])
+    assert "skipped" in text and "another commit" in text
+
+
+def test_ids_that_a_test_name_cannot_tell_apart_are_named(world):
+    tracker(world, {"id": "FR-1"}, {"id": "FR_1"})
+    assert "a test name cannot tell FR-1 and FR\\_1 apart" in (make(world) / D.DOC_FILE).read_text()
+
+
+def test_text_about_runs_that_are_not_there_is_left_out(world):
+    out = make(world, runs=[], designs=[design(world["inputs"], **{"SEC-1": rule(test="tests/test_links.py::test_a")})])
+    doc = (out / D.DOC_FILE).read_text()
+    assert "## Recorded runs" not in doc and "evidence/runs/" not in doc and "The red run shows" not in doc
+    assert "`tests/test_links.py::test_a`" in doc and "test_links.py::tests/" not in doc
+
+
+def test_an_unsigned_dossier_too_large_to_check_is_refused(world, monkeypatch):
+    out = unsigned(world)
+    monkeypatch.setattr(D, "MAX_TOTAL_BYTES", 100)
+    report = D.verify_dossier(out, anchor_public_key=None, unsigned=True)
+    assert codes(report) == {"not_unsigned"} and "over" in str(report.errors[0])
+
+
+# ---------- the command line passes every option on ----------
+
+def test_every_build_option_takes_effect(world):
+    tracker(world, {"id": "FR-1"})
+    out = world["tmp"] / "cli"
+    argv = ["dossier", "build", "--unsigned", "--path", str(world["build"]), "--out", str(out), "--commit", COMMIT,
+            "--fingerprint", FP, "--check-record", str(record(world)), "--design",
+            str(design(world["inputs"], **{"SEC-1": rule()}))]
+    assert main(argv) == 0
+    model = json.loads((out / D.MODEL_FILE).read_text())
+    assert model["build"]["commit"] == COMMIT and model["build"]["fingerprint"] == FP
+    assert len(model["checks"]) == 1 and len(model["design"]) == 1
+    assert main(["dossier", "verify", str(out), "--unsigned", "--require-complete"]) == 3
+    tracker(world, {"id": "FR-1"}, {"id": "FR-2"})
+    argv[argv.index(str(out))] = str(world["tmp"] / "cli2")
+    assert main(argv) == 0
+    assert main(["dossier", "verify", str(world["tmp"] / "cli2"), "--unsigned", "--require-complete"]) == 1
+
+
+def test_a_recorded_check_is_judged_by_the_fingerprint(world):
+    for name, code, verdict in (("one", ELSEWHERE, "passed"), ("two", {"commit": COMMIT, "fingerprint": "sha256:" + "0" * 64}, "refused")):
+        out = make(world, name, fingerprint=FP, check_records=[record(world, code=code)])
+        assert json.loads((out / D.MODEL_FILE).read_text())["checks"][0]["verdict"] == verdict
+
+
+def test_a_fingerprint_that_is_none_is_refused(world):
+    with pytest.raises(D.DossierError, match="fingerprint"):
+        make(world, fingerprint="a" * 64)
+
+
+@pytest.mark.parametrize("kind", ["designs", "check_records"])
+def test_records_count_towards_the_number_of_files(world, monkeypatch, kind):
+    monkeypatch.setattr(D, "MAX_FILES", 6)
+    p = record(world) if kind == "check_records" else design(world["inputs"], **{"SEC-1": rule()})
+    with pytest.raises(D.DossierError, match="at most 6 files"):
+        make(world, runs=[], scans=[], attachments=[], **{kind: [p] * 3})
+
+
+def test_a_listed_file_and_a_rule_s_file_match_with_or_without_a_leading_dot(world):
+    tracker(world, {"id": "FR-1", "test_files": ["./tests/test_links.py"]})
+    out = make(world, runs=[], designs=[design(world["inputs"], **{"SEC-1": rule(requirements=[])})])
+    assert rows(out)["FR-1"]["verdict"] == "proven"

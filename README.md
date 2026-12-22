@@ -272,7 +272,7 @@ any file, a different key, a missing or added file, a link, reordered manifest e
 `dossier.md` that is not what `dossier.json` renders to, and a `dossier.json` whose rows do not
 follow from the evidence in the folder (it works the matrix out again from the tracker and the
 recorded runs), so a re-signed but doctored dossier fails too. `--require-complete` also fails
-unless every requirement is proven and no recorded check was refused. Exit 0 verified, 1 failed, 2 usage error, 3 an
+unless every requirement is proven, every design rule has a passing run that counts and no recorded check was refused. Exit 0 verified, 1 failed, 2 usage error, 3 an
 unsigned dossier that is consistent (never 0). A signature shows
 who made the dossier and that nothing changed since; it cannot show that the recorded run
 happened as recorded.
@@ -284,15 +284,18 @@ command printed, stays with the project and the dossier gives its SHA-256.
 
 `--design RECORD.json` cites design rules and their tests' recorded red and green runs (format
 `bulletproof.design-run.v1`). A rule names its requirement and its test, so a green rule links requirement,
-test and run without JUnit. A rule whose test changed after its red run, or that has only a red run, proves
-nothing until that is settled.
+test and run without JUnit. A rule proves nothing while its test or command changed after the red run, while it
+has only a red run or a red run on the same code as the green one, or when its process ended with an error that no
+failed rule explains. The document gives the reason.
 
 Evidence of other code does not count. With `--commit`, a recorded check or green rule must name that commit;
-with `--fingerprint` (the released code's fingerprint, as `record-run.py` works it out) it must have that
-fingerprint instead, which survives a commit of the build's own bookkeeping. A test whose JUnit names
+with `--fingerprint` it must have that fingerprint instead, which survives a commit of the build's own
+bookkeeping. Work the fingerprint out from the released code, as conductor-dev's `build-dossier.py` does with
+conductor-kernel's function; one copied from a record proves nothing. With neither, all records must be of one code. A test whose JUnit names
 another commit (`<property name="commit" value="..."/>` on the test or a suite around it) does not count and
-is shown apart; for a test that names none, the notes say that its commit is the signer's word. A test that
-passed in one place and was skipped in another counts as passed.
+is shown apart; for a test that names none, the notes say that its commit is the word of whoever made the dossier. A test that
+passed in one place and was skipped in another counts as passed; a design rule's test and a JUnit test are never
+taken for the same one.
 
 Each dossier carries the edition of the rules and the text it was made with, and `verify` checks it by that
 edition, so a dossier stays verifiable when a later bpc changes a rule or a sentence. For an older edition it

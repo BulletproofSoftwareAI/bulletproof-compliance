@@ -57,10 +57,13 @@
       "path": "evidence/design/01-design-red.json",
       "rules": [
         {
-          "already_met": false,
-          "commit": "7897df7bc685f74f129043423e6fef759513f966",
+          "already_met": null,
+          "command_changed_after_red": false,
+          "commit": "1111111111111111111111111111111111111111",
+          "ended_badly": false,
+          "exit_code": 1,
           "file": "tests/test_names.py",
-          "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "fingerprint": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
           "id": "SEC-1",
           "kind": "security",
           "other_code": false,
@@ -71,20 +74,25 @@
           ],
           "result": "failed",
           "rule": "an empty name is refused",
+          "started_at": "2026-12-21T23:00:00.000000Z",
           "test": "test_refuses_empty",
-          "test_changed_after_red": false
+          "test_changed_after_red": false,
+          "test_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
         }
       ],
       "run": "red",
-      "sha256": "ef9bc4826acdf25822107c0814d5d595763a8818af9187b97594e2af6cc03894"
+      "sha256": "ff1ace37afd76e7e2e8c77037cdbcf34c674df0a5e440d2ed96da8d2e6e3dd34"
     },
     {
       "code_changed_during_run": false,
       "path": "evidence/design/02-design-green.json",
       "rules": [
         {
-          "already_met": false,
+          "already_met": null,
+          "command_changed_after_red": false,
           "commit": "7897df7bc685f74f129043423e6fef759513f966",
+          "ended_badly": false,
+          "exit_code": 0,
           "file": "tests/test_names.py",
           "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "id": "SEC-1",
@@ -97,8 +105,10 @@
           ],
           "result": "passed",
           "rule": "an empty name is refused",
+          "started_at": "2026-12-22T01:02:03.000004Z",
           "test": "test_refuses_empty",
-          "test_changed_after_red": false
+          "test_changed_after_red": false,
+          "test_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
         }
       ],
       "run": "green",
@@ -118,7 +128,7 @@
   },
   "format": "bpc.proof-dossier.v1",
   "notes": [
-    "evidence/runs/01-junit.xml: names no commit for 6 of its tests; that they ran on this build's commit is the signer's word"
+    "evidence/runs/01-junit.xml: names no commit for 6 of its tests; that they ran on this build's commit is the word of whoever made this dossier"
   ],
   "requirements": [
     {

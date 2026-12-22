@@ -465,7 +465,7 @@ def test_cli_keygen_build_verify_and_a_tampered_copy(world, capsys):
     assert f"Wrote {out}" in capsys.readouterr().err
     assert main(["dossier", "verify", str(out), "--anchor", pub]) == 0
     text = capsys.readouterr().out
-    assert "VERIFIED" in text and "5 requirements: 2 proven, 1 failing, 2 with no passing run" in text
+    assert "VERIFIED" in text and "5 requirements: 2 proven, 1 failing, 2 not proven" in text
     assert main(["dossier", "verify", str(out), "--anchor", pub, "--require-complete"]) == 1
     capsys.readouterr()
     tampered = tmp / "cli-tampered"

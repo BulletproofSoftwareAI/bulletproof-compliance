@@ -32,7 +32,7 @@ One row per requirement: the tests that check it and what the recorded run says 
 | NFR-1 | Fast enough. | implemented | 2 | 1 passed, 1 skipped | Not proven |
 | SC-1 | Scan for secrets. | implemented | 1 | 1 passed | Proven |
 
-Proven: every test for it passed in a recorded run, and none of those runs names another commit than this build's, and every test file the tracker lists for it shows in the recorded runs. Failing: a test for it failed or errored. Not proven: otherwise.
+Proven: every test for it passed in a recorded run that counts, and every test file the tracker lists for it shows in the recorded runs. Failing: a test for it failed or errored. Not proven: otherwise. A run that names another commit than this build's, or a record of other code, does not count.
 
 ## Recorded runs
 
@@ -42,7 +42,7 @@ Proven: every test for it passed in a recorded run, and none of those runs names
 
 ## Design rules
 
-Rules set before the code was written, each with one test. The red run shows the test failing before the code existed; the green run is the test on the finished code.
+Rules set before the code was written, each with one test. The green run is the test on the finished code. A red run is the test before the code existed, when it had to fail.
 
 | Rule | Kind | What it demands | Requirements | Test | Run | Result | Record |
 |---|---|---|---|---|---|---|---|
@@ -112,4 +112,4 @@ Release candidate v1.0.0-rc.1: refused; missing: secret\_findings.
 
 ## Notes
 
-- evidence/runs/01-junit.xml: names no commit for 6 of its tests; that they ran on this build's commit is the signer's word
+- evidence/runs/01-junit.xml: names no commit for 6 of its tests; that they ran on this build's commit is the word of whoever made this dossier

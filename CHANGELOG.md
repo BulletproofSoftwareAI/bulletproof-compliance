@@ -17,13 +17,18 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
   notes say so. A recorded check that names other code than the build's (`--commit`, or `--fingerprint`) no
   longer passes, also with `--check`. Dossiers made before keep the rule they were made with.
 
+- **`bpc dossier`: tests that JUnit marks as not run, and failures in an XML namespace, counted as passed.** Two
+  test names that differ only after the length shown, or in spaces, also counted as one. Both are fixed.
+- **`bpc dossier`: control characters in a name could change what a terminal or the document shows.** They are
+  now shown as `[U+001B]`.
+
 ### Added
 
 - **Proof dossier: more sources, and unsigned dossiers.** `bpc dossier build` takes design rules with their
   recorded red and green runs (`--design`, format `bulletproof.design-run.v1`), and a check record without
   its output (`--check-record`, commands only). JavaScript and TypeScript tests are matched to requirements by
   title (`FR-2: rejects bad urls`) and by file path. `--unsigned` makes a dossier marked UNSIGNED in its first
-  line, and `verify --unsigned` checks it against its own evidence without ever printing VERIFIED or exiting 0. A dossier can be built from recorded checks or a green design run without
+  line, and `verify --unsigned` (in Python: `verify_dossier(..., unsigned=True)`) checks it against its own evidence without ever printing VERIFIED or exiting 0. A dossier can be built from recorded checks or a green design run without
   JUnit. The document now says that the link between a test and a requirement is the builder's claim.
 - **Dossiers stay verifiable when bpc changes.** Each carries the edition of its rules and text (now 3), and
   `verify` works it out and renders it by that edition. A dossier made by 0.2.0 verifies, with a warning that
