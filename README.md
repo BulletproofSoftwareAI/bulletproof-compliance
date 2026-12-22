@@ -284,9 +284,15 @@ command printed, stays with the project and the dossier gives its SHA-256.
 
 `--design RECORD.json` cites design rules and their tests' recorded red and green runs (format
 `bulletproof.design-run.v1`). A rule names its requirement and its test, so a green rule links requirement,
-test and run without JUnit. A rule proves nothing while its test or command changed after the red run, while it
+test and run without JUnit. A rule whose test passed but changed after its red run does not
+prove its requirement: no record says reliably that somebody looked at the change. Such a requirement is shown as "Passed, test
+changed, review not recorded" and counted apart. A rule proves nothing while its command changed after the red run, while it
 has only a red run, when its test failed in the red run on the same code as the green one, or when its process ended with an error that no
 failed rule explains. The document gives the reason.
+
+`--attach design-summary.json` cites what conductor-kernel's design gate judged (format `bulletproof.design-summary.v1`). The
+document then lists, above the matrix, every finding the operator dropped: what they were asked, their words and the time. A
+summary whose dropped findings cannot be read is refused.
 
 Evidence of other code does not count. With `--commit`, a recorded check or green rule must name that commit;
 with `--fingerprint` it must have that fingerprint instead, which survives a commit of the build's own

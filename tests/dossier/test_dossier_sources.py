@@ -102,7 +102,8 @@ def test_a_dossier_of_every_edition_verifies(tmp_path, name):
     if name == "edition-3-more":  # it holds the sentences that only some dossiers have, so that a changed one is noticed
         for words in ("The tracker lists `", "a design rule's test with no passing run", "Recorded checks and design rules count here",
                       "ran on other code", "which no failed rule explains", "tests ran on another commit", "but not before the green run",
-                      "on the same code as the green run", "so a person must look at it", "already met before the code", "names no commit",
+                      "on the same code as the green run", "so a person must look at it", "Passed, test changed, review not recorded", "passed, but a test for them changed",
+                      "no review of that change is recorded", "Findings the operator dropped: 1", "already met before the code", "names no commit",
                       "hook decision", "(not copied)", "which is not in the tracker", "cannot tell", "after their first run", "[U+202E"):
             assert words in edited, words
     assert "| SC-1 |" in edited
@@ -327,11 +328,92 @@ def test_a_green_run_that_changed_the_code_proves_nothing(world):
     assert rows(out)["FR-1"]["verdict"] == "no_passing_run"
 
 
-def test_a_test_changed_after_its_red_run_is_named_and_proves_nothing(world):
+CHANGED_TEST = "the test changed after its first failing run, and no review of that change is recorded"
+
+
+def test_a_passed_rule_whose_test_changed_is_counted_apart_and_not_as_proven(world):
+    tracker(world, {"id": "FR-1"}, {"id": "FR-2"})
+    both = {"SEC-1": rule(test_changed_after_red=True), "SEC-2": rule(test="t2", requirements=["FR-2"])}
+    out = make(world, runs=[], designs=[design(world["inputs"], **both)])
+    model, doc = json.loads((out / D.MODEL_FILE).read_text()), (out / D.DOC_FILE).read_text()
+    assert model["summary"] == {"requirements": 2, "proven": 1, "failing": 0, "no_passing_run": 0, "unreviewed": 1}
+    assert rows(out)["FR-1"]["verdict"] == "unreviewed" and "1 of 2 requirements are proven" in doc
+    assert "1 passed, but a test for them changed" in doc and CHANGED_TEST in doc and "no passing run" not in doc
+    assert "| 1 passed but test changed | Passed, test changed, review not recorded |" in doc
+    report = verify(out, world["signer"])
+    assert report.ok and report.stats["unreviewed"] == 1
+    assert "incomplete" in codes(D.verify_dossier(out, anchor_public_key=world["signer"].public_key, require_complete=True))
+
+
+def test_no_word_in_the_records_makes_a_changed_test_reviewed(world):
+    """No record says reliably that the change was looked at: a review of the run, or a field nobody defined, does not."""
     tracker(world, {"id": "FR-1"})
-    out = make(world, runs=[], designs=[design(world["inputs"], **{"SEC-1": rule(test_changed_after_red=True)})])
-    assert rows(out)["FR-1"]["verdict"] == "no_passing_run"
-    assert "the test changed after its first run" in (out / D.DOC_FILE).read_text()
+    state = json.loads((world["build"] / D.STATE_FILE).read_text())
+    state["review_waves"] = [{"gate": "qa_tests", "verdict": "PASS", "summary": "SEC-1: changed test reviewed"}]
+    (world["build"] / D.STATE_FILE).write_text(json.dumps(state))
+    told = rule(test_changed_after_red=True, reviewed=True, test_change_reviewed=True, review={"by": "qa", "test_sha256": "b" * 64})
+    assert rows(make(world, runs=[], designs=[design(world["inputs"], **{"SEC-1": told})]))["FR-1"]["verdict"] == "unreviewed"
+
+
+@pytest.mark.parametrize("more,others,verdict", [
+    ({"result": "failed", "exit_code": 1}, {}, "failing"), ({"result": "skipped"}, {}, "no_passing_run"),
+    ({"exit_code": 137}, {}, "no_passing_run"), ({"command_changed_after_red": True}, {}, "no_passing_run"),
+    ({"code": {"commit": "0" * 40}}, {}, "no_passing_run"),
+    ({}, {"SEC-2": rule(test="t2")}, "unreviewed"), ({}, {"SEC-2": rule(test="t2", result="skipped")}, "no_passing_run"),
+    ({}, {"SEC-2": rule(test="t2", result="failed", exit_code=1)}, "failing"),
+    ({}, {"SEC-2": rule(test="t2", command_changed_after_red=True)}, "no_passing_run")])
+def test_a_changed_test_hides_nothing_else_that_speaks_against_the_requirement(world, more, others, verdict):
+    tracker(world, {"id": "FR-1"})
+    rules = {"SEC-1": rule(test_changed_after_red=True, **more), **others}
+    assert rows(make(world, runs=[], designs=[design(world["inputs"], **rules)]))["FR-1"]["verdict"] == verdict
+
+
+def test_a_changed_test_beside_a_passing_named_test_or_a_file_nobody_ran(world):
+    tracker(world, {"id": "FR-1"}, {"id": "FR-2", "test_files": ["tests/never_ran.py"]})
+    changed = design(world["inputs"], **{"SEC-1": rule(test_changed_after_red=True, requirements=["FR-1", "FR-2"])})
+    got = rows(make(world, runs=[junit(world, ("t", "test_FR_1_a", ""))], designs=[changed]))
+    assert (got["FR-1"]["verdict"], got["FR-2"]["verdict"]) == ("unreviewed", "no_passing_run")
+    got = rows(make(world, "two", runs=[junit(world, ("t", "test_FR_1_a", "<skipped/>"))], designs=[changed]))
+    assert got["FR-1"]["verdict"] == "no_passing_run"
+
+
+# ---------- what the operator dropped ----------
+
+DROP = {"finding": "3:security_impl:HIGH-1", "severity": "HIGH", "question": "HIGH-1 was wrong. Drop it?", "words": "Drop | it",
+        "at": "2026-12-22T11:44:24.257773Z"}
+
+
+def summary(tmp, **kw):
+    path = tmp / "design-summary.json"
+    path.write_text(json.dumps({"format": "bulletproof.design-summary.v1", "workflow": "w", "dropped_by_operator": [DROP], **kw}))
+    return path
+
+
+def test_a_finding_the_operator_dropped_stands_above_the_matrix_with_question_words_and_time(world):
+    out = make(world, attachments=[summary(world["inputs"])])
+    top = (out / D.DOC_FILE).read_text().split("## How to check it")[0]
+    assert "**Findings the operator dropped: 1.**" in top
+    assert "| `3:security_impl:HIGH-1` | HIGH | HIGH-1 was wrong. Drop it? | Drop \\| it | 2026-12-22T11:44:24.257773Z |" in top
+    assert verify(out, world["signer"]).ok
+    model = json.loads((out / D.MODEL_FILE).read_text())
+    assert model["dropped"] == [{**DROP, "path": "evidence/attachments/01-design-summary.json"}]
+
+
+def test_what_the_record_of_a_drop_does_not_say_is_shown_as_not_recorded(world):
+    out = make(world, attachments=[summary(world["inputs"], dropped_by_operator=[{"finding": "F-1"}])])
+    assert "| `F-1` | not recorded | not recorded | not recorded | not recorded |" in (out / D.DOC_FILE).read_text()
+
+
+def test_a_record_without_a_drop_says_so_and_none_at_all_says_nothing(world):
+    doc = (make(world, attachments=[summary(world["inputs"], dropped_by_operator=[])]) / D.DOC_FILE).read_text()
+    assert "The design gate's record names no finding that the operator dropped." in doc
+    assert "the operator dropped" not in (make(world, "two") / D.DOC_FILE).read_text()
+
+
+@pytest.mark.parametrize("dropped", [None, "none", {"F-1": 1}, ["F-1"], [{"severity": "HIGH"}]])
+def test_a_summary_whose_drops_cannot_be_read_is_refused(world, dropped):
+    with pytest.raises(D.DossierError, match="dropped"):
+        make(world, attachments=[summary(world["inputs"], dropped_by_operator=dropped)])
 
 
 ELSEWHERE = {"commit": "0" * 40, "fingerprint": FP}
@@ -587,7 +669,7 @@ NEWER = "2026-12-22T05:00:00.000000Z"
      "failed, but not before the green run"),
     ({"started_at": "2026-12-22T00:00:00.000000Z"}, "no_passing_run", "failed on the same code as the green run"),
     ({"code": {"commit": OTHER, "fingerprint": "sha256:" + "1" * 64}, "started_at": "2026-12-22T00:00:00.000000Z",
-      "test_sha256": "e" * 64}, "no_passing_run", "the test changed after its first run")])
+      "test_sha256": "e" * 64}, "unreviewed", "the test changed after its first failing run")])
 def test_a_red_run_counts_as_the_test_failing_first_only_when_it_was(world, red, verdict, words):
     tracker(world, {"id": "FR-1"})
     tmp = world["inputs"]

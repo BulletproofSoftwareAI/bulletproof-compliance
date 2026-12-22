@@ -103,6 +103,7 @@ RUNS_DIR, SCANS_DIR, ATTACH_DIR = "evidence/runs", "evidence/scans", "evidence/a
 CHECKS_DIR = "evidence/checks"
 DESIGN_DIR = "evidence/design"
 DESIGN_FORMAT = "bulletproof.design-run.v1"
+SUMMARY_FORMAT = "bulletproof.design-summary.v1"  # what conductor-kernel's design gate judged; given as an attachment
 # What a rule's recorded result counts as; None: its test did not run to an end, so it is evidence not seen.
 _RULE_OUTCOME = {"passed": "passed", "failed": "failed", "timeout": "error", "skipped": None, "missing": None,
                  "not_started": None, "crashed": None, "ambiguous": None}
@@ -135,7 +136,10 @@ EPOCH = "1970-01-01T00:00:00.000000Z"
 
 VERDICTS = ("proven", "failing", "no_passing_run")
 VERDICT_LABEL = {"proven": "Proven", "failing": "Failing", "no_passing_run": "No passing test"}
-VERDICT_LABEL_3 = {**VERDICT_LABEL, "no_passing_run": "Not proven"}  # from edition 3: some of its tests may have passed
+# "unreviewed", from edition 3, and in the summary only when there is one: everything for it passed, but a design rule's
+# test changed after its first failing run. No record says reliably that somebody looked at such a change.
+VERDICT_LABEL_3 = {**VERDICT_LABEL, "unreviewed": "Passed, test changed, review not recorded",
+                   "no_passing_run": "Not proven"}  # from edition 3: some of its tests may have passed
 OUTCOMES = ("failed", "error", "passed", "skipped")
 _OUTCOME_RANK = {"skipped": 0, "passed": 1, "failed": 2, "error": 3}  # a test seen twice in one file keeps the higher
 _OUTCOME_RANK_3 = {**_OUTCOME_RANK, "skipped": 1, "passed": 0}  # from edition 3 truly its worst: two tests can share a name
@@ -505,7 +509,7 @@ def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]]
     # evidence the dossier cannot see; the requirement is then never proven, whatever else passed.
     # A design rule for this requirement: its test's green run is a link, and its file counts as seen.
     # A rule whose test did not pass, or that has only its red run, keeps the requirement unproven.
-    rule_links, rule_files, rule_unseen = [], set(), []
+    rule_links, rule_files, rule_unseen, changed = [], set(), [], {}
     names = {f.removeprefix("./") for f in listed}
     for path, run in designs:
         for rule in run["rules"] if run["run"] == "green" or edition > 2 else ():
@@ -514,6 +518,12 @@ def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]]
             tid = _rule_test(rule, edition)
             if rule["outcome"] is None or run["run"] == "red":
                 rule_unseen.append(tid)
+                if run["run"] == "green":  # only the change of its test speaks against it, in every green run that has it
+                    changed[tid] = changed.get(tid, True) and rule.get("unreviewed", False)
+                if rule.get("unreviewed"):
+                    rule_links.append({"run": path, "test": tid, "outcome": "passed_but_test_changed",
+                                       "basis": "rule" if rid in rule["requirements"] else "test_file"})
+                    rule_files.add(rule["file"])
             else:
                 rule_links.append({"run": path, "test": tid, "outcome": rule["outcome"],
                                    "basis": "rule" if edition < 3 or rid in rule["requirements"] else "test_file"})
@@ -544,6 +554,10 @@ def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]]
     # every linked test passed in some run of this commit; before edition 3 one of them was enough
     enough = passed and (edition < 3 or passed == {which(link) for link in links})
     verdict = "failing" if outcomes & {"failed", "error"} else "proven" if enough and not unseen and not unsettled else "no_passing_run"
+    waiting = {t for t, only in changed.items() if only} - ran
+    if verdict == "no_passing_run" and waiting and not unseen and set(unsettled) <= waiting and all(
+            which(link) in passed or link["test"] in waiting and link["outcome"] == "passed_but_test_changed" for link in links):
+        verdict = "unreviewed"
     return {
         "id": rid,
         "description": _text(req.get("description"), 300) or "",
@@ -584,25 +598,41 @@ def parse_design(raw: bytes, path: str, commit: str | None = None, fingerprint: 
         exit_code = r.get("exit_code")
         ended_badly = edition > 2 and not (type(exit_code) is int and (exit_code == 0 or explained and 0 < exit_code < 126))
         command_changed = edition > 2 and r.get("command_changed_after_red") is True
-        void = rec["code_changed_during_run"] or other or ended_badly or command_changed or (
-            edition > 2 and r.get("test_changed_after_red") is True)
+        void = rec["code_changed_during_run"] or other or ended_badly or command_changed
+        test_changed = edition > 2 and r.get("test_changed_after_red") is True
         met = r.get("already_met")
         rules.append({
             "id": _text(rid, 80), "kind": _text(r["kind"], 40), "rule": _text(r["rule"], 300),
             "requirements": [_text(q, 80) for q in r["requirements"]],
             "file": _name(r["file"].removeprefix("./"), 200, edition), "test": _name(r["test"], 300, edition), "result": r["result"],
-            "outcome": None if void and r["result"] == "passed" else _RULE_OUTCOME[r["result"]],
+            "outcome": None if (void or test_changed) and r["result"] == "passed" else _RULE_OUTCOME[r["result"]],
             "already_met": met is True if edition < 3 else _text(met, 200) if isinstance(met, str) else None,
             "test_changed_after_red": r.get("test_changed_after_red") is True,
             "output_sha256": _text(r.get("output_sha256"), 64), "commit": _text(code.get("commit"), 64),
             "fingerprint": _text(code.get("fingerprint"), 80), **({"other_code": other,
                 "exit_code": exit_code if type(exit_code) is int else None, "ended_badly": ended_badly,
                 "command_changed_after_red": command_changed, "started_at": _text(r.get("started_at"), 40),
-                "test_sha256": _text(r.get("test_sha256"), 64)} if edition > 2 else {})})
+                "test_sha256": _text(r.get("test_sha256"), 64)} if edition > 2 else {}),
+            **({"unreviewed": True} if test_changed and not void and r["result"] == "passed" else {})})
     revised = rec.get("revised") if edition > 2 and isinstance(rec.get("revised"), dict) else {}
     return {"run": rec["run"], "code_changed_during_run": rec["code_changed_during_run"], "rules": rules,
             **({"revised": [f"{_text(v.get('id'), 80)} ({_text(v.get('change'), 20)})" for _, v in sorted(revised.items())
                             if isinstance(v, dict)]} if edition > 2 else {})}
+
+
+def _dropped(attachments: list[tuple[str, bytes]]) -> list[dict[str, Any]] | None:
+    """The findings the operator dropped, as the design gate's summary records them. None: no such summary was given."""
+    found = None
+    for path, raw in attachments:
+        rec = _json_or_none(raw)
+        if not isinstance(rec, dict) or rec.get("format") != SUMMARY_FORMAT:
+            continue
+        rows = rec.get("dropped_by_operator")
+        if not isinstance(rows, list) or len(rows) > MAX_ROWS or not all(isinstance(d, dict) and d.get("finding") for d in rows):
+            raise DossierError(f"{path}: the findings the operator dropped cannot be read")
+        found = (found or []) + [{**{k: _text(d.get(k), 1000) for k in ("finding", "severity", "question", "words", "at")},
+                                  "path": path} for d in rows]
+    return found
 
 
 def _pair_runs(designs: list[tuple[str, dict[str, Any]]]) -> None:
@@ -619,8 +649,11 @@ def _pair_runs(designs: list[tuple[str, dict[str, Any]]]) -> None:
                 contradicts = red["result"] == "failed" and green["fingerprint"] and green["fingerprint"] == red["fingerprint"]
                 if contradicts:
                     red["red_was"], green["contradicted"] = "on the same code", True
+                    green.pop("unreviewed", None)
                 if not green["test_sha256"] or green["test_sha256"] != red["test_sha256"]:
                     green["test_changed_after_red"] = True
+                    if green["outcome"] == "passed" and not contradicts and green["test_sha256"] and red["test_sha256"]:
+                        green["unreviewed"] = True
                 if (contradicts or green["test_changed_after_red"]) and green["outcome"] == "passed":
                     green["outcome"] = None
             if same and "red_was" not in red and not (red["started_at"] and any(
@@ -840,6 +873,12 @@ def assemble(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: li
     }
     if edition > 1:  # absent from a dossier made before the field existed
         model["edition" if edition > 2 else "matcher"] = edition
+    unreviewed = sum(r["verdict"] == "unreviewed" for r in rows)
+    if unreviewed:
+        model["summary"]["unreviewed"] = unreviewed
+    dropped = _dropped(attachments) if edition > 2 else None
+    if dropped is not None:
+        model["dropped"] = dropped
     if designs:
         model["design"] = [{"path": path, "sha256": _sha(raw), **run} for (path, raw), (_, run) in zip(designs, design_runs)]
     if checks:  # only when given: a dossier made before recorded checks existed has no such field
@@ -879,7 +918,21 @@ def _run_result(tests: list[dict[str, Any]]) -> str:
     if not tests:
         return "no test"
     counts = Counter(t["outcome"] for t in tests)
-    return ", ".join(f"{counts[o]} {o.replace('_', ' ')}" for o in (*OUTCOMES, "other_commit") if counts[o])
+    return ", ".join(f"{counts[o]} {o.replace('_', ' ')}" for o in (*OUTCOMES, "passed_but_test_changed", "other_commit") if counts[o])
+
+
+def _dropped_result(model: dict[str, Any], _cell: Callable[[Any], str], _code: Callable[[Any], str]) -> list[str]:
+    dropped = model.get("dropped")
+    if dropped is None:
+        return []
+    if not dropped:
+        return ["The design gate's record names no finding that the operator dropped.", ""]
+    said = (lambda value: "not recorded" if value is None or value == "" else _cell(value))
+    return [f"**Findings the operator dropped: {len(dropped)}.** A review reported them, and the operator decided that they need "
+            "no fix. The question is the build agent's wording, the answer is the operator's as the build recorded it.", "",
+            "| Finding | Severity | What the operator was asked | The operator's words | When |", "|---|---|---|---|---|",
+            *(f"| `{_code(d['finding'])}` | {said(d['severity'])} | {said(d['question'])} | {said(d['words'])} | {said(d['at'])} |"
+              for d in dropped), ""]
 
 
 def _checks_result(model: dict[str, Any], _cell: Callable[[Any], str]) -> list[str]:
@@ -922,7 +975,10 @@ def _design_table(model: dict[str, Any], _cell: Callable[[Any], str], _code: Cal
                 code = "no exit code" if r["exit_code"] is None else f"exit code {r['exit_code']}"
                 result += f"; so it does not count: its process ended with {code}, which no failed rule explains" \
                     if r["result"] == "passed" else ""
-            if r["test_changed_after_red"]:
+            if r.get("unreviewed"):
+                result += "; the test changed after its first failing run, and no review of that change is recorded, so it " \
+                          "does not count as proven"
+            elif r["test_changed_after_red"]:
                 result += "; the test changed after its first run, so a person must look at it"
             if r.get("command_changed_after_red"):
                 result += "; the test's command changed after its first run, so a person must look at it"
@@ -959,6 +1015,9 @@ def render_markdown(model: dict[str, Any]) -> str:
         *(["A test counts for a requirement because its name, its file or a design rule says so. That link is the "
            "builder's claim: nothing here shows that the test really checks what the requirement asks, so read the "
            "tests of the requirements that matter most to you.", ""] if edition > 2 else []),
+        *([f"**{s['unreviewed']} passed, but a test for them changed after its first failing run, and no review of that change is "
+           "recorded.** They do not count as proven: a person must look at the changed test.", ""] if s.get("unreviewed") else []),
+        *_dropped_result(model, _cell, _code),
         *_checks_result(model, _cell),
         "## How to check it", "",
         *(["Install `bpc` from bulletproof-compliance and run:", "",
@@ -1060,8 +1119,10 @@ def render_markdown(model: dict[str, Any]) -> str:
                     "to runs), so this requirement is not counted as proven." for f in r["unseen_test_files"]]
             out.append("")
         if r.get("unsettled_rule_tests"):
-            out += [f"- `{_code(t)}`: a design rule's test with no passing run that counts, so this requirement is not "
-                    "proven." for t in r["unsettled_rule_tests"]] + [""]
+            changed = {t["test"] for t in r["tests"] if t["outcome"] == "passed_but_test_changed"}
+            out += [f"- `{_code(t)}`: a design rule's test " + (
+                "that passed, but changed after its first failing run; no review of that change is recorded" if t in changed else
+                "with no passing run that counts") + ", so this requirement is not proven." for t in r["unsettled_rule_tests"]] + [""]
         if not r["tests"]:
             out += ["No test in a recorded run checks this requirement.", ""]
             continue
@@ -1542,6 +1603,8 @@ def _verify_content(root: Path, manifest: Any, payload: bytes | None, anchor_pub
     s = expected["summary"]
     report.stats.update({"project": expected["build"]["project"], "requirements": s["requirements"],
                          "proven": s["proven"], "failing": s["failing"], "no_passing_run": s["no_passing_run"]})
+    if s.get("unreviewed"):
+        report.stats["unreviewed"] = s["unreviewed"]
     if expected.get("checks"):
         report.stats.update({"checks": len(expected["checks"]),
                              "checks_refused": sum(c["verdict"] == "refused" for c in expected["checks"])})
@@ -1590,6 +1653,10 @@ def cmd_keygen(args: argparse.Namespace) -> int:
     return 0
 
 
+def _unreviewed(s: dict[str, Any]) -> str:
+    return f", {s['unreviewed']} passed with a changed test whose review is not recorded" if s.get("unreviewed") else ""
+
+
 def cmd_build(args: argparse.Namespace) -> int:
     try:
         signer = None if args.unsigned else FileSigner.load(args.key)
@@ -1605,7 +1672,7 @@ def cmd_build(args: argparse.Namespace) -> int:
         return 1
     s = model["summary"]
     print(_visible(f"Wrote {args.out}: build {model['build']['id']}, {s['requirements']} requirements: {s['proven']} proven, "
-          f"{s['failing']} failing, {s['no_passing_run']} not proven"
+          f"{s['failing']} failing, {s['no_passing_run']} not proven" + _unreviewed(s)
           + (f"; {len(model['checks'])} recorded checks, {sum(c['verdict'] == 'refused' for c in model['checks'])} "
              f"refused" if model.get("checks") else "") + (f"; signed by key {signer.kid}" if signer else "; UNSIGNED")), file=sys.stderr)
     return 0
@@ -1631,7 +1698,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     if "requirements" in s:
         detail = (f"dossier for build {s['build']} (project {s['project']}), {s['files']} files, "
                   f"{s['requirements']} requirements: {s['proven']} proven, {s['failing']} failing, "
-                  f"{s['no_passing_run']} not proven")
+                  f"{s['no_passing_run']} not proven{_unreviewed(s)}")
         if "checks" in s:
             detail += f"; {s['checks']} recorded checks, {s['checks_refused']} refused"
     else:

@@ -3,6 +3,10 @@
     {
       "path": "evidence/attachments/01-threat-model.md",
       "sha256": "1e24355686a4999b01d1b49ffc1351beea211039b6f335cc3d873ce44e0aa0d6"
+    },
+    {
+      "path": "evidence/attachments/02-design-summary.json",
+      "sha256": "37cda6965972b72e2b35a121d5be016755a4288728e5fa879c98b1b5dd9ce74e"
     }
   ],
   "build": {
@@ -225,7 +229,8 @@
           "started_at": "2026-12-22T01:02:03.000004Z",
           "test": "CHANGED",
           "test_changed_after_red": true,
-          "test_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          "test_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "unreviewed": true
         },
         {
           "already_met": null,
@@ -369,6 +374,30 @@
           "already_met": null,
           "command_changed_after_red": false,
           "commit": "7897df7bc685f74f129043423e6fef759513f966",
+          "ended_badly": false,
+          "exit_code": 0,
+          "file": "tests/test_names.py",
+          "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": "REVIEW",
+          "kind": "security",
+          "other_code": false,
+          "outcome": null,
+          "output_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "requirements": [
+            "SC-3"
+          ],
+          "result": "passed",
+          "rule": "an empty name is refused",
+          "started_at": "2026-12-22T01:02:03.000004Z",
+          "test": "REVIEW",
+          "test_changed_after_red": true,
+          "test_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "unreviewed": true
+        },
+        {
+          "already_met": null,
+          "command_changed_after_red": false,
+          "commit": "7897df7bc685f74f129043423e6fef759513f966",
           "contradicted": true,
           "ended_badly": false,
           "exit_code": 0,
@@ -437,14 +466,24 @@
         }
       ],
       "run": "green",
-      "sha256": "e001cefced0593f689522d00c76a7b456fba0916610f7f51fb0a1ca5f7585bf7"
+      "sha256": "2933ee3b4157cc8c40c0b248b7e7f750f1e96bc671d7aa7c0e9722c791124b20"
+    }
+  ],
+  "dropped": [
+    {
+      "at": "2026-12-22T11:44:24.257773Z",
+      "finding": "3:security_impl:HIGH-1",
+      "path": "evidence/attachments/02-design-summary.json",
+      "question": "HIGH-1 was wrong. Drop it?",
+      "severity": "HIGH",
+      "words": "Drop it"
     }
   ],
   "edition": 3,
   "evidence": {
     "brd_tracker": {
       "path": "evidence/build/BRD-tracker.json",
-      "sha256": "9969c4bb22c9aa5dc3f1c00fb2b383b2ac74288a2677a31141f37b41b6b1d886"
+      "sha256": "fc48a80503308f25e09b6fd202ae89843ec794deab224db55bcde829addd2278"
     },
     "conductor_state": {
       "path": "evidence/build/conductor-state.json",
@@ -512,6 +551,12 @@
       "tests": [
         {
           "basis": "rule",
+          "outcome": "passed_but_test_changed",
+          "run": "evidence/design/02-more-green.json",
+          "test": "tests/test_names.py::CHANGED"
+        },
+        {
+          "basis": "rule",
           "outcome": "passed",
           "run": "evidence/design/02-more-green.json",
           "test": "tests/test_names.py::FIRST"
@@ -557,6 +602,25 @@
       "unseen_test_files": [],
       "unsettled_rule_tests": [],
       "verdict": "no_passing_run"
+    },
+    {
+      "description": "",
+      "id": "SC-3",
+      "priority": null,
+      "tests": [
+        {
+          "basis": "rule",
+          "outcome": "passed_but_test_changed",
+          "run": "evidence/design/02-more-green.json",
+          "test": "tests/test_names.py::REVIEW"
+        }
+      ],
+      "tracker_status": null,
+      "unseen_test_files": [],
+      "unsettled_rule_tests": [
+        "tests/test_names.py::REVIEW"
+      ],
+      "verdict": "unreviewed"
     }
   ],
   "runs": [
@@ -646,6 +710,7 @@
     "failing": 0,
     "no_passing_run": 5,
     "proven": 0,
-    "requirements": 5
+    "requirements": 6,
+    "unreviewed": 1
   }
 }

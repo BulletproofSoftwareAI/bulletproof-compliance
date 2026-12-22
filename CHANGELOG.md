@@ -14,7 +14,8 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 - **`bpc dossier`: a requirement counted as proven when only one of its tests had passed.** Now every linked
   test must pass; one that was skipped in every run keeps the requirement at "Not proven". A test whose
   JUnit suite names another commit than the build's (a `commit` property) no longer counts, and the dossier's
-  notes say so. A recorded check that names other code than the build's (`--commit`, or `--fingerprint`) no
+  notes say so. A test counts only for the id its name really carries, so a requirement whose id is the end of a longer one can
+  lose its "proven" when a dossier is built again. A recorded check that names other code than the build's (`--commit`, or `--fingerprint`) no
   longer passes, also with `--check`. Dossiers made before keep the rule they were made with.
 
 - **`bpc dossier`: tests that JUnit marks as not run, and failures in an XML namespace, counted as passed.** Two
@@ -30,6 +31,10 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
   title (`FR-2: rejects bad urls`) and by file path. `--unsigned` makes a dossier marked UNSIGNED in its first
   line, and `verify --unsigned` (in Python: `verify_dossier(..., unsigned=True)`) checks it against its own evidence without ever printing VERIFIED or exiting 0. A dossier can be built from recorded checks or a green design run without
   JUnit. The document now says that the link between a test and a requirement is the builder's claim.
+- **Proof dossier: dropped findings and changed tests are shown.** With the design gate's summary attached, the document lists
+  every finding the operator dropped, with the question, the operator's words and the time. A requirement whose design rule
+  passed with a test that changed after its first failing run is "Passed, test changed, review not recorded": counted apart
+  (`unreviewed` in the summary, only when there is one) and not as proven.
 - **Dossiers stay verifiable when bpc changes.** Each carries the edition of its rules and text (now 3), and
   `verify` works it out and renders it by that edition. A dossier made by 0.2.0 verifies, with a warning that
   its rules were looser; one of a newer edition asks for a newer bpc and is not called changed.
