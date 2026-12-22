@@ -429,6 +429,23 @@ def test_an_unsigned_check_of_a_folder_with_a_signature_asks_for_the_key(world):
     assert not report.ok and "--anchor" in " ".join(str(e) for e in report.errors)
 
 
+def test_a_signed_dossier_without_its_signature_is_no_unsigned_one(world):
+    out = make(world)
+    (out / D.SIG_FILE).unlink()
+    report = D.verify_dossier(out, anchor_public_key=None, unsigned=True)
+    assert "not the model of an unsigned dossier" in " ".join(str(e) for e in report.errors)
+
+
+def test_no_edition_before_the_third_made_unsigned_dossiers(tmp_path):
+    out, _ = golden("0.2.0", tmp_path)
+    (out / D.SIG_FILE).unlink()
+    model = {**json.loads((out / D.MODEL_FILE).read_text()), "signer": None}
+    (out / D.MODEL_FILE).write_bytes(D.model_json(model))
+    (out / D.DOC_FILE).write_text(D.render_markdown(model))
+    report = D.verify_dossier(out, anchor_public_key=None, unsigned=True)
+    assert not report.ok and "no bpc" in " ".join(str(e) for e in report.errors)
+
+
 # ---------- what the operator dropped ----------
 
 DROP = {"finding": "3:security_impl:HIGH-1", "severity": "HIGH", "question": "HIGH-1 was wrong. Drop it?", "words": "Drop | it",
