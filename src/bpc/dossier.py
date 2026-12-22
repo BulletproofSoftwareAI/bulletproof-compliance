@@ -481,43 +481,53 @@ def _rule_test(rule: dict[str, Any], edition: int = EDITION) -> str:
 
 
 def _changed_in_junit(tests: dict[str, str], marked: list[dict[str, Any]]) -> dict[str, bool]:
-    """The JUnit tests that are the changed test of a design rule, each with whether the change is all that speaks
-    against it. Runners write one test in many ways, so in doubt it is the same: only a file or class that JUnit names
-    and that is another one, or another title, keeps a test out."""
+    """The passed JUnit tests that are the changed test of a design rule, each with whether the change is all that speaks
+    against it. Runners write one test in many ways: the titles are compared from their end, and a file or class keeps a
+    test out only where JUnit names one and it is another."""
     def plain(text: str) -> str:
-        return " ".join(re.sub(r">|::", " ", text).split())
+        return " " + " ".join(re.sub(r">|::", " ", text).split())
+
+    def path(text: str) -> list[str]:
+        return text.replace("\\", "/").split("/")
 
     def ends_alike(a: list[str], b: list[str]) -> bool:
         n = min(len(a), len(b))
         return n > 0 and a[-n:] == b[-n:]
 
-    def same(rule: dict[str, Any], cls: str, title: str) -> bool:
-        name, file = rule["test"].removeprefix(rule["file"] + "::"), rule["file"].replace("\\", "/").split("/")
+    def python_place(cls: str, module: list[str], scopes: list[str]) -> bool:
+        parts = [x for x in cls.split(".") if x]
+        if not parts or len(parts) == 1 and parts[0][0].isupper():  # no module, or a class alone
+            return not scopes or not parts or parts[-1] == scopes[-1]
+        return any(ends_alike(parts[:n], module) for n in range(1, len(parts) + 1)) and (not scopes or parts[-1] == scopes[-1])
+
+    def other_place(cls: str, file: list[str]) -> bool:
+        stem, _, ending = file[-1].rpartition(".")
+        if ending == "java":
+            return not cls or cls.rpartition(".")[2].partition("$")[0] == stem
+        script = r"[cm]?[jt]sx?"
+        named = re.search(rf"\.{script}$" if re.fullmatch(script, ending) else re.escape("." + ending) + "$", cls)
+        return not named or ends_alike(path(cls), file)
+
+    python: dict[str, list[tuple[dict[str, Any], list[str], list[str]]]] = {}
+    others: dict[str, list[tuple[dict[str, Any], str, list[str]]]] = {}  # by the last word, which two alike titles share
+    for rule in marked:
+        name, file = rule["test"].removeprefix(rule["file"] + "::"), path(rule["file"])
         if rule["file"].endswith(".py"):
             *scopes, last = re.split(r"::|\.", name.partition("[")[0])
-            parts, module = [x for x in cls.split(".") if x], [*file[:-1], file[-1][:-3]]
-            if title.partition("[")[0] != last:
-                return False
-            if len(parts) < 2 and parts != module[-1:]:  # no module that could be compared
-                return True
-            return any(ends_alike(parts[:n], module) for n in range(1, len(parts) + 1)) and (not scopes or parts[-1] == scopes[-1])
-        a, b = f" {plain(name)}", f" {plain(title)}"
-        suffix = "." + file[-1].rpartition(".")[2]
-        return (a.endswith(b) or b.endswith(a)) and (not cls.endswith(suffix) or ends_alike(cls.replace("\\", "/").split("/"), file))
-
-    def key(text: str) -> str:  # two titles of which one ends with the other share their last word
-        return (plain(text).split() or [""])[-1]
-
-    by_key: dict[str, list[dict[str, Any]]] = {}
-    for rule in marked:
-        python = rule["file"].endswith(".py")
-        by_key.setdefault(re.split(r"::|\.", rule["test"].removeprefix(rule["file"] + "::").partition("[")[0])[-1] if python
-                          else key(rule["test"]), []).append(rule)
+            python.setdefault(last, []).append((rule, [*file[:-1], file[-1][:-3]], scopes))
+        else:
+            title = plain(name)
+            others.setdefault(title.rpartition(" ")[2], []).append((rule, title, file))
     found = {}
     for tid, outcome in tests.items():
-        cls, title = tid.split("::", 1)
-        rules = [*by_key.get(title.partition("[")[0], ()), *by_key.get(key(title), ())] if outcome == "passed" and by_key else []
-        hits = [r for r in rules if same(r, cls, title)]
+        if outcome != "passed":
+            continue
+        cls, name = tid.split("::", 1)
+        hits = [r for r, module, scopes in python.get(name.partition("[")[0], ()) if python_place(cls, module, scopes)]
+        if others:
+            title = plain(name)
+            hits += [r for r, rule_title, file in others.get(title.rpartition(" ")[2], ())
+                     if (title.endswith(rule_title) or rule_title.endswith(title)) and other_place(cls, file)]
         if hits:
             found[tid] = all(r.get("unreviewed", False) for r in hits)
     return found
@@ -590,7 +600,7 @@ def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]]
                 "test_file" if any(_in_module(cls, m, edition) for m in modules) else None
             if basis is None:
                 continue
-            only = (changed_tests or {}).get(path, {}).get(tid)
+            only = (changed_tests or {}).get(path, {}).get(tid) if outcome == "passed" else None
             if only is not None:  # a changed test proves nothing here either
                 outcome, changed[tid] = "passed_but_test_changed", changed.get(tid, True) and only
             links.append({"run": path, "test": tid, "outcome": outcome, "basis": basis})

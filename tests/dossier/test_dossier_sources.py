@@ -4,6 +4,7 @@ dossier made without a key. Each refusal has the accepted case beside it as its 
 import json
 import random
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -566,11 +567,33 @@ PY, JS = "tests/t.py", "tests/a.test.ts"
     (PY, "test_FR_2_a[a.b]", "tests.t", "test_FR_2_a[a.b]", True), (PY, "test_FR_2_a", "", "test_FR_2_a", True),
     (PY, "TestX::test_FR_2_a", "tests.t.MyTestX", "test_FR_2_a", False), (PY, "TestX::test_FR_2_a", "tests.t", "test_FR_2_a", False),
     (PY, "test_FR_2_a", "tests.u", "test_FR_2_a", False), (PY, "test_FR_2_a", "other.t", "test_FR_2_a", False),
+    ("test_a.py", "test_FR_2_a", "test_b", "test_FR_2_a", False), ("tests/test_a.py", "test_FR_2_a", "test_a", "test_FR_2_a", True),
+    (PY, "test_FR_2_a", "TestX", "test_FR_2_a", True),
+    (JS, "FR-2: rejects", "tests/b.test.tsx", "FR-2: rejects", False), (JS, "FR-2: rejects", "tests/b.spec.mjs", "FR-2: rejects", False),
+    ("src/LinkTest.java", "test_FR_2_a", "com.x.OtherTest", "test_FR_2_a", False), ("src/LinkTest.java", "test_FR_2_a", "com.x.LinkTest$Deep", "test_FR_2_a", True),
     ("link_test.go", "TestFR_2_a", "example.com/links", "TestFR_2_a", True), ("src/LinkTest.java", "test_FR_2_a", "com.x.LinkTest", "test_FR_2_a", True)])
 def test_a_changed_test_is_known_in_junit_by_its_name_and_by_its_file_where_junit_gives_one(file, name, cls, title, same):
     title = title.replace("&gt;", ">")
     marked = [{"file": file, "test": name, "unreviewed": True}]
     assert D._changed_in_junit({f"{cls}::{title}": "passed", "x::unrelated": "passed"}, marked) == ({f"{cls}::{title}": True} if same else {})
+
+
+def test_a_test_of_another_commit_is_not_called_passed_because_it_changed(world):
+    tracker(world, {"id": "FR-1"}, {"id": "FR-2"})
+    path = world["inputs"] / "two.xml"
+    case = "<testcase classname='tests.t' name='test_FR_2_a'>{}</testcase>"
+    path.write_text(f"<testsuites><testsuite>{case.format('')}</testsuite><testsuite><properties><property name='commit' value='{OTHER}'/></properties>"
+                    f"{case.format('<failure/>')}</testsuite></testsuites>")
+    out = make(world, runs=[path], designs=[design(world["inputs"], **{"A": rule(file="tests/t.py", test="test_FR_2_a", **MARKED)})])
+    row = rows(out)["FR-2"]
+    assert row["verdict"] == "no_passing_run" and sorted(t["outcome"] for t in row["tests"]) == ["other_commit", "passed_but_test_changed"]
+
+
+def test_many_tests_and_many_changed_rules_are_compared_in_good_time():
+    marked = [{"file": JS, "test": f"case {n} works", "unreviewed": True} for n in range(1000)]
+    began = time.monotonic()
+    assert len(D._changed_in_junit({f"{JS}::suite > case {n} works": "passed" for n in range(20000)}, marked)) == 1000
+    assert time.monotonic() - began < 20  # about 50 s when every pair is prepared again
 
 
 def test_many_requirements_do_not_multiply_the_work_of_finding_changed_tests(world, monkeypatch):
@@ -593,7 +616,9 @@ def test_a_mark_never_makes_any_requirement_stronger(world, rounds=250):
         brd = {"requirements": [{"id": i, **({"test_files": ["tests/t.py"]} if dice.random() < .2 else {})} for i in ids]}
         cases = "".join(f"<testcase classname='{dice.choice(['tests.t', 'tests.u'])}' name='{n}'>{dice.choice(['', '', '', '<skipped/>', '<failure/>'])}</testcase>"
                         for n in names if dice.random() < .7)
-        runs = [("evidence/runs/01-j.xml", f"<testsuite>{cases}</testsuite>".encode())]
+        elsewhere = "".join(f"<testcase classname='tests.t' name='{n}'>{dice.choice(['', '<failure/>'])}</testcase>" for n in names if dice.random() < .3)
+        runs = [("evidence/runs/01-j.xml", (f"<testsuites><testsuite>{cases}</testsuite><testsuite><properties><property name='commit' value='{OTHER}'/>"
+                                            f"</properties>{elsewhere}</testsuite></testsuites>").encode())]
         sets = [{f"R{n}": dict(file=dice.choice(["tests/t.py", "tests/u.py"]), test=dice.choice(names), requirements=dice.sample(ids, dice.choice([1, 1, 2])),
                                result=dice.choice(["passed"] * 5 + ["skipped", "failed"]), exit_code=dice.choice([0] * 6 + [137]),
                                mark=dice.random() < .4, code={"commit": COMMIT if dice.random() < .9 else OTHER})
@@ -612,6 +637,11 @@ def test_a_mark_never_makes_any_requirement_stronger(world, rounds=250):
             seen.add((before, now))
             assert now == before or (before, now) in {("proven", "unreviewed"), ("proven", "no_passing_run")}, (brd, cases, sets, i, before, now)
             assert now not in ("proven", "unreviewed") or with_marks[i][1], (brd, cases, sets, i)
+            tests = [(t["run"], t["test"], t["outcome"]) for t in without[i][1]]
+            for t in with_marks[i][1]:  # and only a test that passed on this build is called one that passed but changed
+                was = "passed" if t["outcome"] == "passed_but_test_changed" else t["outcome"]
+                assert (t["run"], t["test"], was) in tests or t["run"].startswith(D.DESIGN_DIR), (cases, elsewhere, sets, i, t)
+                assert [x["outcome"] for x in with_marks[i][1]].count("other_commit") == [x[2] for x in tests].count("other_commit"), (elsewhere, sets, i)
     assert {("proven", "proven"), ("proven", "unreviewed"), ("no_passing_run", "no_passing_run"), ("failing", "failing")} <= seen
 
 
