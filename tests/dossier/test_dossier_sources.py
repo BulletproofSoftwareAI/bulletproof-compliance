@@ -557,6 +557,10 @@ PY, JS = "tests/t.py", "tests/a.test.ts"
 @pytest.mark.parametrize("file,name,cls,title,same", [
     (JS, "FR-2: rejects", "links FR-2: rejects", "links FR-2: rejects", True),  # jest-junit as it comes
     (JS, "FR-2: loads config.js", "links FR-2: loads config.js", "links FR-2: loads config.js", True),
+    (JS, "FR-2: loads", "config.js", "FR-2: loads", True), (JS, "FR-2: loads", "config.js", "config.js FR-2: loads", True),
+    (JS, "FR-2: loads config.js", "FR-2: loads config.js", "links FR-2: loads config.js", True), (JS, "FR-2: loads", "src/config.js", "FR-2: loads", True),
+    (JS, "FR-2: loads", "FR-2: reads tests/a.js", "FR-2: loads", True), (JS, "FR-2: loads", "tests/b.js", "FR-2: loads", False),
+    (JS, "FR-2: loads", "b.test.js", "FR-2: loads", False), (JS, "FR-2: loads", "web/__tests__/b.tsx", "FR-2: loads", False),
     (JS, "FR-2: rejects", JS, "links FR-2: rejects", True), (JS, "links FR-2: rejects", JS, "FR-2: rejects", True),
     (JS, "links::FR-2: rejects", JS, "links &gt; FR-2: rejects", True), (JS, "FR-2: Foo::bar rejects", JS, "links &gt; FR-2: Foo::bar rejects", True),
     (JS, "FR-2: Foo::bar rejects", "links FR-2: Foo::bar rejects", "links FR-2: Foo::bar rejects", True),

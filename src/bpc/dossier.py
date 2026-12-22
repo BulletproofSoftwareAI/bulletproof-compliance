@@ -500,15 +500,15 @@ def _changed_in_junit(tests: dict[str, str], marked: list[dict[str, Any]]) -> di
             return not scopes or not parts or parts[-1] == scopes[-1]
         return any(ends_alike(parts[:n], module) for n in range(1, len(parts) + 1)) and (not scopes or parts[-1] == scopes[-1])
 
-    def script_place(cls: str, name: str, file: list[str]) -> bool:
-        if cls == name:  # jest writes the title there; it can end like a file
-            return True
+    def script_place(cls: str, file: list[str]) -> bool:
         stem, _, ending = file[-1].rpartition(".")
         if ending == "java":
             return not cls or cls.rpartition(".")[2].partition("$")[0] == stem
         script = r"[cm]?[jt]sx?"
         named = re.search(rf"\.{script}$" if re.fullmatch(script, ending) else re.escape("." + ending) + "$", cls)
-        return not named or ends_alike(path(cls), file)
+        # A title or a describe block can end like a file too, so only what looks like a file of tests is one.
+        tests_file = re.search(r"^\S*[._-](test|spec)\.\w+$|^(\S*[/\\])?(__tests__|tests?|specs?|e2e)[/\\]\S*$", cls)
+        return not (named and tests_file) or ends_alike(path(cls), file)
 
     python: dict[str, list[tuple[dict[str, Any], list[str], list[str]]]] = {}
     others: dict[str, list[tuple[dict[str, Any], str, list[str]]]] = {}  # by the last word, which two alike titles share
@@ -529,7 +529,7 @@ def _changed_in_junit(tests: dict[str, str], marked: list[dict[str, Any]]) -> di
         if others:
             title = plain(name)
             hits += [r for r, rule_title, file in others.get(title.rpartition(" ")[2], ())
-                     if (title.endswith(rule_title) or rule_title.endswith(title)) and script_place(cls, name, file)]
+                     if (title.endswith(rule_title) or rule_title.endswith(title)) and script_place(cls, file)]
         if hits:
             found[tid] = all(r.get("unreviewed", False) for r in hits)
     return found
