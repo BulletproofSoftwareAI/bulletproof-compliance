@@ -3,7 +3,7 @@
     python tools/build_catalogs.py
 
 SOC 2, ISO/IEC 27001 and SLSA text is not ours to copy. These catalogs carry the
-framework's requirement identifiers with one-sentence summaries written for
+framework's requirement identifiers with short summaries written for
 this project; the normative text is in the source publication, which the
 catalog's metadata names. NIST catalogs are vendored unchanged from
 usnistgov/oscal-content instead (public domain, CC0).
@@ -204,23 +204,28 @@ CATALOGS = {
     },
     "eu-ai-act-2024": {
         "title": "EU Artificial Intelligence Act, Regulation (EU) 2024/1689: selected obligations (summaries)",
-        "version": "OJ L, 2024/1689, 12.7.2024",
+        "modified": "2026-12-22T00:00:00.000000Z",
+        "version": "OJ L, 2024/1689, 12.7.2024, as amended by Regulation (EU) 2026/1744 (OJ L, 2026/1744, 24.7.2026)",
         "source": "Regulation (EU) 2024/1689 of the European Parliament and of the Council (Artificial Intelligence "
-                  "Act), https://eur-lex.europa.eu/eli/reg/2024/1689/oj",
+                  "Act), https://eur-lex.europa.eu/eli/reg/2024/1689/oj, amended by Regulation (EU) 2026/1744, "
+                  "https://eur-lex.europa.eu/eli/reg/2026/1744/oj; checked on 2026-12-22",
         "rights": "Article numbers refer to Regulation (EU) 2024/1689. The summaries are bulletproof-compliance's own "
                   "wording and are not legal advice; the text published in the Official Journal is authoritative. "
                   "Most obligations apply only to providers or deployers of high-risk AI systems or providers of "
                   "general-purpose AI models.",
         "groups": {
             "general": ("General provisions and prohibited practices", {
-                "Art.4": "Providers and deployers take measures so that their staff dealing with AI systems have "
-                         "sufficient AI literacy.",
-                "Art.5": "AI practices the Act prohibits are not placed on the market, put into service or used.",
+                "Art.4": "Providers and deployers take measures to support the AI literacy of their staff and others "
+                         "who operate or use AI systems for them; no set level per person is required.",
+                "Art.5": "The AI practices the Act prohibits are banned; the article says for each one whether that "
+                         "means placing the system on the market, putting it into service or using it, and under "
+                         "which conditions.",
             }),
             "high-risk-requirements": ("Requirements for high-risk AI systems", {
                 "Art.9": "A risk management system runs throughout the life cycle of a high-risk AI system.",
                 "Art.10": "Training, validation and testing data meet data governance and quality criteria.",
-                "Art.11": "Technical documentation is drawn up before the system is placed on the market and kept current.",
+                "Art.11": "Technical documentation is drawn up before the system is placed on the market or put into"
+                          " service, and kept current.",
                 "Art.12": "The system technically allows automatic recording of events (logs) over its lifetime.",
                 "Art.13": "The system is transparent enough for deployers to interpret and use its output, with "
                           "instructions for use.",
@@ -232,12 +237,19 @@ CATALOGS = {
                 "Art.17": "Providers put a documented quality management system in place.",
                 "Art.18": "Providers keep the required documentation available to authorities for ten years.",
                 "Art.19": "Providers keep the logs their systems generate automatically, where under their control.",
-                "Art.20": "Providers take corrective action, and inform others, when a system does not conform.",
+                "Art.20": "Providers that consider or have reason to consider that a system does not conform "
+                          "immediately take corrective action, such as correcting, withdrawing, disabling or "
+                          "recalling it, and inform the parties concerned.",
                 "Art.43": "High-risk systems go through the applicable conformity assessment procedure.",
                 "Art.47": "Providers draw up an EU declaration of conformity for each high-risk system.",
-                "Art.49": "Providers register high-risk systems in the EU database before placing them on the market.",
-                "Art.72": "Providers run a post-market monitoring system proportionate to the risks.",
-                "Art.73": "Providers report serious incidents to market surveillance authorities.",
+                "Art.49": "Providers register themselves and their Annex III systems in the EU database before "
+                          "placing them on the market or putting them into service, also systems they judge not "
+                          "high-risk under Article 6(3); high-risk critical infrastructure systems are registered at"
+                          " national level, and public authorities register their use of a system.",
+                "Art.72": "Providers run a post-market monitoring system proportionate to the nature of the AI "
+                          "technologies and the risks.",
+                "Art.73": "Providers report serious incidents to the market surveillance authorities, or to the AI "
+                          "Office where it alone is competent (Article 75).",
             }),
             "deployer-obligations": ("Obligations of deployers of high-risk AI systems", {
                 "Art.26": "Deployers use high-risk systems according to their instructions, assign human oversight "
@@ -245,12 +257,16 @@ CATALOGS = {
                 "Art.27": "Certain deployers assess the impact of high-risk systems on fundamental rights before use.",
             }),
             "transparency": ("Transparency obligations for certain AI systems", {
-                "Art.50": "People are told when they interact with an AI system, and synthetic content is marked "
-                          "as artificially generated.",
+                "Art.50": "Providers build systems so that people know they interact with AI, and mark synthetic "
+                          "content as artificially generated in a machine-readable way; deployers disclose deep "
+                          "fakes and certain other uses. The article lists exceptions, such as obvious cases and "
+                          "assistive standard editing.",
             }),
             "gpai": ("General-purpose AI models", {
                 "Art.53": "Providers of general-purpose AI models keep technical documentation, inform downstream "
-                          "providers, respect copyright and publish a training-content summary.",
+                          "providers, respect copyright and publish a training-content summary. The first two do not"
+                          " bind models under a free and open-source licence whose parameters and information are "
+                          "public, unless they have systemic risk.",
                 "Art.55": "Providers of general-purpose AI models with systemic risk evaluate and mitigate that risk, "
                           "report serious incidents and ensure cybersecurity.",
             }),
@@ -366,9 +382,10 @@ def catalog(key: str, spec: dict) -> dict:
                          for rid, text in reqs.items()],
         })
     return {"catalog": {
-        "uuid": _uuid("catalog", key),
+        "uuid": _uuid("catalog", key + ("/" + spec["modified"] if "modified" in spec else "")),
         "metadata": {
-            "title": spec["title"], "last-modified": MODIFIED, "version": spec["version"], "oscal-version": "1.2.3",
+            "title": spec["title"], "last-modified": spec.get("modified", MODIFIED), "version": spec["version"],
+            "oscal-version": "1.2.3",
             "props": [{"name": "keywords", "value": key}],
             "remarks": f"Source: {spec['source']}.\n\n{spec['rights']}",
         },

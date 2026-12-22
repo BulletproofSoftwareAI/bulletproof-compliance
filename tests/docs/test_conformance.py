@@ -7,7 +7,7 @@ import uuid
 import pytest
 
 from bpc.controls.engine import ORG_PROJECT, default_controls, parse_controls
-from bpc.controls.frameworks import FRAMEWORKS
+from bpc.controls.frameworks import FRAMEWORKS, catalog, requirements
 from bpc.core.signing import Keyring, dsse_verify
 from bpc.docs import conformance
 from bpc.docs.base import CheckpointRef, DocumentError
@@ -211,6 +211,43 @@ def test_framework_notes_are_shown(ledger):
     assert "not a Statement of Applicability" in md
     md = conformance.render_markdown(model_of(ledger, "nist-sp-800-218a"))
     assert "apply only if the team trains or fine-tunes models" in md
+
+
+def test_the_eu_ai_act_report_uses_the_amended_text_and_its_dates(ledger):
+    """Regulation (EU) 2026/1744 replaced Article 4 and moved the high-risk requirements to later dates."""
+    populate(ledger)
+    ledger.checkpoint()
+    md = conformance.render_markdown(model_of(ledger, "eu-ai-act-2024"))
+    version = catalog("eu-ai-act-2024")["metadata"]["version"]
+    assert "2026/1744" in version and version in md
+    for said in ("Articles 4 and 5 since 2 February 2025", "4 in its present wording since 27 July 2026",
+                 "(ba) and (bb), with paragraphs 1a and 1b, since 2 December 2026",
+                 "Articles 53 and 55 since 2 August 2025",
+                 "Articles 9 to 20 and 26 from 2 December 2027 for high-risk systems under Article 6(2) and Annex III",
+                 "from 2 August 2028 for those under Article 6(1) and Annex I.",
+                 "Article 27 from 2 December 2027; it covers only systems under Article 6(2)",
+                 "Article 50 since 2 August 2026, high-risk or not",
+                 "Articles 43, 47, 49, 72 and 73 since 2 August 2026",
+                 "exceptions that this report does not work out: Article 111 for systems and models",
+                 "Article 2(2), under which none of the articles listed here applies to high-risk systems under Article "
+                 "6(1) related to products under Annex I, Section B",
+                 "Article 2(13), under which the Commission may limit Articles 9 to 15 and 17 to 25",
+                 "Article 5(2), which asks for the assessment of Article 27 and the registration of Article 49 for "
+                 "real-time remote biometric identification since 2 February 2025",
+                 "but the rules that class a system as high-risk apply only from the two later dates",
+                 "that were already on the market or in service"):
+        assert said in md, said
+    reqs = requirements("eu-ai-act-2024")
+    for art, said in {"Art.4": "no set level per person is required", "Art.5": "for each one whether",
+                      "Art.11": "or put into service", "Art.20": "or have reason to consider",
+                      "Art.49": "critical infrastructure systems are registered at national level",
+                      "Art.50": "machine-readable", "Art.53": "unless they have systemic risk",
+                      "Art.72": "the nature of the AI technologies", "Art.73": "the AI Office"}.items():
+        assert said in reqs[art].text, art
+    text = requirements("eu-ai-act-2024")["Art.4"].text
+    assert text in md and "support" in text and "sufficient" not in text
+    # OSCAL: a changed document gets a new uuid; reports issued before cite this one, with the old text
+    assert catalog("eu-ai-act-2024")["uuid"] != "e18f1cd2-791d-56c1-b426-250d9aff892a"
 
 
 def test_failing_changes_are_listed_under_their_control(ledger, signer, seal, tmp_path):

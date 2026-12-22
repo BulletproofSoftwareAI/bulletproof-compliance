@@ -138,7 +138,7 @@ Results are `satisfied`, `failing` (listing the failing pull requests), `stale`,
 | ISO/IEC 27001:2022 A.8.25 to A.8.34 | 10 | identifiers plus our own summaries |
 | SLSA v1.2 Build and Source tracks | 7 | our own summaries |
 | ISO/IEC 42001:2023 Annex A | 38 | identifiers plus our own summaries |
-| EU AI Act, Regulation (EU) 2024/1689 | 24 articles | article numbers plus our own summaries |
+| EU AI Act, Regulation (EU) 2024/1689 as amended by (EU) 2026/1744 | 24 articles | article numbers plus our own summaries |
 | NYDFS 23 NYCRR Part 500 (2023 amendment) | 16 sections | section numbers plus our own summaries |
 | IT general controls for SOX 404 | 14 | our own model (SOX and PCAOB do not number ITGCs) |
 | NAIC Insurance Data Security Model Law #668 | 11 | section numbers plus our own summaries |

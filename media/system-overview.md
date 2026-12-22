@@ -84,7 +84,7 @@ Every document issued by `bpcd` is byte-reproducible from its cited checkpoint, 
 | ISO/IEC 27001:2022 A.8.25 to A.8.34 | 10 | Identifiers plus internal summaries |
 | SLSA v1.2 Build and Source tracks | 7 | Internal summaries |
 | ISO/IEC 42001:2023 Annex A | 38 | Identifiers plus internal summaries |
-| EU AI Act, Regulation (EU) 2024/1689 | 24 articles | Article numbers plus internal summaries (Article 4 mapped) |
+| EU AI Act, Regulation (EU) 2024/1689 as amended by (EU) 2026/1744 | 24 articles | Article numbers plus internal summaries (Article 4 mapped) |
 | NYDFS 23 NYCRR Part 500 (2023 amendment) | 16 sections | Section numbers plus internal summaries |
 | IT general controls for SOX 404 | 14 | Internal model (SOX/PCAOB unnumbered ITGCs) |
 | NAIC Insurance Data Security Model Law #668 | 11 | Section numbers plus internal summaries |
