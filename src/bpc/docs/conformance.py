@@ -63,7 +63,17 @@ NOTES: dict[str, list[str]] = {
     "aicpa-tsc-2017": ["Criterion summaries are this tool's own wording; AICPA text is not reproduced. A SOC 2 "
                        "report can only be issued by an independent CPA firm."],
     "eu-ai-act-2024": ["Most obligations bind providers and deployers of high-risk AI systems or general-purpose "
-                       "AI models. This report is not legal advice."],
+                       "AI models. This report is not legal advice.",
+                       "Text used: OJ L, 2024/1689, 12.7.2024, as amended by Regulation (EU) 2026/1744 (OJ L, "
+                       "2026/1744, 24.7.2026).",
+                       "Dates of application (Article 113 as amended): Articles 4 and 5 since 2 February 2025; "
+                       "Article 4 in its present wording since 27 July 2026, and the two prohibitions added in Article 5(1)(ba) and (bb) from 2 December 2026. Articles 53 "
+                       "and 55 since 2 August 2025. Articles 9 to 20, 26 and 27 from 2 December 2027 for high-risk "
+                       "systems under Article 6(2) and Annex III, and from 2 August 2028 for those under Article "
+                       "6(1) and Annex I. Articles 43, 47, 49, 50, 72 and 73 since 2 August 2026; the rules that "
+                       "class a system as high-risk apply only from the two later dates.",
+                       "Providers of systems that generate synthetic content and were on the market before 2 August "
+                       "2026 have until 2 December 2026 to comply with Article 50(2) (Article 111(4))."],
     "nydfs-500-2023": ["Section summaries are this tool's own wording. This report is not legal advice."],
     "naic-668": ["Section summaries are this tool's own wording. State enactments of the model law differ."],
     "sox-itgc": ["SOX does not number IT general controls; these requirements are this tool's own model of the "

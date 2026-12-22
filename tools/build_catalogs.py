@@ -204,17 +204,19 @@ CATALOGS = {
     },
     "eu-ai-act-2024": {
         "title": "EU Artificial Intelligence Act, Regulation (EU) 2024/1689: selected obligations (summaries)",
-        "version": "OJ L, 2024/1689, 12.7.2024",
+        "modified": "2026-12-22T00:00:00.000000Z",
+        "version": "OJ L, 2024/1689, 12.7.2024, as amended by Regulation (EU) 2026/1744 (OJ L, 2026/1744, 24.7.2026)",
         "source": "Regulation (EU) 2024/1689 of the European Parliament and of the Council (Artificial Intelligence "
-                  "Act), https://eur-lex.europa.eu/eli/reg/2024/1689/oj",
+                  "Act), https://eur-lex.europa.eu/eli/reg/2024/1689/oj, amended by Regulation (EU) 2026/1744, "
+                  "https://eur-lex.europa.eu/eli/reg/2026/1744/oj; checked on 2026-12-22",
         "rights": "Article numbers refer to Regulation (EU) 2024/1689. The summaries are bulletproof-compliance's own "
                   "wording and are not legal advice; the text published in the Official Journal is authoritative. "
                   "Most obligations apply only to providers or deployers of high-risk AI systems or providers of "
                   "general-purpose AI models.",
         "groups": {
             "general": ("General provisions and prohibited practices", {
-                "Art.4": "Providers and deployers take measures so that their staff dealing with AI systems have "
-                         "sufficient AI literacy.",
+                "Art.4": "Providers and deployers take measures to support the AI literacy of their staff and others "
+                         "who operate or use AI systems for them; no set level per person is required.",
                 "Art.5": "AI practices the Act prohibits are not placed on the market, put into service or used.",
             }),
             "high-risk-requirements": ("Requirements for high-risk AI systems", {
@@ -368,7 +370,7 @@ def catalog(key: str, spec: dict) -> dict:
     return {"catalog": {
         "uuid": _uuid("catalog", key),
         "metadata": {
-            "title": spec["title"], "last-modified": MODIFIED, "version": spec["version"], "oscal-version": "1.2.3",
+            "title": spec["title"], "last-modified": spec.get("modified", MODIFIED), "version": spec["version"], "oscal-version": "1.2.3",
             "props": [{"name": "keywords", "value": key}],
             "remarks": f"Source: {spec['source']}.\n\n{spec['rights']}",
         },

@@ -7,7 +7,7 @@ import uuid
 import pytest
 
 from bpc.controls.engine import ORG_PROJECT, default_controls, parse_controls
-from bpc.controls.frameworks import FRAMEWORKS
+from bpc.controls.frameworks import FRAMEWORKS, catalog, requirements
 from bpc.core.signing import Keyring, dsse_verify
 from bpc.docs import conformance
 from bpc.docs.base import CheckpointRef, DocumentError
@@ -210,6 +210,20 @@ def test_framework_notes_are_shown(ledger):
     assert "not a Statement of Applicability" in md
     md = conformance.render_markdown(model_of(ledger, "nist-sp-800-218a"))
     assert "apply only if the team trains or fine-tunes models" in md
+
+
+def test_the_eu_ai_act_report_uses_the_amended_text_and_its_dates(ledger):
+    """Regulation (EU) 2026/1744 replaced Article 4 and moved the high-risk requirements to later dates."""
+    populate(ledger)
+    ledger.checkpoint()
+    md = conformance.render_markdown(model_of(ledger, "eu-ai-act-2024"))
+    version = catalog("eu-ai-act-2024")["metadata"]["version"]
+    assert "2026/1744" in version and version in md
+    for date in ("2 February 2025", "2 August 2025", "2 August 2026", "2 December 2026", "2 December 2027",
+                 "2 August 2028"):
+        assert date in md
+    text = requirements("eu-ai-act-2024")["Art.4"].text
+    assert text in md and "support" in text and "sufficient" not in text
 
 
 def test_failing_changes_are_listed_under_their_control(ledger, signer, seal, tmp_path):
