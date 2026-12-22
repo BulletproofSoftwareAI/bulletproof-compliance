@@ -241,6 +241,16 @@ pip install 'bulletproof-compliance[mcp] @ git+https://github.com/BulletproofSof
 
 **GitHub Action** (`action/ingest`). Sends test results, scans, SBOMs and builds using the run's GitHub OIDC token. The records are stored as `ci_verified`, with the repository, workflow, ref and commit taken from the signed token. The job needs `permissions: id-token: write`. A valid token is not enough: anyone who can push a branch can add a workflow to it, so the server also checks the token against the project's CI policy and answers 403 when it fails. By default it trusts only a workflow file of the connected repository itself running on `refs/heads/main` or `refs/heads/master`, so send evidence from pushes to that branch, not from pull requests. `bpcd project ci-policy PROJECT` shows the policy; `--ref PATTERN` and `--workflow PATTERN` (repeatable, `*` wildcard, matched against the token's `ref`, `workflow_ref` and `job_workflow_ref`) replace it, for example `--ref 'refs/tags/v*'` or one named workflow file. Trusting a pull-request ref (`refs/pull/*/merge`) lets every PR author mint `ci_verified` evidence, so leave it out unless that is what you want. The server also records each repository's GitHub id from the first trusted token and refuses a later repository that only reuses the name (`--forget-repository-ids` after a deliberate rename or transfer). In your workflows, pin the Action by commit, as the connect page shows: `uses: BulletproofSoftwareAI/bulletproof-compliance/action/ingest@74d6417de2d900cbad55edcc4acf11c4d0b127ae  # v0.1.0.dev14`.
 
+*When the server cannot be reached.* The Action makes three short tries. Then `on-unreachable` decides: `fail` (the default) fails the step; `warn` lets it pass with a warning that the record is missing and keeps the record as a build artifact of the run, with the UTC time, the kind of error and the runner's region. The artifact holds the attached file too, so on a public repository anyone signed in to GitHub can read it. A record the server refuses, or a server certificate that does not check out, always fails the step.
+
+`action/resend` sends kept records. Put it in a job of the same workflow that needs the sending jobs, as `resend-evidence` in this repository's `.github/workflows/compliance.yml` does, and pass on the `kept` output of each sending step: only those records are sent. If the server is still down, that job names the number of missing records and prints the command that runs it again, which GitHub allows for 30 days after the run started:
+
+```bash
+gh run rerun -R OWNER/REPO --job "$(gh run view RUN_ID -R OWNER/REPO --json jobs --jq '.jobs[] | select(.name == "resend-evidence") | .databaseId')"
+```
+
+Do not send a kept record from another workflow run. The server takes the commit from the sending run's token, so it would file the evidence under that run's commit.
+
 **Witness** (`action/witness`, template `witness-workflow.yml`). Run it on a schedule from a separate repository with branch protection. Each run checks that the newest global checkpoint is signed by the pinned key and is consistent with the last one witnessed, then commits it with its TSA token. A rollback, a fork or rewritten history fails the run. Auditors read checkpoints from the witness repository, not from the server. The same check runs locally:
 
 ```bash

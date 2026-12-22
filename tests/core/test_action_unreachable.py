@@ -1,0 +1,271 @@
+"""The GitHub Action when bpcd cannot be reached: a few short tries, then a failed step or a kept record.
+
+action/ingest/send.py made one try and ended in a traceback when bpcd did not answer, and the evidence
+was gone. It now tries three times. With `on-unreachable: warn` it keeps the record as a file for a build
+artifact, and action/resend sends kept records from another job of the same run. Only a server that
+cannot be reached is treated this way: an answer that refuses the record is a failure in both modes.
+
+Every server here is a real socket on 127.0.0.1, as in test_action_redirects.py.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from .test_action_redirects import ACCEPTED, JWT_MARK, REQUEST_MARK, SEND, Server, oidc_ok, servers, tls  # noqa: F401
+
+yaml = pytest.importorskip("yaml")
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def closed_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def step(tmp_path: Path, server_url: str, oidc_url: str, *args: str, **env_extra: str):
+    """Run send.py as a step of job `test`; returns (result, the step's outputs)."""
+    out_file = tmp_path / "github-output"
+    out_file.write_text("")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("BPC_", "ACTIONS_", "GITHUB_", "RUNNER_"))}
+    env.update(BPC_SERVER=server_url, BPC_PROJECT="p", BPC_TYPE="test_run", BPC_NAME="pytest", BPC_STATUS="passed",
+               BPC_FILE="", ACTIONS_ID_TOKEN_REQUEST_URL=f"{oidc_url}/token",
+               ACTIONS_ID_TOKEN_REQUEST_TOKEN=REQUEST_MARK, GITHUB_RUN_ID="71", GITHUB_RUN_ATTEMPT="1",
+               GITHUB_JOB="test", GITHUB_REPOSITORY="acme/api", GITHUB_OUTPUT=str(out_file),
+               RUNNER_TEMP=str(tmp_path), BPC_RETRY_WAITS="0,0", BPC_REGION_URL="")
+    env.update(env_extra)
+    result = subprocess.run([sys.executable, str(SEND), *args], env=env, cwd=tmp_path, capture_output=True,
+                            text=True, timeout=60)
+    return result, dict(line.split("=", 1) for line in out_file.read_text().splitlines())
+
+
+def annotations(result, level: str) -> list[str]:
+    return [line for line in result.stdout.splitlines() if line.startswith(f"::{level}::")]
+
+
+def keep(tmp_path: Path, servers, name: str = "pytest", **env: str):  # noqa: F811
+    """Keep one record because nothing listens; returns (its file, its hash)."""
+    result, out = step(tmp_path, f"http://127.0.0.1:{closed_port()}", servers(oidc_ok).url,
+                       BPC_ON_UNREACHABLE="warn", BPC_NAME=name, **env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    return Path(out["kept-file"]), out["kept"]
+
+
+def posts(server: Server) -> int:
+    return sum(r["method"] == "POST" for r in server.requests)
+
+
+# ── tries ────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("code", [502, 503, 504])
+def test_a_short_outage_is_bridged(code, servers, tmp_path):  # noqa: F811
+    answers = iter([code, code, 200])
+    bpcd = servers(lambda m, p: ((status := next(answers)), {}, ACCEPTED if status == 200 else {"error": "down"}))
+    result, out = step(tmp_path, bpcd.url, servers(oidc_ok).url)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert posts(bpcd) == 3 and "recorded test_run as p#1" in result.stdout
+    assert out == {} and not annotations(result, "warning")
+
+
+@pytest.mark.parametrize("mode", [{}, {"BPC_ON_UNREACHABLE": ""}, {"BPC_ON_UNREACHABLE": "fail"}])
+def test_by_default_an_unreachable_server_fails_the_step_and_keeps_nothing(mode, servers, tmp_path):  # noqa: F811
+    port = closed_port()
+    result, out = step(tmp_path, f"http://127.0.0.1:{port}", servers(oidc_ok).url, **mode)
+    text = result.stdout + result.stderr
+    assert result.returncode == 1 and "Traceback" not in text, text
+    assert len(annotations(result, "error")) == 1 and "ConnectionRefusedError" in text and "3 tries" in text
+    assert out == {} and not list(tmp_path.rglob("*bpc-unsent*"))
+
+
+@pytest.mark.parametrize("mode", ["fail", "warn"])
+@pytest.mark.parametrize("code", [400, 401, 403, 409, 422, 429, 500])
+def test_a_refused_record_fails_in_both_modes_after_one_try(code, mode, servers, tmp_path):  # noqa: F811
+    bpcd = servers(lambda m, p: (code, {}, {"error": "no"}))
+    result, out = step(tmp_path, bpcd.url, servers(oidc_ok).url, BPC_ON_UNREACHABLE=mode)
+    assert result.returncode == 1 and f"HTTP {code}" in result.stdout, result.stdout + result.stderr
+    assert posts(bpcd) == 1 and out == {}
+
+
+def test_an_untrusted_certificate_is_never_only_a_warning(servers, tls, tmp_path):  # noqa: F811
+    ctx, _ = tls
+    bpcd = servers(lambda m, p: (200, {}, ACCEPTED), tls=ctx)
+    result, out = step(tmp_path, bpcd.url, servers(oidc_ok).url, BPC_ON_UNREACHABLE="warn")
+    assert result.returncode == 1 and "certificate" in annotations(result, "error")[0], result.stdout
+    assert out == {} and bpcd.requests == []
+
+
+def test_an_unknown_mode_is_refused(servers, tmp_path):  # noqa: F811
+    bpcd = servers(lambda m, p: (200, {}, ACCEPTED))
+    result, _ = step(tmp_path, bpcd.url, servers(oidc_ok).url, BPC_ON_UNREACHABLE="ignore")
+    assert result.returncode == 1 and "on-unreachable" in annotations(result, "error")[0]
+    assert bpcd.requests == []
+
+
+# ── the kept record ──────────────────────────────────────────────────────────
+
+
+def test_warn_keeps_a_complete_record_and_says_one_is_missing(servers, tmp_path):  # noqa: F811
+    (tmp_path / "junit.xml").write_bytes(b"<testsuite/>")
+    region = servers(lambda m, p: (200, {}, "westus2"))
+    port = closed_port()
+    result, out = step(tmp_path, f"http://localhost:{port}", servers(oidc_ok).url, BPC_ON_UNREACHABLE="warn",
+                       BPC_FILE="junit.xml", BPC_REGION_URL=region.url)
+    assert result.returncode == 0, result.stdout + result.stderr
+    [warning] = annotations(result, "warning")
+    assert "1 evidence record" in warning and "not on the server" in warning and "test_run" in warning
+    raw = Path(out["kept-file"]).read_bytes()
+    assert out["kept"] == hashlib.sha256(raw).hexdigest() and out["artifact"] == f"bpc-unsent-{out['kept'][:16]}"
+    kept = json.loads(raw)
+    assert set(kept) == {"bpc_unsent", "failure", "record"} and kept["bpc_unsent"] == 1
+    assert kept["failure"]["error"] == "ConnectionRefusedError (ECONNREFUSED)" and kept["failure"]["tries"] == 3
+    assert kept["failure"]["runner_region"] == "westus2"
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z", kept["failure"]["utc"])
+    record = kept["record"]
+    assert record["idempotency_key"] == "gha:71:1:test:pytest:test_run"
+    assert record["attrs"] == {"name": "pytest", "status": "passed", "file": "junit.xml"}
+    assert base64.b64decode(record["payload_b64"]) == b"<testsuite/>" and record["client_ts"] == kept["failure"]["utc"]
+    # The log and the artifact of a public repository can be read by anyone.
+    for text in (result.stdout + result.stderr, raw.decode()):
+        assert "localhost" not in text and "127.0.0.1" not in text and str(port) not in text, text
+    assert JWT_MARK not in raw.decode() and REQUEST_MARK not in raw.decode()
+
+
+@pytest.mark.parametrize("answer", [(404, {}, {}), (200, {}, "no\n::error::region"), None])
+def test_an_unknown_region_is_named_unknown(answer, servers, tmp_path):  # noqa: F811
+    url = servers(lambda m, p: answer).url if answer else f"http://127.0.0.1:{closed_port()}"
+    kept, _ = keep(tmp_path, servers, BPC_REGION_URL=url)
+    assert json.loads(kept.read_text())["failure"]["runner_region"] == "unknown"
+
+
+# ── sending it later ─────────────────────────────────────────────────────────
+
+
+def resend(tmp_path, server_url, servers, hashes, **env):  # noqa: F811
+    return step(tmp_path, server_url, servers(oidc_ok).url, "--kept", str(tmp_path / "bpc-unsent"),
+                BPC_KEPT=" ".join(hashes), GITHUB_JOB="resend", GITHUB_RUN_ATTEMPT="2", **env)
+
+
+def recording(servers, status=201):  # noqa: F811
+    """A bpcd that keeps the bodies it is sent."""
+    bodies: list[dict] = []
+    server = servers(lambda m, p: (status, {}, ACCEPTED if status < 400 else {"error": "used"}))
+    handler = server.httpd.RequestHandlerClass
+    original = handler._handle
+
+    def handle(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length)
+        bodies.append(json.loads(raw))
+        del self.headers["Content-Length"]
+        original(self)
+
+    handler.do_POST = handle
+    return server, bodies
+
+
+def test_kept_records_are_sent_as_they_were(servers, tmp_path):  # noqa: F811
+    first, h1 = keep(tmp_path, servers)
+    second, h2 = keep(tmp_path, servers, name="grype", BPC_TYPE="scan")
+    bpcd, bodies = recording(servers)
+    result, _ = resend(tmp_path, bpcd.url, servers, [h1, h2])
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert bodies == [json.loads(first.read_text())["record"], json.loads(second.read_text())["record"]]
+    assert "2 of 2" in result.stdout and not annotations(result, "warning")
+
+
+def test_a_record_the_server_already_has_is_not_missing(servers, tmp_path):  # noqa: F811
+    """The first try can have arrived although its answer did not. A later attempt then gets 409."""
+    _, h = keep(tmp_path, servers)
+    bpcd, _ = recording(servers, 409)
+    result, _ = resend(tmp_path, bpcd.url, servers, [h])
+    assert result.returncode == 0 and "already" in result.stdout, result.stdout + result.stderr
+
+
+def test_a_file_no_job_vouches_for_is_never_sent(servers, tmp_path):  # noqa: F811
+    """Any job of the run can upload an artifact. Only a hash from a job's output makes it evidence."""
+    kept, h = keep(tmp_path, servers)
+    planted = json.loads(kept.read_text())
+    planted["record"]["attrs"]["status"] = "passed (planted)"
+    (kept.parent / "planted.json").write_text(json.dumps(planted))
+    bpcd, bodies = recording(servers)
+    result, _ = resend(tmp_path, bpcd.url, servers, [h])
+    assert result.returncode == 0 and len(bodies) == 1 and bodies[0]["attrs"]["status"] == "passed", result.stdout
+
+
+@pytest.mark.parametrize("mode", ["fail", "warn"])
+def test_a_kept_record_that_is_gone_or_changed_fails(mode, servers, tmp_path):  # noqa: F811
+    kept, h = keep(tmp_path, servers)
+    kept.write_text(kept.read_text().replace("passed", "failed"))
+    bpcd, bodies = recording(servers)
+    result, _ = resend(tmp_path, bpcd.url, servers, [h], BPC_ON_UNREACHABLE=mode)
+    assert result.returncode == 1 and bodies == [] and h[:16] in annotations(result, "error")[0], result.stdout
+
+
+@pytest.mark.parametrize("hashes", [[], ["not-a-hash"], ["../" + "a" * 61]])
+def test_no_or_malformed_hashes_are_refused(hashes, servers, tmp_path):  # noqa: F811
+    keep(tmp_path, servers)
+    bpcd, bodies = recording(servers)
+    result, _ = resend(tmp_path, bpcd.url, servers, hashes)
+    assert result.returncode == 1 and bodies == [], result.stdout
+
+
+def test_a_refusal_fails_but_the_other_records_are_still_sent(servers, tmp_path):  # noqa: F811
+    hashes = [keep(tmp_path, servers, name=n)[1] for n in ("a", "b")]
+    answers = iter([422, 201])
+    bpcd = servers(lambda m, p: ((s := next(answers)), {}, ACCEPTED if s == 201 else {"error": "no"}))
+    result, _ = resend(tmp_path, bpcd.url, servers, hashes, BPC_ON_UNREACHABLE="warn")
+    assert result.returncode == 1 and posts(bpcd) == 2 and "HTTP 422" in result.stdout, result.stdout
+
+
+@pytest.mark.parametrize("mode,code,level", [("warn", 0, "warning"), ("fail", 1, "error")])
+def test_still_unreachable_names_the_number_and_the_command(mode, code, level, servers, tmp_path):  # noqa: F811
+    hashes = [keep(tmp_path, servers, name=n)[1] for n in ("a", "b", "c")]
+    port = closed_port()
+    result, _ = resend(tmp_path, f"http://127.0.0.1:{port}", servers, hashes, BPC_ON_UNREACHABLE=mode)
+    assert result.returncode == code, result.stdout + result.stderr
+    [note] = annotations(result, level)
+    assert "3 evidence records" in note and "gh run rerun" in note and "71" in note and '"resend"' in note
+    assert str(port) not in result.stdout + result.stderr
+
+
+# ── the wiring ───────────────────────────────────────────────────────────────
+
+
+def test_the_repository_keeps_and_resends_every_record_it_sends():
+    wf = yaml.safe_load((ROOT / ".github/workflows/compliance.yml").read_text())
+    jobs = wf["jobs"]
+    resend_job = jobs["resend-evidence"]
+    assert resend_job["permissions"] == {"id-token": "write", "contents": "read"}
+    [send_step] = [s for s in resend_job["steps"] if s.get("uses") == "./action/resend"]
+    assert send_step["with"]["on-unreachable"] == "warn"
+    found = 0
+    for name, job in jobs.items():
+        for s in job.get("steps", []):
+            if s.get("uses") != "./action/ingest":
+                continue
+            found += 1
+            assert s["with"]["on-unreachable"] == "warn", (name, s["with"]["name"])
+            [output] = [k for k, v in job["outputs"].items() if v == f"${{{{ steps.{s['id']}.outputs.kept }}}}"]
+            ref = f"needs.{name}.outputs.{output}"
+            assert name in resend_job["needs"] and ref in resend_job["if"] and ref in send_step["with"]["kept"]
+    assert found == 3
+
+
+def test_the_default_of_both_actions_is_to_fail():
+    for name in ("ingest", "resend"):
+        doc = yaml.safe_load((ROOT / "action" / name / "action.yml").read_text())
+        assert doc["inputs"]["on-unreachable"]["default"] == "fail"
+        for s in doc["runs"]["steps"]:
+            assert "uses" not in s or re.search(r"@[0-9a-f]{40}$", s["uses"]), s

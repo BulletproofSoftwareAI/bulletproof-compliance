@@ -59,6 +59,8 @@ jobs:
     runs-on: ${{ github.event_name == 'push' && 'ubuntu-latest' || vars.BP_RUNNER_LINUX_SUDO || 'ubuntu-latest' }}
     needs: changes
     if: needs.changes.outputs.code != 'false'
+    outputs:
+      kept: ${{ steps.send-tests.outputs.kept }}
     permissions:
       contents: read
       id-token: write  # for ./action/ingest, which runs on pushes to main only
@@ -75,12 +77,14 @@ jobs:
         id: test
         run: pytest -q -p no:cacheprovider --junitxml=junit.xml
       - uses: ./action/ingest
+        id: send-tests
         if: always() && github.event_name == 'push' && vars.BPC_SERVER != '' && steps.test.outcome != 'skipped'
         with:
           server: ${{ vars.BPC_SERVER }}
           project: ${{ vars.BPC_PROJECT }}
           type: test_run
           name: pytest
+          on-unreachable: warn
           status: ${{ steps.test.outcome == 'success' && 'passed' || 'failed' }}
           file: junit.xml
 
@@ -111,6 +115,9 @@ jobs:
     runs-on: ubuntu-latest
     needs: changes
     if: ${{ needs.changes.outputs.code != 'false' && (github.event.pull_request.head.repo.fork != true) }}
+    outputs:
+      kept-sbom: ${{ steps.send-sbom.outputs.kept }}
+      kept-scan: ${{ steps.send-scan.outputs.kept }}
     permissions:
       contents: read
       id-token: write  # for ./action/ingest, which runs on pushes to main only
@@ -128,19 +135,41 @@ jobs:
           docker run --rm -v "$PWD":/w "$GRYPE" sbom:/w/sbom.cdx.json -o sarif -q > grype.sarif
           docker run --rm -v "$PWD":/w "$GRYPE" sbom:/w/sbom.cdx.json -q --only-fixed --fail-on high
       - uses: ./action/ingest
+        id: send-sbom
         if: github.event_name == 'push' && vars.BPC_SERVER != ''
         with:
           server: ${{ vars.BPC_SERVER }}
           project: ${{ vars.BPC_PROJECT }}
           type: sbom
           name: syft
+          on-unreachable: warn
           file: sbom.cdx.json
       - uses: ./action/ingest
+        id: send-scan
         if: always() && github.event_name == 'push' && vars.BPC_SERVER != '' && steps.scan.outcome != 'skipped'
         with:
           server: ${{ vars.BPC_SERVER }}
           project: ${{ vars.BPC_PROJECT }}
           type: scan
           name: grype
+          on-unreachable: warn
           status: ${{ steps.scan.outcome == 'success' && 'passed' || 'failed' }}
           file: grype.sarif
+
+  # Runs only when bpcd could not be reached above. It tries again, and when that fails too it warns with
+  # the number of missing records and the command that runs this job again.
+  resend-evidence:
+    runs-on: ubuntu-latest
+    needs: [tests, image]
+    if: ${{ !cancelled() && (needs.tests.outputs.kept != '' || needs.image.outputs.kept-sbom != '' || needs.image.outputs.kept-scan != '') }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: ./action/resend
+        with:
+          server: ${{ vars.BPC_SERVER }}
+          project: ${{ vars.BPC_PROJECT }}
+          kept: ${{ needs.tests.outputs.kept }} ${{ needs.image.outputs.kept-sbom }} ${{ needs.image.outputs.kept-scan }}
+          on-unreachable: warn
