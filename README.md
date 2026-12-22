@@ -304,7 +304,8 @@ is shown apart; for a test that names none, the notes say that its commit is the
 passed in one run and was skipped in another counts as passed, but two tests of one name in one run count as the worse; a design rule's test and a JUnit test are never
 taken for the same one, except that a changed test of a rule proves no requirement through JUnit either. It is
 known there by the end of its title, and by its file or class where JUnit names one; where JUnit names none, the title alone decides. A rule has to
-give the title to its end: one that names only the beginning is not found in JUnit.
+give the title to its end: one that names only the beginning is not found in JUnit, nor is a title of more than 300
+characters or with two spaces in a row.
 
 Each dossier carries the edition of the rules and the text it was made with, and `verify` checks it by that
 edition, so a dossier stays verifiable when a later bpc changes a rule or a sentence. For an older edition it
