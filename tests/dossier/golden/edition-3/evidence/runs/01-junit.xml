@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="1" tests="6"
+ timestamp="2026-12-19T08:14:11.131715-05:00">
+<testcase classname="tests.test_links" name="test_FR_1_create_returns_201" time="0.01"/>
+<testcase classname="tests.test_links" name="test_FR_1_FR_2_round_trip" time="0.01"/>
+<testcase classname="tests.test_urls" name="test_FR_2_rejects_javascript[javascript:x]" time="0.01"/>
+<testcase classname="tests.test_clicks" name="test_FR_10_counts" time="0.01"><failure message="boom">x</failure></testcase>
+<testcase classname="tests.test_perf" name="test_latency_budget" time="0.01"/>
+<testcase classname="tests.test_perf" name="test_latency_cold" time="0.01"><skipped message="slow"/></testcase>
+</testsuite></testsuites>

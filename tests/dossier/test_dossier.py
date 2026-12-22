@@ -228,7 +228,7 @@ def test_scans_signoff_and_attachments_are_in_the_model(world):
     assert model["attachments"][0]["path"] == "evidence/attachments/01-threat-model.md"
     assert model["build"] == {"id": "build-0001", "project": "demo", "initiated_at": "2026-12-14T12:00:00Z",
                               "tier": "STANDARD", "commit": "7897df7bc685f74f129043423e6fef759513f966"}
-    assert model["runs"][0]["counts"] == {"passed": 4, "failed": 1, "error": 0, "skipped": 1}
+    assert model["runs"][0]["counts"] == {"passed": 4, "failed": 1, "error": 0, "skipped": 1, "other_commit": 0}
 
 
 def test_an_unrecognised_scan_is_kept_and_hashed_but_not_counted(world):

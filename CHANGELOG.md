@@ -14,17 +14,20 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 - **`bpc dossier`: a requirement counted as proven when only one of its tests had passed.** Now every linked
   test must pass; one that was skipped in every run keeps the requirement at "No passing test". A test whose
   JUnit suite names another commit than the build's (a `commit` property) no longer counts, and the dossier's
-  notes say so. Dossiers made before keep the rule they were made with.
+  notes say so. A recorded check that names other code than the build's (`--commit`, or `--fingerprint`) no
+  longer passes, also with `--check`. Dossiers made before keep the rule they were made with.
 
 ### Added
 
 - **Proof dossier: more sources, and unsigned dossiers.** `bpc dossier build` takes design rules with their
   recorded red and green runs (`--design`, format `bulletproof.design-run.v1`), and a check record without
-  its output (`--check-record`). JavaScript and TypeScript tests are matched to requirements by title
-  (`FR-2: rejects bad urls`) and by file path; before, no JavaScript test ever matched. `--unsigned` makes a
-  dossier marked UNSIGNED in its first line, and `verify --unsigned` checks it against its own evidence
-  without ever printing VERIFIED. A dossier can be built from recorded checks or a green design run without
-  JUnit. New dossiers record how tests were matched (`matcher: 2`), so older ones verify unchanged.
+  its output (`--check-record`, commands only). JavaScript and TypeScript tests are matched to requirements by
+  title (`FR-2: rejects bad urls`) and by file path. `--unsigned` makes a dossier marked UNSIGNED in its first
+  line, and `verify --unsigned` checks it against its own evidence without ever printing VERIFIED or exiting 0. A dossier can be built from recorded checks or a green design run without
+  JUnit. The document now says that the link between a test and a requirement is the builder's claim.
+- **Dossiers stay verifiable when bpc changes.** Each carries the edition of its rules and text (now 3), and
+  `verify` works it out and renders it by that edition. A dossier made by 0.2.0 verifies, with a warning that
+  its rules were looser; one of a newer edition asks for a newer bpc and is not called changed.
 
 - **Recorded checks in the proof dossier** (`bpc dossier build --check RECORD.json`, repeatable). A
   record is one run of a declared check command or of a guard hook, in conductor-kernel's

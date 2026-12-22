@@ -272,22 +272,33 @@ any file, a different key, a missing or added file, a link, reordered manifest e
 `dossier.md` that is not what `dossier.json` renders to, and a `dossier.json` whose rows do not
 follow from the evidence in the folder (it works the matrix out again from the tracker and the
 recorded runs), so a re-signed but doctored dossier fails too. `--require-complete` also fails
-unless every requirement is proven and no recorded check was refused. Exit 0 verified, 1 failed, 2 usage error. A signature shows
+unless every requirement is proven and no recorded check was refused. Exit 0 verified, 1 failed, 2 usage error, 3 an
+unsigned dossier that is consistent (never 0). A signature shows
 who made the dossier and that nothing changed since; it cannot show that the recorded run
 happened as recorded.
 
 `--check RECORD.json` cites a recorded run of a check or a guard hook (conductor-kernel's
 `scripts/record-run.py`, format `bulletproof.recorded-run.v1`) with its output, so a refusal is part of
-the signed evidence. `--check-record` cites the record alone: its output, which can hold anything the
+the signed evidence. `--check-record` cites a command's record alone (a hook's record needs its output): its output, which can hold anything the
 command printed, stays with the project and the dossier gives its SHA-256.
 
 `--design RECORD.json` cites design rules and their tests' recorded red and green runs (format
 `bulletproof.design-run.v1`). A rule names its requirement and its test, so a green rule links requirement,
-test and run without JUnit.
+test and run without JUnit. A rule whose test changed after its red run, or that has only a red run, proves
+nothing until that is settled.
+
+Evidence of other code does not count. With `--commit`, a recorded check or green rule must name that commit;
+with `--fingerprint` (the released code's fingerprint, as `record-run.py` works it out) it must have that
+fingerprint instead, which survives a commit of the build's own bookkeeping. A test whose JUnit suite names
+another commit is counted apart.
+
+Each dossier carries the edition of the rules and the text it was made with, and `verify` checks it by that
+edition, so a dossier stays verifiable when a later bpc changes a rule or a sentence. For an older edition it
+adds a warning that says what was looser; for a newer one it asks for a newer bpc.
 
 `--unsigned` instead of `--key` makes a dossier nobody signed, marked UNSIGNED in its first line.
 `bpc dossier verify DOSSIER --unsigned` then checks only that the document follows from the evidence in the
-folder; it never prints VERIFIED, and `--anchor` refuses such a folder.
+folder; it never prints VERIFIED, exits 3 instead of 0, and `--anchor` refuses such a folder.
 
 ```bash
 bpc dossier keygen dossier-key.pem                     # prints the public key to give readers
