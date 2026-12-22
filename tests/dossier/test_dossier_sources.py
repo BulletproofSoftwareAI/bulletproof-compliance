@@ -328,7 +328,7 @@ def test_a_green_run_that_changed_the_code_proves_nothing(world):
     assert rows(out)["FR-1"]["verdict"] == "no_passing_run"
 
 
-CHANGED_TEST = "the test changed after its first failing run, and no review of that change is recorded"
+CHANGED_TEST = "the test changed after its first run, and no review of that change is recorded"
 
 
 def test_a_passed_rule_whose_test_changed_is_counted_apart_and_not_as_proven(world):
@@ -446,6 +446,89 @@ def test_no_edition_before_the_third_made_unsigned_dossiers(tmp_path):
     assert not report.ok and "no bpc" in " ".join(str(e) for e in report.errors)
 
 
+def greens(world, *sets):
+    """One green record per set of rules."""
+    return [design(world["inputs"], **s).rename(world["inputs"] / f"green-{n}.json") for n, s in enumerate(sets)]
+
+
+MARKED, PLAIN = {"test_changed_after_red": True}, {}
+
+
+@pytest.mark.parametrize("sets,verdict", [
+    ([{"A": rule(**MARKED), "B": rule(**PLAIN)}], "unreviewed"), ([{"A": rule(**PLAIN), "B": rule(**MARKED)}], "unreviewed"),
+    ([{"A": rule(**MARKED)}, {"A": rule(**PLAIN)}], "unreviewed"), ([{"A": rule(**PLAIN)}, {"A": rule(**MARKED)}], "unreviewed"),
+    ([{"A": rule(**MARKED, requirements=["FR-2"]), "B": rule(**PLAIN)}], "unreviewed"),
+    ([{"A": rule(**MARKED), "B": rule(test="tests/test_links.py::test_refuses_empty")}], "unreviewed"),
+    ([{"A": rule(command_changed_after_red=True), "B": rule(**PLAIN)}], "no_passing_run"),
+    # a mark counts even from a run on other code: nobody recorded a look at the change
+    ([{"A": rule(**MARKED, code={"commit": "0" * 40})}, {"A": rule()}], "no_passing_run"),
+    ([{"A": rule(**MARKED, code={"commit": "0" * 40}, test_sha256=None)}, {"A": rule()}], "no_passing_run"),
+    ([{"A": rule(**MARKED, code={"commit": "0" * 40}, test_sha256="e" * 64)}, {"A": rule()}], "no_passing_run"),
+    ([{"A": rule(command_changed_after_red=True, code={"commit": "0" * 40})}, {"A": rule()}], "no_passing_run")])
+def test_a_mark_on_one_green_run_of_a_test_holds_for_its_other_runs(world, sets, verdict):
+    tracker(world, {"id": "FR-1"}, {"id": "FR-2"})
+    out = make(world, runs=[], designs=greens(world, *sets))
+    assert rows(out)["FR-1"]["verdict"] == verdict
+    assert verify(out, world["signer"]).ok
+
+
+BEFORE = {"result": "failed", "exit_code": 1, "started_at": "2026-12-22T00:00:00Z", **OLD_CODE}
+WHOLE_ID = "tests/test_links.py::test_refuses_empty"
+
+
+@pytest.mark.parametrize("red,green", [({"test": WHOLE_ID}, {}), ({}, {"test": WHOLE_ID})])
+@pytest.mark.parametrize("more,verdict", [({"test_sha256": "e" * 64}, "unreviewed"), ({"code": rule()["code"]}, "no_passing_run"), ({}, "proven")])
+def test_red_and_green_are_compared_however_the_test_s_name_is_written(world, red, green, more, verdict):
+    tracker(world, {"id": "FR-1"})
+    before = design(world["inputs"], "red", **{"A": rule(**{**BEFORE, **red, **more})})
+    out = make(world, runs=[], designs=[before, design(world["inputs"], **{"A": rule(**green)})])
+    assert rows(out)["FR-1"]["verdict"] == verdict
+    report = D.verify_dossier(out, anchor_public_key=world["signer"].public_key, require_complete=True)
+    assert report.ok == (verdict == "proven"), [str(e) for e in report.errors]
+
+
+@pytest.mark.parametrize("order", [(0, 1), (1, 0)])
+@pytest.mark.parametrize("reds,green,verdict", [
+    (({"test_sha256": "e" * 64}, {"test_sha256": None}), {}, "no_passing_run"),
+    (({"test_sha256": "e" * 64}, {}), {}, "unreviewed"),
+    (({"test_sha256": "e" * 64}, {"code": rule()["code"]}), {}, "no_passing_run"),
+    (({}, {}), {**MARKED, "test_sha256": None}, "no_passing_run")])
+def test_the_order_of_the_red_runs_changes_nothing(world, order, reds, green, verdict):
+    tracker(world, {"id": "FR-1"})
+    files = [design(world["inputs"], "red", **{"A": rule(**{**BEFORE, **r})}).rename(world["inputs"] / f"red-{n}.json") for n, r in enumerate(reds)]
+    out = make(world, runs=[], designs=[*(files[n] for n in order), design(world["inputs"], **{"A": rule(**green)})])
+    assert rows(out)["FR-1"]["verdict"] == verdict
+
+
+def test_two_green_runs_with_different_test_files_are_not_proven_by_the_one_that_fits(world):
+    tracker(world, {"id": "FR-1"})
+    red = design(world["inputs"], "red", **{"A": rule(**BEFORE)})
+    out = make(world, runs=[], designs=[red, *greens(world, {"A": rule()}, {"A": rule(test_sha256="e" * 64)})])
+    assert rows(out)["FR-1"]["verdict"] == "unreviewed"
+
+
+def test_a_changed_test_that_never_failed_first_is_not_said_to_have_failed(world):
+    tracker(world, {"id": "FR-1"})
+    red = design(world["inputs"], "red", **{"A": rule(**{**BEFORE, "result": "passed", "exit_code": 0, "already_met": "src/a.py", "test_sha256": "e" * 64})})
+    doc = (make(world, runs=[], designs=[red, design(world["inputs"], **{"A": rule()})]) / D.DOC_FILE).read_text()
+    assert CHANGED_TEST in doc and "failing run" not in doc
+
+
+def test_a_mark_on_a_red_run_is_no_pass(world):
+    tracker(world, {"id": "FR-1"})
+    red = design(world["inputs"], "red", **{"A": rule(**MARKED, already_met="src/a.py")})
+    row = rows(make(world, runs=[], designs=[red, design(world["inputs"], **{"B": rule(test="t2")})]))["FR-1"]
+    assert row["verdict"] == "no_passing_run" and [t["outcome"] for t in row["tests"]] == ["passed"]
+
+
+def test_the_legend_explains_every_verdict_in_the_matrix(world):
+    tracker(world, {"id": "FR-1"})
+    doc = (make(world, runs=[], designs=[design(world["inputs"], **{"A": rule(**MARKED)})]) / D.DOC_FILE).read_text()
+    assert "Passed, test changed, review not recorded: every test for it passed, but" in doc
+    doc = (make(world, "two", runs=[], designs=[design(world["inputs"], **{"A": rule()})]) / D.DOC_FILE).read_text()
+    assert "review not recorded" not in doc
+
+
 # ---------- what the operator dropped ----------
 
 DROP = {"finding": "3:security_impl:HIGH-1", "severity": "HIGH", "question": "HIGH-1 was wrong. Drop it?", "words": "Drop | it",
@@ -499,7 +582,49 @@ def test_a_record_without_a_drop_says_so_and_none_at_all_says_nothing(world):
     assert "the operator dropped" not in (make(world, "two") / D.DOC_FILE).read_text()
 
 
-@pytest.mark.parametrize("dropped", [None, "none", {"F-1": 1}, ["F-1"], [{"severity": "HIGH"}]])
+GOOD = json.dumps({"format": "bulletproof.design-summary.v1", "dropped_by_operator": [DROP]}).encode()
+
+
+@pytest.mark.parametrize("name,raw", [
+    ("design-summary.json", GOOD[:-3]), ("design-summary.json", b"\xef\xbb\xbf" + GOOD), ("design-summary.json", GOOD.decode().encode("utf-16")),
+    ("design-summary.json", GOOD.replace(b"summary.v1", b"summary.v2")), ("design-summary.json", b'{"dropped_by_operator": []}'),
+    ("design-summary.json", b"[]"), ("other.json", GOOD[:-3]), ("other.json", b"\xef\xbb\xbf" + GOOD), ("other.json", GOOD.replace(b"summary.v1", b"summary.v2")),
+    ("other.json", GOOD[:-1] + b', "dropped_by_operator": []}'), ("other.json", GOOD.replace(b'"severity"', b'"finding": "F-0", "severity"'))])
+def test_a_damaged_design_summary_is_refused_and_not_taken_for_any_file(world, name, raw):
+    path = world["inputs"] / name
+    path.write_bytes(raw)
+    with pytest.raises(D.DossierError, match="dropped"):
+        make(world, attachments=[path])
+
+
+def test_a_document_that_only_speaks_of_a_design_summary_is_an_ordinary_attachment(world):
+    path = world["inputs"] / "notes.md"
+    path.write_text("The format is bulletproof.design-summary.v1.\n")
+    assert "dropped" not in json.loads((make(world, attachments=[path]) / D.MODEL_FILE).read_text())
+
+
+def test_one_drop_given_twice_counts_once_and_two_summaries_are_both_read(world):
+    other = {**DROP, "finding": "F-2"}
+    files = [summary(world["inputs"], dropped_by_operator=d, n=n).rename(world["inputs"] / f"s{n}.json") for n, d in enumerate(([DROP], [DROP, other]))]
+    out = make(world, attachments=files)
+    assert [d["finding"] for d in json.loads((out / D.MODEL_FILE).read_text())["dropped"]] == [DROP["finding"], "F-2"]
+    assert "Findings the operator dropped: 2." in (out / D.DOC_FILE).read_text()
+
+
+def test_long_and_hostile_words_of_a_drop_are_bounded_and_stay_in_their_cell(world):
+    long = {**DROP, "question": "Drop | <b>it</b>? [x](http://y)", "words": "w" * 999 + "END"}
+    doc = (make(world, attachments=[summary(world["inputs"], dropped_by_operator=[long])]) / D.DOC_FILE).read_text()
+    assert "Drop \\| &lt;b&gt;it&lt;/b&gt;? \\[x\\](http://y)" in doc and "w" * 999 + "… |" in doc
+
+
+def test_too_many_drops_are_refused(world, monkeypatch):
+    monkeypatch.setattr(D, "MAX_ROWS", 5)
+    many = [{**DROP, "finding": f"F-{n}"} for n in range(6)]
+    with pytest.raises(D.DossierError, match="dropped"):
+        make(world, attachments=[summary(world["inputs"], dropped_by_operator=many)])
+
+
+@pytest.mark.parametrize("dropped", [None, "none", {"F-1": 1}, ["F-1"], [{"severity": "HIGH"}], [{"finding": "  "}], [{"finding": 7}]])
 def test_a_summary_whose_drops_cannot_be_read_is_refused(world, dropped):
     with pytest.raises(D.DossierError, match="dropped"):
         make(world, attachments=[summary(world["inputs"], dropped_by_operator=dropped)])
@@ -758,7 +883,7 @@ NEWER = "2026-12-22T05:00:00.000000Z"
      "failed, but not before the green run"),
     ({"started_at": "2026-12-22T00:00:00.000000Z"}, "no_passing_run", "failed on the same code as the green run"),
     ({"code": {"commit": OTHER, "fingerprint": "sha256:" + "1" * 64}, "started_at": "2026-12-22T00:00:00.000000Z",
-      "test_sha256": "e" * 64}, "unreviewed", "the test changed after its first failing run")])
+      "test_sha256": "e" * 64}, "unreviewed", "the test changed after its first run")])
 def test_a_red_run_counts_as_the_test_failing_first_only_when_it_was(world, red, verdict, words):
     tracker(world, {"id": "FR-1"})
     tmp = world["inputs"]

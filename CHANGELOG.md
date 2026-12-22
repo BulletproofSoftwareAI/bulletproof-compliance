@@ -33,7 +33,7 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
   JUnit. The document now says that the link between a test and a requirement is the builder's claim.
 - **Proof dossier: dropped findings and changed tests are shown.** With the design gate's summary attached, the document lists
   every finding the operator dropped, with the question, the operator's words and the time. A requirement whose design rule
-  passed with a test that changed after its first failing run is "Passed, test changed, review not recorded": counted apart
+  passed with a test that changed after its first run is "Passed, test changed, review not recorded": counted apart
   (`unreviewed` in the summary, only when there is one) and not as proven.
 - **Dossiers stay verifiable when bpc changes.** Each carries the edition of its rules and text (now 3), and
   `verify` works it out and renders it by that edition. A dossier made by 0.2.0 verifies, with a warning that

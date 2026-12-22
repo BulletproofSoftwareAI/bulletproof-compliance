@@ -6,7 +6,7 @@ Build `build-0001` · started 2026-12-14T12:00:00Z · tier STANDARD · commit `7
 
 This dossier joins, for one build, every requirement the build was asked to meet to the tests that check it, the recorded test run those tests passed or failed in, the security scans, and the sign-offs. Every file it cites is inside this folder, and the whole folder is signed. If one line of any file changes, the check below fails. The one exception is an output that stayed with the project: its record here gives the output's hash.
 
-**Result: 0 of 6 requirements are proven by a passing test in a recorded run. 0 have a failing test. 1 passed, but a test for them changed after its first failing run and no review of that change is recorded, so they are not proven: a person must look at the changed test. 5 are not proven for other reasons.**
+**Result: 0 of 6 requirements are proven by a passing test in a recorded run. 0 have a failing test. 1 passed, but a test for them changed after its first run and no review of that change is recorded, so they are not proven: a person must look at the changed test. 5 are not proven for other reasons.**
 
 A test counts for a requirement because its name, its file or a design rule says so. That link is the builder's claim: nothing here shows that the test really checks what the requirement asks, so read the tests of the requirements that matter most to you.
 
@@ -39,7 +39,7 @@ One row per requirement: the tests that check it and what the recorded run says 
 | SC-2 |  | - | 0 | no test | Not proven |
 | SC-3 |  | - | 1 | 1 passed but test changed | Passed, test changed, review not recorded |
 
-Proven: every test for it passed in a recorded run that counts, and every test file the tracker lists for it shows in the recorded runs. Failing: a test for it failed or errored. Not proven: otherwise. A run that names another commit than this build's, or a record of other code, does not count.
+Proven: every test for it passed in a recorded run that counts, and every test file the tracker lists for it shows in the recorded runs. Failing: a test for it failed or errored. Passed, test changed, review not recorded: every test for it passed, but one or more changed after the first run. Not proven: otherwise. A run that names another commit than this build's, or a record of other code, does not count.
 
 Recorded checks and design rules count here when they ran on code with the fingerprint `sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`, whatever commit they name: the fingerprint stays the same when only the build's own bookkeeping is committed. That it is the fingerprint of this build's commit is not shown here: the fingerprint is the word of whoever made this dossier.
 
@@ -61,14 +61,14 @@ Rules set before the code was written, each with one test. The green run is the 
 | MET | security | an empty name is refused | SC-1 | `tests/test_names.py::MET` | red | passed: already met before the code by src/a.py | `evidence/design/01-more-red.json` |
 | ONLYRED | security | an empty name is refused | SC-1 | `tests/test_names.py::ONLYRED` | red | failed, as it must | `evidence/design/01-more-red.json` |
 | SAME | security | an empty name is refused | SC-1 | `tests/test_names.py::SAME` | red | failed on the same code as the green run, so the two contradict each other | `evidence/design/01-more-red.json` |
-| CHANGED | security | an empty name is refused | SC-1 | `tests/test_names.py::CHANGED` | green | passed; the test changed after its first failing run, and no review of that change is recorded, so it does not count as proven | `evidence/design/02-more-green.json` |
+| CHANGED | security | an empty name is refused | SC-1 | `tests/test_names.py::CHANGED` | green | passed; the test changed after its first run, and no review of that change is recorded, so it does not count as proven | `evidence/design/02-more-green.json` |
 | COMMAND | security | an empty name is refused | SC-1 | `tests/test_names.py::COMMAND` | green | passed; the test's command changed after its first run, so a person must look at it | `evidence/design/02-more-green.json` |
 | ENDED | security | an empty name is refused | SC-1 | `tests/test_names.py::ENDED` | green | passed; so it does not count: its process ended with exit code -9, which no failed rule explains | `evidence/design/02-more-green.json` |
 | FIRST | security | an empty name is refused | SC-1 | `tests/test_names.py::FIRST` | green | passed | `evidence/design/02-more-green.json` |
 | LATE | security | an empty name is refused | SC-1 | `tests/test_names.py::LATE` | green | passed | `evidence/design/02-more-green.json` |
 | MET | security | an empty name is refused | SC-1 | `tests/test_names.py::MET` | green | passed | `evidence/design/02-more-green.json` |
 | OTHER | security | an empty name is refused | SC-1 | `tests/test_names.py::OTHER` | green | passed; ran on other code than this build's, so it does not count | `evidence/design/02-more-green.json` |
-| REVIEW | security | an empty name is refused | SC-3 | `tests/test_names.py::REVIEW` | green | passed; the test changed after its first failing run, and no review of that change is recorded, so it does not count as proven | `evidence/design/02-more-green.json` |
+| REVIEW | security | an empty name is refused | SC-3 | `tests/test_names.py::REVIEW` | green | passed; the test changed after its first run, and no review of that change is recorded, so it does not count as proven | `evidence/design/02-more-green.json` |
 | SAME | security | an empty name is refused | SC-1 | `tests/test_names.py::SAME` | green | passed; its test failed on the same code in the red run, so it does not count | `evidence/design/02-more-green.json` |
 | SKIP | security | an empty name is refused | SC-1 | `tests/test_names.py::SKIP` | green | skipped | `evidence/design/02-more-green.json` |
 | UNKNOWN | security | an empty name is refused | SC-9 | `tests/test_names.py::UNKNOWN` | green | passed | `evidence/design/02-more-green.json` |
@@ -130,7 +130,7 @@ No test in a recorded run checks this requirement.
 
 ### SC-1: Not proven
 
-- `tests/test_names.py::CHANGED`: a design rule's test that passed, but changed after its first failing run; no review of that change is recorded, so this requirement is not proven.
+- `tests/test_names.py::CHANGED`: a design rule's test that passed, but changed after its first run; no review of that change is recorded, so this requirement is not proven.
 - `tests/test_names.py::COMMAND`: a design rule's test with no passing run that counts, so this requirement is not proven.
 - `tests/test_names.py::ENDED`: a design rule's test with no passing run that counts, so this requirement is not proven.
 - `tests/test_names.py::ONLYRED`: a design rule's test with no passing run that counts, so this requirement is not proven.
@@ -150,7 +150,7 @@ No test in a recorded run checks this requirement.
 
 ### SC-3: Passed, test changed, review not recorded
 
-- `tests/test_names.py::REVIEW`: a design rule's test that passed, but changed after its first failing run; no review of that change is recorded, so this requirement is not proven.
+- `tests/test_names.py::REVIEW`: a design rule's test that passed, but changed after its first run; no review of that change is recorded, so this requirement is not proven.
 
 - `tests/test_names.py::REVIEW`: passed but test changed (the test checks a design rule for it), in `evidence/design/02-more-green.json`
 

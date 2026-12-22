@@ -137,7 +137,7 @@ EPOCH = "1970-01-01T00:00:00.000000Z"
 VERDICTS = ("proven", "failing", "no_passing_run")
 VERDICT_LABEL = {"proven": "Proven", "failing": "Failing", "no_passing_run": "No passing test"}
 # "unreviewed", from edition 3, and in the summary only when there is one: everything for it passed, but a design rule's
-# test changed after its first failing run. No record says reliably that somebody looked at such a change.
+# test changed after its first run. No record says reliably that somebody looked at such a change.
 VERDICT_LABEL_3 = {**VERDICT_LABEL, "unreviewed": "Passed, test changed, review not recorded",
                    "no_passing_run": "Not proven"}  # from edition 3: some of its tests may have passed
 OUTCOMES = ("failed", "error", "passed", "skipped")
@@ -613,7 +613,7 @@ def parse_design(raw: bytes, path: str, commit: str | None = None, fingerprint: 
                 "exit_code": exit_code if type(exit_code) is int else None, "ended_badly": ended_badly,
                 "command_changed_after_red": command_changed, "started_at": _text(r.get("started_at"), 40),
                 "test_sha256": _text(r.get("test_sha256"), 64)} if edition > 2 else {}),
-            **({"unreviewed": True} if test_changed and not void and r["result"] == "passed" else {})})
+            **({"unreviewed": True} if rec["run"] == "green" and test_changed and not void and r["result"] == "passed" else {})})
     revised = rec.get("revised") if edition > 2 and isinstance(rec.get("revised"), dict) else {}
     return {"run": rec["run"], "code_changed_during_run": rec["code_changed_during_run"], "rules": rules,
             **({"revised": [f"{_text(v.get('id'), 80)} ({_text(v.get('change'), 20)})" for _, v in sorted(revised.items())
@@ -621,43 +621,63 @@ def parse_design(raw: bytes, path: str, commit: str | None = None, fingerprint: 
 
 
 def _dropped(attachments: list[tuple[str, bytes]]) -> list[dict[str, Any]] | None:
-    """The findings the operator dropped, as the design gate's summary records them. None: no such summary was given."""
-    found = None
+    """The findings the operator dropped, as the design gate's summary records them. None: no such summary was given.
+    A file that is meant to be one, by its name or by the format it names, is read in full or refused."""
+    def once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        if len(dict(pairs)) != len(pairs):
+            raise ValueError("a key stands there twice")
+        return dict(pairs)
+
+    found: list[dict[str, Any]] | None = None
     for path, raw in attachments:
         rec = _json_or_none(raw)
-        if not isinstance(rec, dict) or rec.get("format") != SUMMARY_FORMAT:
+        named = isinstance(rec, dict) and rec.get("format") == SUMMARY_FORMAT
+        looks = raw.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"{") and SUMMARY_FORMAT.rpartition(".")[0].encode() in raw
+        if not (named or looks or path.endswith("design-summary.json")):
             continue
-        rows = rec.get("dropped_by_operator")
-        if not isinstance(rows, list) or len(rows) > MAX_ROWS or not all(isinstance(d, dict) and d.get("finding") for d in rows):
-            raise DossierError(f"{path}: the findings the operator dropped cannot be read")
-        found = (found or []) + [{**{k: _text(d.get(k), 1000) for k in ("finding", "severity", "question", "words", "at")},
-                                  "path": path} for d in rows]
+        try:
+            rows = json.loads(raw.decode("utf-8"), object_pairs_hook=once)["dropped_by_operator"] if named else None
+        except (ValueError, KeyError, RecursionError):
+            rows = None
+        if not isinstance(rows, list) or len(rows) > MAX_ROWS or not all(
+                isinstance(d, dict) and isinstance(d.get("finding"), str) and d["finding"].strip() for d in rows):
+            raise DossierError(f"{path}: the findings the operator dropped cannot be read ({SUMMARY_FORMAT})")
+        found = found or []
+        for d in rows:
+            row = {k: _text(d.get(k), 1000) for k in ("finding", "severity", "question", "words", "at")}
+            if not any(row == {k: v for k, v in f.items() if k != "path"} for f in found):
+                found.append({**row, "path": path})
     return found
 
 
 def _pair_runs(designs: list[tuple[str, dict[str, Any]]]) -> None:
-    """Hold each red run against the green runs of the same test: a red run shows the test failing first only when it
-    is older and of other code, and a green one counts only for the test file that failed."""
-    greens: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    """Hold all recorded runs of one test against each other, in whatever order and under whatever rule they came. A
+    red run shows the test failing first only when it is older and of other code. A green one counts only for the test
+    file of the red run, and what one green run says of a changed test or command holds for the others."""
+    tests: dict[str, dict[str, list[dict[str, Any]]]] = {}
     for _, run in designs:
-        for r in run["rules"] if run["run"] == "green" else ():
-            greens.setdefault((r["file"], r["test"]), []).append(r)
-    for _, run in designs:
-        for red in run["rules"] if run["run"] == "red" else ():
-            same = greens.get((red["file"], red["test"]), [])
-            for green in same:
-                contradicts = red["result"] == "failed" and green["fingerprint"] and green["fingerprint"] == red["fingerprint"]
-                if contradicts:
+        for r in run["rules"]:
+            tests.setdefault(_rule_test(r), {"red": [], "green": []})[run["run"]].append(r)
+    for runs in tests.values():
+        reds, greens = runs["red"], runs["green"]
+        unknown = any(not r["test_sha256"] for r in reds)
+        for green in greens:
+            for red in reds:
+                if red["result"] == "failed" and green["fingerprint"] and green["fingerprint"] == red["fingerprint"]:
                     red["red_was"], green["contradicted"] = "on the same code", True
-                    green.pop("unreviewed", None)
-                if not green["test_sha256"] or green["test_sha256"] != red["test_sha256"]:
-                    green["test_changed_after_red"] = True
-                    if green["outcome"] == "passed" and not contradicts and green["test_sha256"] and red["test_sha256"]:
-                        green["unreviewed"] = True
-                if (contradicts or green["test_changed_after_red"]) and green["outcome"] == "passed":
-                    green["outcome"] = None
-            if same and "red_was" not in red and not (red["started_at"] and any(
-                    red["started_at"] < (g["started_at"] or "") for g in same)):
+            if reds and (unknown or not green["test_sha256"] or any(r["test_sha256"] != green["test_sha256"] for r in reds)):
+                green["test_changed_after_red"] = True
+        marks = [k for k in ("test_changed_after_red", "command_changed_after_red") if any(g[k] for g in greens)]
+        for green in greens:
+            green.update(dict.fromkeys(marks, True))
+            counts = green["outcome"] == "passed" or green.pop("unreviewed", False)
+            if counts and (green["test_changed_after_red"] or green["command_changed_after_red"] or green.get("contradicted")):
+                green["outcome"] = None
+                if green["test_sha256"] and not unknown and not green["command_changed_after_red"] and not green.get("contradicted"):
+                    green["unreviewed"] = True
+        for red in reds:
+            if greens and "red_was" not in red and not (red["started_at"] and any(
+                    red["started_at"] < (g["started_at"] or "") for g in greens)):
                 red["red_was"] = "not before"
 
 
@@ -976,7 +996,7 @@ def _design_table(model: dict[str, Any], _cell: Callable[[Any], str], _code: Cal
                 result += f"; so it does not count: its process ended with {code}, which no failed rule explains" \
                     if r["result"] == "passed" else ""
             if r.get("unreviewed"):
-                result += "; the test changed after its first failing run, and no review of that change is recorded, so it " \
+                result += "; the test changed after its first run, and no review of that change is recorded, so it " \
                           "does not count as proven"
             elif r["test_changed_after_red"]:
                 result += "; the test changed after its first run, so a person must look at it"
@@ -1011,7 +1031,7 @@ def render_markdown(model: dict[str, Any]) -> str:
            "have changed it."), "",
         f"**Result: {s['proven']} of {s['requirements']} requirements are proven by a passing test in a recorded "
         f"run. {s['failing']} have a failing test. " + (
-            f"{s['unreviewed']} passed, but a test for them changed after its first failing run and no review of that change is "
+            f"{s['unreviewed']} passed, but a test for them changed after its first run and no review of that change is "
             "recorded, so they are not proven: a person must look at the changed test. " if s.get("unreviewed") else "") +
         f"{s['no_passing_run']} {'have no passing test' if edition < 3 else 'are not proven'}"
         f"{' for other reasons' if s.get('unreviewed') else ''}.**", "",
@@ -1044,6 +1064,8 @@ def render_markdown(model: dict[str, Any]) -> str:
         "at least one test for it passed, none failed"
     out += ["", f"Proven: {passed}, and every test file the tracker lists "
             "for it shows in the recorded runs. Failing: a test for it failed or errored. "
+            + (f"{label['unreviewed']}: every test for it passed, but one or more changed after the first run. "
+               if s.get("unreviewed") else "") +
             f"{label['no_passing_run']}: otherwise."
             + (" A run that names another commit than this build's, or a record of other code, does not count." if edition > 2 else ""), ""]
     if model["build"].get("fingerprint"):
@@ -1122,7 +1144,7 @@ def render_markdown(model: dict[str, Any]) -> str:
         if r.get("unsettled_rule_tests"):
             changed = {t["test"] for t in r["tests"] if t["outcome"] == "passed_but_test_changed"}
             out += [f"- `{_code(t)}`: a design rule's test " + (
-                "that passed, but changed after its first failing run; no review of that change is recorded" if t in changed else
+                "that passed, but changed after its first run; no review of that change is recorded" if t in changed else
                 "with no passing run that counts") + ", so this requirement is not proven." for t in r["unsettled_rule_tests"]] + [""]
         if not r["tests"]:
             out += ["No test in a recorded run checks this requirement.", ""]
@@ -1616,7 +1638,7 @@ def _verify_content(root: Path, manifest: Any, payload: bytes | None, anchor_pub
         for run in expected.get("design", []) if edition > 2 else []:
             for r in run["rules"]:
                 if (run["run"] == "red" or r["outcome"] != "passed") and not any(
-                        o["outcome"] == "passed" and (o["file"], o["test"]) == (r["file"], r["test"])
+                        o["outcome"] == "passed" and _rule_test(o) == _rule_test(r)
                         for other in expected["design"] if other["run"] == "green" for o in other["rules"]):
                     report.fail("incomplete", f"design rule {r['id']} has no passing run that counts", run["path"])
         for c in expected.get("checks", []):
