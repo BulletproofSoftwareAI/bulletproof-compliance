@@ -62,8 +62,9 @@ def test_posture_counts_equal_requirement_status_for_every_framework(ledger):
     cp, org_cp = CheckpointRef.latest(ledger, P), CheckpointRef.latest(ledger, ORG_PROJECT)
     results = evaluate(ledger, P, as_of=cp.time, upto_seq=cp.size, org_upto_seq=org_cp.size)
     posture = {p["id"]: p for p in m["posture"]}
-    assert set(posture) == set(FRAMEWORKS)
-    for fw in FRAMEWORKS:
+    laws = {p["id"] for p in m["laws"]}
+    assert laws == {f.id for f in FRAMEWORKS.values() if f.law} and set(posture) == set(FRAMEWORKS) - laws
+    for fw in posture:
         reqs = requirement_status(results, default_controls(), fw)
         counts = Counter(r["status"] for r in reqs)
         assert dict(posture[fw]["counts"]) == {s: counts.get(s, 0) for s in

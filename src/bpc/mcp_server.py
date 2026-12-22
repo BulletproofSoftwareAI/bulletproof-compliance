@@ -144,7 +144,9 @@ def build_server(cwd: Path | None = None):  # type: ignore[no-untyped-def]
                 for c in _get(_conn(root), "/controls")["controls"]]
 
     @server.tool(description="Framework requirements and how this project meets them (met, gap, attention, "
-                             "no_activity, not_covered). Frameworks: nist-ssdf-1.1, nist-ai-rmf-1.0, "
+                             "no_activity, not_covered). A law such as gdpr-2016-679 has other states "
+                             "(evidence_incomplete, no_evidence): they say what evidence there is, not that the "
+                             "law is met. Frameworks: nist-ssdf-1.1, nist-ai-rmf-1.0, "
                              "aicpa-tsc-2017, iso-27001-2022-a8, slsa-1.2. Optionally one requirement id, "
                              "or only the requirements that need work.")
     def requirement_status(framework: str, requirement: str | None = None,
@@ -156,7 +158,7 @@ def build_server(cwd: Path | None = None):  # type: ignore[no-untyped-def]
             if not reqs:
                 raise ToolError(f"{framework} has no requirement {requirement!r}")
         if needs_work:
-            reqs = [r for r in reqs if r["status"] in ("gap", "attention", "not_covered")]
+            reqs = [r for r in reqs if r["status"] in ("gap", "attention", "not_covered", "evidence_incomplete", "no_evidence")]
         return reqs
 
     @server.tool(description="List issued compliance documents for this project.")

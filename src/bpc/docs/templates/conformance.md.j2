@@ -11,6 +11,9 @@
 | Organisation records | `bpc.org` checkpoint {{ m.org_checkpoint.size }}, root `{{ m.org_checkpoint.root }}` |
 {% endif %}
 | Framework catalog | {{ m.framework.title | md }}, sha256 `{{ m.framework.sha256 }}` |
+{% if m.framework.get("text_version") %}
+| Text of the law | {{ m.framework.text_version | md }}; entries checked against it on {{ m.framework.checked }} |
+{% endif %}
 | Controls | version {{ m.controls_version | md }} |
 
 > **{{ m.label }}**
@@ -39,10 +42,10 @@
 ### {{ g.title | md }}
 
 {% endif %}
-| Requirement | Status | Controls | Text |
-|---|---|---|---|
+| Requirement | Status | Controls | Text |{{ " What this cannot show | Stays an organisational or legal duty |" if m.framework.get("text_version") }}
+|---|---|---|---|{{ "---|---|" if m.framework.get("text_version") }}
 {% for r in g.requirements %}
-| {{ r.id | md }} | **{{ r.status }}** | {% for c in r.controls %}{{ c.control | md }} ({{ c.status }}){{ cite(c.refs) }}{% if not loop.last %}; {% endif %}{% else %}none{% endfor %} | {{ r.text | md }} |
+| {{ r.id | md }} | **{{ r.status }}** | {% for c in r.controls %}{{ c.control | md }} ({{ c.status }}){{ cite(c.refs) }}{% if not loop.last %}; {% endif %}{% else %}none{% endfor %} | {{ r.text | md }} |{% if r.get("duty") %} {{ r.limits | md }} | {{ r.duty | md }} |{% endif %}{{ "" }}
 {% endfor %}
 
 {% endfor %}

@@ -8,6 +8,13 @@ import re
 import sys
 from pathlib import Path
 
+from .controls.laws import LawError
+
+try:  # a broken law file stops this command, by name; a law never silently goes missing
+    from .controls import frameworks  # noqa: F401
+except LawError as exc:
+    raise SystemExit(f"bpc: {exc}") from None
+
 from .buildreport import add_report_command
 from .client.commands import add_commands
 from .client.config import ClientConfigError

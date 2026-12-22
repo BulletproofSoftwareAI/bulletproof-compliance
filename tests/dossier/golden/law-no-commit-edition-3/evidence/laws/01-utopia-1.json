@@ -1,0 +1,292 @@
+{
+ "catalog": {
+  "uuid": "2d527a8c-c5f6-56fd-a08d-0739aa06b09b",
+  "metadata": {
+   "title": "Privacy Act of Utopia",
+   "last-modified": "2026-12-22T00:00:00.000000Z",
+   "version": "Utopian Gazette 7",
+   "oscal-version": "1.2.3",
+   "props": [
+    {
+     "name": "text-checked",
+     "ns": "https://bulletproofsoftware.ai/ns/bpc",
+     "value": "2026-12-22"
+    },
+    {
+     "name": "rights",
+     "ns": "https://bulletproofsoftware.ai/ns/bpc",
+     "value": "Article numbers and our own short summaries; the text itself is not copied. EUR-Lex holds the authentic text."
+    },
+    {
+     "name": "note",
+     "ns": "https://bulletproofsoftware.ai/ns/bpc",
+     "value": "This shows evidence, not a legal opinion. It never says that a product or an organisation complies with the GDPR."
+    },
+    {
+     "name": "note",
+     "ns": "https://bulletproofsoftware.ai/ns/bpc",
+     "value": "Only paragraphs that software and its build evidence can speak to are listed. A paragraph that is not listed, such as the legal basis in Article 6 or transfers in Chapter V, is not looked at."
+    },
+    {
+     "name": "note",
+     "ns": "https://bulletproofsoftware.ai/ns/bpc",
+     "value": "Whether the GDPR, or one of these paragraphs, applies to the software is a legal question that this catalog does not answer."
+    }
+   ],
+   "links": [
+    {
+     "href": "https://eur-lex.europa.eu/eli/reg/2016/679/oj",
+     "rel": "canonical",
+     "text": "Official Journal text on EUR-Lex"
+    },
+    {
+     "href": "http://publications.europa.eu/resource/celex/32016R0679",
+     "rel": "source",
+     "text": "The copy the entries were checked against (Publications Office, English, sha256 962539af03738bf552319ff4ce42d69e5f95a576307c4dfed7bf87e81b646b9d)"
+    },
+    {
+     "href": "http://publications.europa.eu/resource/celex/32016R0679R%2802%29",
+     "rel": "source",
+     "text": "Corrigendum of 23 May 2018; it changes no paragraph listed here"
+    }
+   ]
+  },
+  "groups": [
+   {
+    "id": "principles",
+    "class": "group",
+    "title": "Rules",
+    "controls": [
+     {
+      "id": "s-1",
+      "class": "requirement",
+      "title": "Rule s-1",
+      "parts": [
+       {
+        "id": "s-1_statement",
+        "name": "statement",
+        "prose": "The statement of rule s-1."
+       },
+       {
+        "id": "s-1_evidence",
+        "name": "evidence",
+        "prose": "The evidence of rule s-1.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "s-1_limits",
+        "name": "limits",
+        "prose": "The limits of rule s-1.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "s-1_duty",
+        "name": "duty",
+        "prose": "The duty of rule s-1.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "s-2",
+      "class": "requirement",
+      "title": "Rule s-2",
+      "parts": [
+       {
+        "id": "s-2_statement",
+        "name": "statement",
+        "prose": "The statement of rule s-2."
+       },
+       {
+        "id": "s-2_evidence",
+        "name": "evidence",
+        "prose": "The evidence of rule s-2.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "s-2_limits",
+        "name": "limits",
+        "prose": "The limits of rule s-2.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "s-2_duty",
+        "name": "duty",
+        "prose": "The duty of rule s-2.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "s-3",
+      "class": "requirement",
+      "title": "Rule s-3",
+      "parts": [
+       {
+        "id": "s-3_statement",
+        "name": "statement",
+        "prose": "The statement of rule s-3."
+       },
+       {
+        "id": "s-3_evidence",
+        "name": "evidence",
+        "prose": "The evidence of rule s-3.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "s-3_limits",
+        "name": "limits",
+        "prose": "The limits of rule s-3.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "s-3_duty",
+        "name": "duty",
+        "prose": "The duty of rule s-3.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "s-4",
+      "class": "requirement",
+      "title": "Rule s-4",
+      "parts": [
+       {
+        "id": "s-4_statement",
+        "name": "statement",
+        "prose": "The statement of rule s-4."
+       },
+       {
+        "id": "s-4_evidence",
+        "name": "evidence",
+        "prose": "The evidence of rule s-4.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "s-4_limits",
+        "name": "limits",
+        "prose": "The limits of rule s-4.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "s-4_duty",
+        "name": "duty",
+        "prose": "The duty of rule s-4.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "s-5",
+      "class": "requirement",
+      "title": "Rule s-5",
+      "parts": [
+       {
+        "id": "s-5_statement",
+        "name": "statement",
+        "prose": "The statement of rule s-5."
+       },
+       {
+        "id": "s-5_evidence",
+        "name": "evidence",
+        "prose": "The evidence of rule s-5.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "s-5_limits",
+        "name": "limits",
+        "prose": "The limits of rule s-5.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "s-5_duty",
+        "name": "duty",
+        "prose": "The duty of rule s-5.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "s-6",
+      "class": "requirement",
+      "title": "Rule s-6",
+      "props": [
+       {
+        "name": "control",
+        "value": "BPC-BLD-05"
+       },
+       {
+        "name": "control",
+        "value": "BPC-BLD-06"
+       },
+       {
+        "name": "control",
+        "value": "BPC-BLD-07"
+       },
+       {
+        "name": "control",
+        "value": "BPC-BLD-08"
+       }
+      ],
+      "parts": [
+       {
+        "id": "s-6_statement",
+        "name": "statement",
+        "prose": "The statement of rule s-6."
+       },
+       {
+        "id": "s-6_evidence",
+        "name": "evidence",
+        "prose": "The evidence of rule s-6.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "s-6_limits",
+        "name": "limits",
+        "prose": "The limits of rule s-6.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "s-6_duty",
+        "name": "duty",
+        "prose": "The duty of rule s-6.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "s-7",
+      "class": "requirement",
+      "title": "Rule s-7",
+      "parts": [
+       {
+        "id": "s-7_statement",
+        "name": "statement",
+        "prose": "The statement of rule s-7."
+       },
+       {
+        "id": "s-7_evidence",
+        "name": "evidence",
+        "prose": "The evidence of rule s-7.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "s-7_limits",
+        "name": "limits",
+        "prose": "The limits of rule s-7.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "s-7_duty",
+        "name": "duty",
+        "prose": "The duty of rule s-7.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

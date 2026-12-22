@@ -191,9 +191,13 @@ def cmd_controls(args: argparse.Namespace) -> int:
         for fw, info in out["frameworks"].items():
             counts = ", ".join(f"{n} {s.replace('_', ' ')}" for s, n in sorted(info["counts"].items()))
             print(f"\n{info['title']} ({fw}): {counts}")
+            if info.get("text_version"):
+                print(f"  Text: {info['text_version']}, checked {info['checked']}. {info['notes'][0] if info['notes'] else ''}")
             for r in info.get("requirements", []):
                 if r["status"] != "met":
-                    print(f"  {r['status']:<12} {r['requirement']:<12} {r['text'][:90]}")
+                    print(f"  {r['status']:<12} {r['requirement']:<12} {r['text'] if r.get('duty') else r['text'][:90]}")
+                if r.get("duty"):  # an entry of a law: its state never stands alone
+                    print(f"      cannot show: {r['limits']}\n      stays a duty: {r['duty']}")
     return 1 if any(c["status"] == "failing" for c in out["controls"]) else 0
 
 

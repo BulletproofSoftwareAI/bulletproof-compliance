@@ -86,7 +86,8 @@ def test_json_report_shape():
     assert model["schema"] == "bpc.build-report/v1" and model["assurance"] == "declared"
     assert model["build"]["id"] == SAMPLE_ID and model["build"]["project"] == "payments-api"
     assert model["summary"] == {"pass": 9, "fail": 1, "no_evidence": 3}
-    assert set(model["frameworks"]) == set(FRAMEWORKS)
+    assert set(model["frameworks"]) == {f for f in FRAMEWORKS if not FRAMEWORKS[f].law}
+    assert set(model["laws"]) == {f for f in FRAMEWORKS if FRAMEWORKS[f].law}
     assert list(model["frameworks"])[:3] == ["nist-ssdf-1.1", "owasp-asvs-5.0", "slsa-1.2"]  # the yardstick first
     assert [(y["framework"], y["verdict"]) for y in model["yardstick"]] == [
         ("nist-ssdf-1.1", "fail"), ("owasp-asvs-5.0", "pass"), ("slsa-1.2", "no_evidence")]
