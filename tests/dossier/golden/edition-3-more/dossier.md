@@ -6,11 +6,9 @@ Build `build-0001` · started 2026-12-14T12:00:00Z · tier STANDARD · commit `7
 
 This dossier joins, for one build, every requirement the build was asked to meet to the tests that check it, the recorded test run those tests passed or failed in, the security scans, and the sign-offs. Every file it cites is inside this folder, and the whole folder is signed. If one line of any file changes, the check below fails. The one exception is an output that stayed with the project: its record here gives the output's hash.
 
-**Result: 0 of 6 requirements are proven by a passing test in a recorded run. 0 have a failing test. 5 are not proven.**
+**Result: 0 of 6 requirements are proven by a passing test in a recorded run. 0 have a failing test. 1 passed, but a test for them changed after its first failing run and no review of that change is recorded, so they are not proven: a person must look at the changed test. 5 are not proven for other reasons.**
 
 A test counts for a requirement because its name, its file or a design rule says so. That link is the builder's claim: nothing here shows that the test really checks what the requirement asks, so read the tests of the requirements that matter most to you.
-
-**1 passed, but a test for them changed after its first failing run, and no review of that change is recorded.** They do not count as proven: a person must look at the changed test.
 
 **Findings the operator dropped: 1.** A review reported them, and the operator decided that they need no fix. The question is the build agent's wording, the answer is the operator's as the build recorded it.
 

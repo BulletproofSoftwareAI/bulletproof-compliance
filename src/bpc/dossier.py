@@ -1010,13 +1010,14 @@ def render_markdown(model: dict[str, Any]) -> str:
            "file it cites is inside this folder. NOBODY SIGNED IT: it does not show who made it, and anyone could "
            "have changed it."), "",
         f"**Result: {s['proven']} of {s['requirements']} requirements are proven by a passing test in a recorded "
-        f"run. {s['failing']} have a failing test. {s['no_passing_run']} "
-        f"{'have no passing test' if edition < 3 else 'are not proven'}.**", "",
+        f"run. {s['failing']} have a failing test. " + (
+            f"{s['unreviewed']} passed, but a test for them changed after its first failing run and no review of that change is "
+            "recorded, so they are not proven: a person must look at the changed test. " if s.get("unreviewed") else "") +
+        f"{s['no_passing_run']} {'have no passing test' if edition < 3 else 'are not proven'}"
+        f"{' for other reasons' if s.get('unreviewed') else ''}.**", "",
         *(["A test counts for a requirement because its name, its file or a design rule says so. That link is the "
            "builder's claim: nothing here shows that the test really checks what the requirement asks, so read the "
            "tests of the requirements that matter most to you.", ""] if edition > 2 else []),
-        *([f"**{s['unreviewed']} passed, but a test for them changed after its first failing run, and no review of that change is "
-           "recorded.** They do not count as proven: a person must look at the changed test.", ""] if s.get("unreviewed") else []),
         *_dropped_result(model, _cell, _code),
         *_checks_result(model, _cell),
         "## How to check it", "",
@@ -1653,8 +1654,11 @@ def cmd_keygen(args: argparse.Namespace) -> int:
     return 0
 
 
-def _unreviewed(s: dict[str, Any]) -> str:
-    return f", {s['unreviewed']} passed with a changed test whose review is not recorded" if s.get("unreviewed") else ""
+def _not_proven(s: dict[str, Any]) -> str:
+    if not s.get("unreviewed"):
+        return f"{s['no_passing_run']} not proven"
+    return (f"{s['unreviewed']} passed with a changed test whose review is not recorded, "
+            f"{s['no_passing_run']} not proven for other reasons")
 
 
 def cmd_build(args: argparse.Namespace) -> int:
@@ -1672,7 +1676,7 @@ def cmd_build(args: argparse.Namespace) -> int:
         return 1
     s = model["summary"]
     print(_visible(f"Wrote {args.out}: build {model['build']['id']}, {s['requirements']} requirements: {s['proven']} proven, "
-          f"{s['failing']} failing, {s['no_passing_run']} not proven" + _unreviewed(s)
+          f"{s['failing']} failing, {_not_proven(s)}"
           + (f"; {len(model['checks'])} recorded checks, {sum(c['verdict'] == 'refused' for c in model['checks'])} "
              f"refused" if model.get("checks") else "") + (f"; signed by key {signer.kid}" if signer else "; UNSIGNED")), file=sys.stderr)
     return 0
@@ -1698,7 +1702,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     if "requirements" in s:
         detail = (f"dossier for build {s['build']} (project {s['project']}), {s['files']} files, "
                   f"{s['requirements']} requirements: {s['proven']} proven, {s['failing']} failing, "
-                  f"{s['no_passing_run']} not proven{_unreviewed(s)}")
+                  f"{_not_proven(s)}")
         if "checks" in s:
             detail += f"; {s['checks']} recorded checks, {s['checks_refused']} refused"
     else:

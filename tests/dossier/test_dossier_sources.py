@@ -338,7 +338,8 @@ def test_a_passed_rule_whose_test_changed_is_counted_apart_and_not_as_proven(wor
     model, doc = json.loads((out / D.MODEL_FILE).read_text()), (out / D.DOC_FILE).read_text()
     assert model["summary"] == {"requirements": 2, "proven": 1, "failing": 0, "no_passing_run": 0, "unreviewed": 1}
     assert rows(out)["FR-1"]["verdict"] == "unreviewed" and "1 of 2 requirements are proven" in doc
-    assert "1 passed, but a test for them changed" in doc and CHANGED_TEST in doc and "no passing run" not in doc
+    assert "0 have a failing test. 1 passed, but a test for them changed" in doc and "0 are not proven for other reasons.**" in doc
+    assert CHANGED_TEST in doc and "no passing run" not in doc
     assert "| 1 passed but test changed | Passed, test changed, review not recorded |" in doc
     report = verify(out, world["signer"])
     assert report.ok and report.stats["unreviewed"] == 1
@@ -412,7 +413,20 @@ def test_the_command_line_counts_changed_tests_apart(world, capsys):
     assert main(["dossier", "build", "--path", str(world["build"]), "--out", str(out), "--unsigned", "--commit", COMMIT, "--design", str(record)]) == 0
     assert main(["dossier", "verify", str(out), "--unsigned"]) == 3
     said = capsys.readouterr()
-    assert all("0 not proven, 1 passed with a changed test whose review is not recorded" in text for text in (said.err, said.out))
+    assert all("0 failing, 1 passed with a changed test whose review is not recorded, 0 not proven for other reasons" in text for text in (said.err, said.out))
+
+
+def test_a_timeout_written_with_a_separator_is_a_failure(world):
+    tracker(world, {"id": "FR-1"})
+    path = world["inputs"] / "s.xml"
+    path.write_text("<testsuite><testcase classname='t' name='test_FR_1_a' status='Timed-Out'/></testsuite>")
+    assert rows(make(world, runs=[path]))["FR-1"]["verdict"] == "failing"
+
+
+def test_an_unsigned_check_of_a_folder_with_a_signature_asks_for_the_key(world):
+    out = make(world)
+    report = D.verify_dossier(out, anchor_public_key=None, unsigned=True)
+    assert not report.ok and "--anchor" in " ".join(str(e) for e in report.errors)
 
 
 # ---------- what the operator dropped ----------
@@ -440,6 +454,11 @@ def test_a_finding_the_operator_dropped_stands_above_the_matrix_with_question_wo
 def test_what_the_record_of_a_drop_does_not_say_is_shown_as_not_recorded(world):
     out = make(world, attachments=[summary(world["inputs"], dropped_by_operator=[{"finding": "F-1"}])])
     assert "| `F-1` | not recorded | not recorded | not recorded | not recorded |" in (out / D.DOC_FILE).read_text()
+
+
+def test_a_hidden_character_in_a_finding_s_name_is_shown(world):
+    out = make(world, attachments=[summary(world["inputs"], dropped_by_operator=[{**DROP, "finding": "F-\u202e1"}])])
+    assert "| `F-[U+202E]1` |" in (out / D.DOC_FILE).read_text()
 
 
 def test_a_drop_without_words_is_not_shown_as_an_empty_answer(world):
