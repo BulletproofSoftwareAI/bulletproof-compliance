@@ -96,8 +96,14 @@ def _affects(mappings: tuple[dict[str, str], ...]) -> list[dict[str, Any]]:
     by_fw: dict[str, set[str]] = {}
     for m in mappings:
         by_fw.setdefault(m["framework"], set()).add(m["requirement"])
-    return [{"framework": fw, "title": FRAMEWORKS[fw].title, "requirements": sorted(by_fw[fw])}
-            for fw in FRAMEWORKS if fw in by_fw]
+    out = []
+    for fw in FRAMEWORKS:
+        if fw in by_fw:
+            law = FRAMEWORKS[fw].law  # a law's entry never stands without its limits and duty
+            out.append({"framework": fw, "title": FRAMEWORKS[fw].title, "requirements": sorted(by_fw[fw]),
+                        **({"entries": [{"id": e.id, "limits": e.limits, "duty": e.duty} for e in law.entries
+                                        if e.id in by_fw[fw]]} if law else {})})
+    return out
 
 
 def build_model(ledger: Ledger, *, project: str, subject: dict[str, Any], checkpoint: CheckpointRef,
@@ -253,7 +259,9 @@ def render_oscal(model: dict[str, Any]) -> dict[str, Any]:
             related = {"related-observations": [{"observation-uuid": obs_of[r]} for r in row["refs"]]} \
                 if row["refs"] else {}
             name = f"{row['control']}: {row['title']}" if row["control"] else f"POA&M item {row['id']}"
-            affects = "; ".join(f"{f['framework']} {', '.join(f['requirements'])}" for f in row.get("affects", []))
+            affects = "; ".join(f"{f['framework']} {', '.join(f['requirements'])}" + "".join(
+                f" ({e['id']} cannot show: {e['limits']} Stays a duty: {e['duty']})" for e in f.get("entries", []))
+                for f in row.get("affects", []))
             props = [{"name": "item-status", "ns": NS, "value": state},
                      {"name": "control-status", "ns": NS, "value": row["control_status"]}]
             if row["control"]:

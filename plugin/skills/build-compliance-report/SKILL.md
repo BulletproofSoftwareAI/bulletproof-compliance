@@ -22,15 +22,17 @@ no other Bulletproof tool.
 
 2. Read the exit status:
    - `0`: the report was written.
-   - `3`: no conductor evidence for that build. The message lists each file that is missing; tell the
-     user what it says. Do not write a report by hand instead.
+   - `3`: no conductor evidence for that build, or a `legal_refs` value in `BRD-tracker.json` that names
+     no entry of a law. The message lists each missing file, or the value and the nearest entries; tell
+     the user what it says. Do not write a report by hand instead.
    - `4`: bpc could not install itself; relay the message (it names what is missing, such as Python
      3.12 or git).
 
 3. Tell the user the three yardstick verdicts (NIST SSDF, OWASP ASVS Level 2, SLSA Build Level 2) with
    how many requirements each one covers, every FAIL control, and the "What is missing" section, with
    the path of the report. A PASS that covers only some of a framework's requirements is a pass on
-   those requirements only; say so.
+   those requirements only; say so. A law such as the GDPR has other states: evidence shown, evidence
+   incomplete, no evidence. None of them means that the law is met; never say so.
 
 Every result in this report is declared evidence written by the build agent. Never describe it as
 verified, audited or certified. Audit-grade evidence (CI-verified scans, human approvals with MFA)

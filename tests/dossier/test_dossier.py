@@ -132,9 +132,9 @@ def test_a_built_dossier_verifies(world):
     assert report.ok, [str(e) for e in report.errors]
     assert report.errors == []
     assert report.stats["requirements"] == 5
-    assert report.stats["proven"] == 3  # FR-1, FR-2, NFR-1
+    assert report.stats["proven"] == 2  # FR-1, FR-2
     assert report.stats["failing"] == 1  # FR-10
-    assert report.stats["no_passing_run"] == 1  # SC-1
+    assert report.stats["no_passing_run"] == 2  # SC-1, and NFR-1: one of its tests was skipped
     assert report.stats["files"] == len(json.loads(base64.b64decode(
         json.loads((out / D.SIG_FILE).read_text())["payload"]))["files"])
 
@@ -192,7 +192,7 @@ def test_a_row_without_named_tests_falls_back_to_its_test_files(world):
         ("tests.test_perf::test_latency_budget", "passed", "test_file"),
         ("tests.test_perf::test_latency_cold", "skipped", "test_file"),
     ]
-    assert nfr["verdict"] == "proven"
+    assert nfr["verdict"] == "no_passing_run"  # one of its tests was skipped
 
 
 def test_a_row_with_no_test_has_no_passing_run(world):
@@ -228,7 +228,7 @@ def test_scans_signoff_and_attachments_are_in_the_model(world):
     assert model["attachments"][0]["path"] == "evidence/attachments/01-threat-model.md"
     assert model["build"] == {"id": "build-0001", "project": "demo", "initiated_at": "2026-12-14T12:00:00Z",
                               "tier": "STANDARD", "commit": "7897df7bc685f74f129043423e6fef759513f966"}
-    assert model["runs"][0]["counts"] == {"passed": 4, "failed": 1, "error": 0, "skipped": 1}
+    assert model["runs"][0]["counts"] == {"passed": 4, "failed": 1, "error": 0, "skipped": 1, "other_commit": 0}
 
 
 def test_an_unrecognised_scan_is_kept_and_hashed_but_not_counted(world):
@@ -395,7 +395,7 @@ def test_require_complete_fails_a_dossier_with_unproven_rows(world):
     out = make(world)
     report = verify(out, world["signer"], require_complete=True)
     assert codes(report) == {"incomplete"}
-    assert {e.path for e in report.errors} == {"FR-10", "SC-1"}
+    assert {e.path for e in report.errors} == {"FR-10", "NFR-1", "SC-1"}
 
 
 # ---------- what the generator refuses ----------
@@ -465,7 +465,7 @@ def test_cli_keygen_build_verify_and_a_tampered_copy(world, capsys):
     assert f"Wrote {out}" in capsys.readouterr().err
     assert main(["dossier", "verify", str(out), "--anchor", pub]) == 0
     text = capsys.readouterr().out
-    assert "VERIFIED" in text and "5 requirements: 3 proven, 1 failing, 1 with no passing run" in text
+    assert "VERIFIED" in text and "5 requirements: 2 proven, 1 failing, 2 not proven" in text
     assert main(["dossier", "verify", str(out), "--anchor", pub, "--require-complete"]) == 1
     capsys.readouterr()
     tampered = tmp / "cli-tampered"
@@ -514,7 +514,7 @@ def test_redacted_gitleaks_output_is_kept_with_a_note_about_authors(world):
     (world["inputs"] / "gitleaks.json").write_text(json.dumps(
         [{"RuleID": "r", "File": "x", "Secret": "REDACTED", "Match": "k=REDACTED", "Author": "A", "Email": "a@x"}]))
     model = json.loads((make(world) / D.MODEL_FILE).read_text())
-    assert model["notes"] == ["evidence/scans/01-gitleaks.json: 1 gitleaks findings name the commit's author and email"]
+    assert [n for n in model["notes"] if "names no commit" not in n] == ["evidence/scans/01-gitleaks.json: 1 gitleaks findings name the commit's author and email"]
 
 
 def test_a_passing_named_test_cannot_hide_failing_tests_in_the_listed_files(world):
@@ -562,8 +562,8 @@ def _resign_model_text(out, world, text):
 def test_a_model_that_only_parses_equal_is_rejected_even_when_signed(world):
     out = make(world)
     text = (out / D.MODEL_FILE).read_text()
-    assert '"proven": 3' in text
-    report = _resign_model_text(out, world, text.replace('"proven": 3', '"proven": 3.0'))
+    assert '"proven": 2' in text
+    report = _resign_model_text(out, world, text.replace('"proven": 2', '"proven": 2.0'))
     assert codes(report) == {"model_mismatch"}
 
 
@@ -668,7 +668,7 @@ def test_redacted_gitleaks_sarif_is_kept_with_a_note_about_authors(world):
     (world["inputs"] / "gl.sarif").write_text(_gitleaks_sarif("REDACTED"))
     model = json.loads((make(world, scans=[world["inputs"] / "gl.sarif"]) / D.MODEL_FILE).read_text())
     assert model["scans"][0]["tool"] == "gitleaks"
-    assert model["notes"] == ["evidence/scans/01-gl.sarif: 1 gitleaks findings name the commit's author and email"]
+    assert [n for n in model["notes"] if "names no commit" not in n] == ["evidence/scans/01-gl.sarif: 1 gitleaks findings name the commit's author and email"]
 
 
 def test_gitleaks_output_with_secrets_is_refused_as_an_attachment_too(world):
@@ -750,7 +750,7 @@ def test_gitleaks_csv_with_secrets_is_refused_as_a_scan_or_an_attachment(world):
             make(world, **kw)
     (world["inputs"] / "gl.csv").write_text(header + "\naws,abc,x,,REDACTED,k=REDACTED,1,1,1,9,Dev,m,d,dev@example.org,f,\n")
     model = json.loads((make(world, scans=[world["inputs"] / "gl.csv"]) / D.MODEL_FILE).read_text())
-    assert model["notes"] == ["evidence/scans/01-gl.csv: 1 gitleaks findings name the commit's author and email"]
+    assert [n for n in model["notes"] if "names no commit" not in n] == ["evidence/scans/01-gl.csv: 1 gitleaks findings name the commit's author and email"]
 
 
 def test_gitleaks_junit_is_refused_as_a_recorded_run(world):

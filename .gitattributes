@@ -1,0 +1,2 @@
+# Signed test dossiers: their hashes hold only for the exact bytes, whatever core.autocrlf says.
+tests/dossier/golden/** -text

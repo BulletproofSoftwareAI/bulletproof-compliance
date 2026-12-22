@@ -1,0 +1,170 @@
+{
+  "version": "1",
+  "title": "bulletproof-compliance build controls (one conductor build, declared evidence)",
+  "assurance": "declared",
+  "yardstick": [
+    {"framework": "nist-ssdf-1.1", "label": "NIST SSDF (SP 800-218 v1.1): the development process"},
+    {"framework": "owasp-asvs-5.0", "label": "OWASP ASVS 5.0.0 Level 2: application security (V15, the build-time chapter)",
+     "note": "ASVS chapters V1 to V14, V16 and V17 verify the running application; grade them with an ASVS Level 2 verification of the application, which build evidence does not provide."},
+    {"framework": "slsa-1.2", "label": "SLSA Build Level 2: signed, traceable builds", "requirements": ["build-l1", "build-l2"],
+     "note": "Build Level 2 also needs the provenance to be generated and signed by a hosted build platform; this report does not verify the signature or the builder."}
+  ],
+  "controls": [
+    {
+      "id": "BPC-BLD-01",
+      "title": "Every requirement of the build is tracked to a final state",
+      "evidence": "BRD-tracker.json: every requirement is done (complete, verified, tested) or closed without being done",
+      "check": {"kind": "requirements"},
+      "mappings": [
+        {"framework": "nist-ssdf-1.1", "requirement": "PW.1.2", "relationship": "intersects-with"},
+        {"framework": "nist-sp-800-218a", "requirement": "PW.1.2", "relationship": "intersects-with"},
+        {"framework": "iso-27001-2022-a8", "requirement": "A.8.26", "relationship": "intersects-with"}
+      ]
+    },
+    {
+      "id": "BPC-BLD-02",
+      "title": "Security requirements were reviewed before design",
+      "evidence": "conductor-state.json: verification_status.post_ciso",
+      "check": {"kind": "gate", "gate": "post_ciso"},
+      "mappings": [
+        {"framework": "nist-ssdf-1.1", "requirement": "PO.1.2", "relationship": "intersects-with"},
+        {"framework": "nist-sp-800-218a", "requirement": "PO.1.2", "relationship": "intersects-with"},
+        {"framework": "iso-27001-2022-a8", "requirement": "A.8.26", "relationship": "intersects-with"}
+      ]
+    },
+    {
+      "id": "BPC-BLD-03",
+      "title": "The design was reviewed before it was built",
+      "evidence": "conductor-state.json: verification_status.post_architect",
+      "check": {"kind": "gate", "gate": "post_architect"},
+      "mappings": [
+        {"framework": "nist-ssdf-1.1", "requirement": "PW.2.1", "relationship": "intersects-with"},
+        {"framework": "nist-sp-800-218a", "requirement": "PW.2.1", "relationship": "intersects-with"},
+        {"framework": "iso-27001-2022-a8", "requirement": "A.8.27", "relationship": "intersects-with"}
+      ]
+    },
+    {
+      "id": "BPC-BLD-04",
+      "title": "The build's tests were run and passed",
+      "evidence": "conductor-state.json: verification_status.post_qa",
+      "check": {"kind": "gate", "gate": "post_qa"},
+      "mappings": [
+        {"framework": "nist-ssdf-1.1", "requirement": "PW.8.2", "relationship": "intersects-with"},
+        {"framework": "nist-sp-800-218a", "requirement": "PW.8.2", "relationship": "intersects-with"},
+        {"framework": "aicpa-tsc-2017", "requirement": "CC8.1", "relationship": "intersects-with"},
+        {"framework": "iso-27001-2022-a8", "requirement": "A.8.29", "relationship": "intersects-with"},
+        {"framework": "sox-itgc", "requirement": "PC-2", "relationship": "intersects-with"}
+      ]
+    },
+    {
+      "id": "BPC-BLD-05",
+      "title": "The code was reviewed and the agreed findings were fixed",
+      "evidence": "conductor-state.json: adversarialReview (status completed, remediationComplete true)",
+      "check": {"kind": "adversarial_review"},
+      "mappings": [
+        {"framework": "nist-ssdf-1.1", "requirement": "PW.7.2", "relationship": "intersects-with"},
+        {"framework": "nist-sp-800-218a", "requirement": "PW.7.2", "relationship": "intersects-with"},
+        {"framework": "iso-27001-2022-a8", "requirement": "A.8.28", "relationship": "intersects-with"}
+      ]
+    },
+    {
+      "id": "BPC-BLD-06",
+      "title": "A security scan ran on the build and its loop completed",
+      "evidence": "conductor-state.json: hardening (status completed; skipped_* means the scan did not run)",
+      "check": {"kind": "hardening"},
+      "mappings": [
+        {"framework": "nist-ssdf-1.1", "requirement": "PW.7.2", "relationship": "intersects-with"},
+        {"framework": "nist-ssdf-1.1", "requirement": "RV.1.2", "relationship": "intersects-with"},
+        {"framework": "nist-sp-800-218a", "requirement": "PW.7.2", "relationship": "intersects-with"},
+        {"framework": "nist-sp-800-218a", "requirement": "RV.1.2", "relationship": "intersects-with"},
+        {"framework": "aicpa-tsc-2017", "requirement": "CC7.1", "relationship": "intersects-with"},
+        {"framework": "iso-27001-2022-a8", "requirement": "A.8.29", "relationship": "intersects-with"},
+        {"framework": "owasp-asvs-5.0", "requirement": "V15.2.1", "relationship": "intersects-with"}
+      ]
+    },
+    {
+      "id": "BPC-BLD-07",
+      "title": "The build was penetration tested",
+      "evidence": "conductor-state.json: verification_status.post_pentest",
+      "check": {"kind": "gate", "gate": "post_pentest"},
+      "mappings": [
+        {"framework": "nist-ssdf-1.1", "requirement": "PW.8.2", "relationship": "intersects-with"},
+        {"framework": "nist-ssdf-1.1", "requirement": "RV.1.2", "relationship": "intersects-with"},
+        {"framework": "nist-sp-800-218a", "requirement": "PW.8.2", "relationship": "intersects-with"},
+        {"framework": "nist-sp-800-218a", "requirement": "RV.1.2", "relationship": "intersects-with"},
+        {"framework": "iso-27001-2022-a8", "requirement": "A.8.29", "relationship": "intersects-with"}
+      ]
+    },
+    {
+      "id": "BPC-BLD-08",
+      "title": "Third-party components were checked",
+      "evidence": "conductor-state.json: verification_status.post_supply_chain",
+      "check": {"kind": "gate", "gate": "post_supply_chain"},
+      "mappings": [
+        {"framework": "nist-ssdf-1.1", "requirement": "PW.4.1", "relationship": "intersects-with"},
+        {"framework": "nist-ssdf-1.1", "requirement": "PW.4.4", "relationship": "intersects-with"},
+        {"framework": "nist-sp-800-218a", "requirement": "PW.4.1", "relationship": "intersects-with"},
+        {"framework": "nist-sp-800-218a", "requirement": "PW.4.4", "relationship": "intersects-with"},
+        {"framework": "owasp-asvs-5.0", "requirement": "V15.1.2", "relationship": "intersects-with"},
+        {"framework": "owasp-asvs-5.0", "requirement": "V15.2.1", "relationship": "intersects-with"}
+      ]
+    },
+    {
+      "id": "BPC-BLD-09",
+      "title": "Every agent that worked on the build has a recorded identity",
+      "evidence": "conductor-state.json: agent_instances (each with an nhi_id)",
+      "check": {"kind": "agents"},
+      "mappings": [
+        {"framework": "nist-ai-rmf-1.0", "requirement": "GOVERN_1.6", "relationship": "intersects-with"},
+        {"framework": "nist-ai-rmf-1.0", "requirement": "MEASURE_2.8", "relationship": "intersects-with"},
+        {"framework": "iso-42001-2023", "requirement": "A.9.2", "relationship": "intersects-with"}
+      ]
+    },
+    {
+      "id": "BPC-BLD-10",
+      "title": "Every file change in the build is attributed to an agent and phase",
+      "evidence": ".conductor/change-log.jsonl: entries written since the build started",
+      "check": {"kind": "change_log"},
+      "mappings": [
+        {"framework": "nist-ssdf-1.1", "requirement": "PO.3.3", "relationship": "intersects-with"},
+        {"framework": "nist-sp-800-218a", "requirement": "PO.3.3", "relationship": "intersects-with"},
+        {"framework": "aicpa-tsc-2017", "requirement": "CC8.1", "relationship": "intersects-with"},
+        {"framework": "iso-27001-2022-a8", "requirement": "A.8.32", "relationship": "intersects-with"}
+      ]
+    },
+    {
+      "id": "BPC-BLD-11",
+      "title": "No task of the build was left failed",
+      "evidence": "conductor-state.json: failed_tasks is empty",
+      "check": {"kind": "failed_tasks"},
+      "mappings": [
+        {"framework": "sox-itgc", "requirement": "CO-3", "relationship": "intersects-with"}
+      ]
+    },
+    {
+      "id": "BPC-BLD-12",
+      "title": "The release gate passed",
+      "evidence": "conductor-state.json: verification_status.pre_release",
+      "check": {"kind": "gate", "gate": "pre_release"},
+      "mappings": [
+        {"framework": "aicpa-tsc-2017", "requirement": "CC8.1", "relationship": "intersects-with"},
+        {"framework": "iso-27001-2022-a8", "requirement": "A.8.32", "relationship": "intersects-with"},
+        {"framework": "sox-itgc", "requirement": "PD-1", "relationship": "intersects-with"}
+      ]
+    },
+    {
+      "id": "BPC-BLD-13",
+      "title": "The build's output has signed SLSA provenance",
+      "evidence": "compliance-evidence/attestations/: a DSSE envelope (in-toto statement, SLSA provenance predicate) with at least one signature",
+      "check": {"kind": "provenance"},
+      "mappings": [
+        {"framework": "slsa-1.2", "requirement": "build-l1", "relationship": "intersects-with"},
+        {"framework": "slsa-1.2", "requirement": "build-l2", "relationship": "intersects-with"},
+        {"framework": "nist-ssdf-1.1", "requirement": "PS.2.1", "relationship": "intersects-with"},
+        {"framework": "nist-ssdf-1.1", "requirement": "PS.3.1", "relationship": "intersects-with"},
+        {"framework": "nist-sp-800-218a", "requirement": "PS.2.1", "relationship": "intersects-with"},
+        {"framework": "nist-sp-800-218a", "requirement": "PS.3.1", "relationship": "intersects-with"}
+      ]
+    }
+  ]
+}

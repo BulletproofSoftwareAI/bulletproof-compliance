@@ -5,7 +5,7 @@ with AI coding agents. Projects send evidence to one server. The server keeps it
 in a tamper-evident ledger and generates standards-based compliance documents:
 NIST SSDF, SOC 2 change management, AI provenance, SBOM/VEX, and OSCAL.
 
-Status: 0.2.0; not on PyPI; install it from this repository (below). The design is in
+Status: 0.3.0; not on PyPI; install it from this repository (below). The design is in
 [`docs/design/2026-10-24-bulletproof-compliance-design.md`](docs/design/2026-10-24-bulletproof-compliance-design.md).
 
 ## What works today: the evidence ledger (`bpc.core`)
@@ -143,6 +143,7 @@ Results are `satisfied`, `failing` (listing the failing pull requests), `stale`,
 | IT general controls for SOX 404 | 14 | our own model (SOX and PCAOB do not number ITGCs) |
 | NAIC Insurance Data Security Model Law #668 | 11 | section numbers plus our own summaries |
 | OWASP ASVS 5.0.0 Level 2, chapter V15 Secure Coding and Architecture | 13 (Levels 1 and 2) | identifiers plus our own summaries (ASVS is CC BY-SA 4.0) |
+| GDPR, Regulation (EU) 2016/679 (a law, see below) | 40 paragraphs and points | article numbers plus our own summaries |
 
 ```bash
 bpc controls --framework nist-ssdf-1.1     # exit 1 while any control is failing
@@ -150,6 +151,16 @@ bpcd controls export oscal/                 # OSCAL catalog of the controls + on
 ```
 
 Requirements no control speaks to stay `not_covered` rather than being claimed: most EU AI Act obligations bind providers and deployers of high-risk AI systems or general-purpose models, which a team using coding agents usually is not, so only Article 4 (AI literacy) is mapped. The summaries for ISO, EU, NYDFS and NAIC are not legal advice; the published texts are authoritative.
+
+**Laws: evidence, not a legal opinion.** A law is one file in `src/bpc/controls/catalogs/law/`; today that is `gdpr-2016-679`. For each entry (an article and paragraph) the file says what evidence supports it, what evidence cannot show and what stays an organisational or legal duty, and every report prints the last two beside the entry's state. There are three states, and none of them says that the law is met:
+
+- **evidence shown**: every build requirement that cites the entry passed its tests in a run that counts for the release: the run names the release commit, or whoever made the dossier states it or gave the fingerprint of the code. A run that names the commit does not show changes that were not committed when it ran;
+- **evidence incomplete**: something speaks to the entry, but a citing requirement is not proven, no release commit was named, a control failed, or only a control speaks to it;
+- **no evidence**: nothing speaks to it.
+
+A build requirement cites an entry in `BRD-tracker.json`: `"legal_refs": ["gdpr-2016-679:Art.17.1"]`. A reference to an entry that does not exist stops the command and names the nearest valid ones. Scans, reviews and gates count only towards the GDPR's security entries (Article 32); they prove nothing about, say, erasure. Only `bpc dossier build --framework gdpr-2016-679` can say "evidence shown", because only the dossier holds the recorded test runs. `bpc report` and the server's documents stop at "evidence incomplete".
+
+To add a law, add its file; no code changes. The file is an OSCAL catalog named `<id>.json` with the version of the text, a link to the official text, the date the entries were checked against it (`text-checked`) and, per entry, the parts `statement`, `evidence`, `limits` and `duty` and any `control` props. `gdpr-2016-679.json` is the example. A file with another shape stops every `bpc` and `bpcd` command with its name. Run `python3 tools/pin_plugin_source.py --write` afterwards, as for any change under `src/`, and `BPC_UPDATE_GOLDEN=1` for the sample report.
 
 Agents get the same through the MCP tools `controls_status` and `requirement_status`.
 
@@ -186,7 +197,7 @@ The report opens with the **yardstick** a build is graded against, each with one
 - **OWASP ASVS 5.0.0 Level 2**, application security. Build evidence reaches only chapter V15 (components and how the software is built); the other chapters verify the running application and need an ASVS verification of it, which the report says;
 - **SLSA Build Level 2**, signed and traceable builds: signed SLSA provenance read from `compliance-evidence/attestations/` (DSSE envelopes, one per line, or Sigstore bundles). The signature and the builder are not verified here, and the report says so.
 
-A skipped scan or a pending gate is never counted as a pass, and a "What is missing" section names each file or field the build would have to record. With no evidence at all it exits 3 and lists the files it looked for. Every result is **declared** evidence, written by the build agent, and the report says so on its first line; for CI-verified and human-approved evidence connect a server and issue `bpcd report conformance`. A sample made from the fixture build is [`tests/buildreport/golden/sample-build.md`](tests/buildreport/golden/sample-build.md).
+A skipped scan or a pending gate is never counted as a pass, and a "What is missing" section names each file or field the build would have to record. With no evidence at all it exits 3 and lists the files it looked for. It also exits 3 when a `legal_refs` value in the tracker names no entry of a law, and names the value and the nearest entries. Every result is **declared** evidence, written by the build agent, and the report says so on its first line; for CI-verified and human-approved evidence connect a server and issue `bpcd report conformance`. A sample made from the fixture build is [`tests/buildreport/golden/sample-build.md`](tests/buildreport/golden/sample-build.md).
 
 **From the plugin, nothing to install by hand.** The plugin ships `bin/bpc`, which Claude Code puts on the PATH of the Bash tool, and the skill `build-compliance-report`. On first use the launcher installs this package into a private environment under `~/.local/share/bulletproof-compliance/` and later runs start it directly. What it installs is pinned by `plugin/bpc.lock`: it fetches the lock's release tag with git, copies out the files the source digest covers (`plugin/lib/source_digest.py`: `pyproject.toml`, `deploy/constraints.txt`, `README.md`, `LICENSE`, `NOTICE` and every file under `src/`), and pip installs that copy only if its sha256 equals the lock's, so nothing else in the tag (a `setup.py`, say) reaches pip; dependencies are installed at the versions in `deploy/constraints.txt`. In a clone of this repository it installs the clone's source the same way. It needs Python 3.12 or newer (`BPC_PYTHON` picks one) and, on first use, git and network access; it exits 4 with the reason when it cannot install.
 
@@ -272,22 +283,75 @@ any file, a different key, a missing or added file, a link, reordered manifest e
 `dossier.md` that is not what `dossier.json` renders to, and a `dossier.json` whose rows do not
 follow from the evidence in the folder (it works the matrix out again from the tracker and the
 recorded runs), so a re-signed but doctored dossier fails too. `--require-complete` also fails
-unless every requirement is proven and no recorded check was refused. Exit 0 verified, 1 failed, 2 usage error. A signature shows
+unless every requirement is proven, every design rule has a passing run that counts and no recorded check was refused. Exit 0 verified, 1 failed, 2 usage error, 3 an
+unsigned dossier that is consistent (never 0). A signature shows
 who made the dossier and that nothing changed since; it cannot show that the recorded run
 happened as recorded.
 
 `--check RECORD.json` cites a recorded run of a check or a guard hook (conductor-kernel's
 `scripts/record-run.py`, format `bulletproof.recorded-run.v1`) with its output, so a refusal is part of
-the signed evidence.
+the signed evidence. `--check-record` cites a command's record alone (a hook's record needs its output): its output, which can hold anything the
+command printed, stays with the project and the dossier gives its SHA-256.
+
+`--design RECORD.json` cites design rules and their tests' recorded red and green runs (format
+`bulletproof.design-run.v1`). A rule names its requirement and its test, so a green rule links requirement,
+test and run without JUnit. A rule whose test passed but changed after its red run, in any of the runs given, does not
+prove its requirement: no record says reliably that somebody looked at the change. Such a requirement is shown as "Passed, test
+changed, review not recorded" and counted apart. A rule proves nothing while its command changed after the red run, while it
+has only a red run, when its test failed in the red run on the same code as the green one, or when its process ended with an error that no
+failed rule explains. The document gives the reason.
+
+`--attach design-summary.json` cites what conductor-kernel's design gate judged (format `bulletproof.design-summary.v1`). The
+document then lists, above the matrix, every finding the operator dropped: what they were asked, their words and the time. A
+file named `design-summary.json`, or one whose content says it is such a summary, is refused when its dropped findings cannot be read.
+
+Evidence of other code does not count. With `--commit`, a recorded check or green rule must name that commit;
+with `--fingerprint` it must have that fingerprint instead, which survives a commit of the build's own
+bookkeeping. Work the fingerprint out from the released code, as conductor-dev's `build-dossier.py` does with
+conductor-kernel's function; one copied from a record proves nothing. `verify` cannot check it: it is the word of whoever made the dossier. Records that count must all be of one code: with changes that were not
+committed, two runs can name one commit and differ, and then only `--fingerprint` can tell which one counts. A test whose JUnit names
+another commit (`<property name="commit" value="..."/>` on the test or a suite around it) does not count and
+is shown apart; for a test that names none, the notes say that its commit is the word of whoever made the dossier. A test that
+passed in one run and was skipped in another counts as passed, but two tests of one name in one run count as the worse; a design rule's test and a JUnit test are never
+taken for the same one, except that a changed test of a rule proves no requirement through JUnit either. It is
+known there by the end of its title, and by its file or class where JUnit names one; where JUnit names none, the title alone decides. A script
+counts as a file there only when its path has no space and it ends like a test (`.test.ts`, `.spec.js`) or lies in a folder for tests. A rule has to
+give the title to its end: one that names only the beginning is not found in JUnit, nor is a title of more than 300
+characters or with two spaces in a row.
+
+Each dossier carries the edition of the rules and the text it was made with, and `verify` checks it by that
+edition, so a dossier stays verifiable when a later bpc changes a rule or a sentence. For an older edition it
+adds a warning that says what was looser; for a newer one it asks for a newer bpc.
+
+`--unsigned` instead of `--key` makes a dossier nobody signed, marked UNSIGNED in its first line.
+`bpc dossier verify DOSSIER --unsigned` then checks only that the document follows from the evidence in the
+folder; it never prints VERIFIED, exits 3 instead of 0, and `--anchor` refuses such a folder.
 
 ```bash
 bpc dossier keygen dossier-key.pem                     # prints the public key to give readers
 bpc dossier build --path <project> --key dossier-key.pem --out dossier/ \
     --run junit.xml --check .conductor/runs/test.json \
     --scan gitleaks.json --scan semgrep.json --attach docs/threat-model.md
+    # add --framework gdpr-2016-679 for a table of GDPR entries and what this build's evidence says about each
     # gitleaks.json from: gitleaks git --redact --report-format json --report-path gitleaks.json
 bpc dossier verify dossier/ --anchor <public-key>
 ```
+
+With `--framework`, the law's file is copied into the signed folder and `verify` works each entry's state out
+again from that copy; it warns when the law it ships differs. A test run counts for the release commit when
+its JUnit file names it (`<property name="commit" value="...">` on the file or a suite). For a run that names
+no commit the dossier relies on the `--commit` given to `build`, says so in the row and counts those entries
+apart; without `--commit`, no entry gets past "evidence incomplete". Every test linked to a citing requirement
+must pass in a run that counts; the weakest of them decides what the row says. A JUnit run that names another commit never
+counts. A design record that names another commit or none and counts by `--fingerprint` is counted apart too: the
+fingerprint is also the word of whoever made the dossier, and `verify` cannot check that it belongs to the commit.
+
+What to expect: the real build of section 6.2 of the design (36 requirements, 33 proven by the rules of edition 3) cites no law,
+so its GDPR line reads "40 entries: 0 evidence shown, 2 evidence incomplete, 38 no evidence". The two are the
+security entries its reviews and scans speak to. That is the honest answer for a build that never asked what
+the GDPR needs. To change it, add requirements that cite the entries, each with a test.
+
+`--require-complete` does not look at the law table.
 
 Run gitleaks with `--redact`: the build refuses gitleaks output (JSON or SARIF, as a scan or an
 attachment) that holds the secrets it found, and notes in the dossier when findings name commit
@@ -295,8 +359,10 @@ authors. A logged-in semgrep run writes each matched source line into its output
 before you share the folder.
 
 A requirement links to every test whose name carries its id in underscore form (`FR-2` in
-`test_FR_2_rejects_bad_urls`, not in `test_FR_2_1_...`) and to every test in the Python files
-the tracker lists for it. It is proven only when a linked test passed, none failed, and each
+`test_FR_2_rejects_bad_urls`, not in `test_FR_2_1_...`) or as a JavaScript test title writes it
+(`FR-2: rejects bad urls`), and to every test in the Python, JavaScript or TypeScript files the tracker
+lists for it (JavaScript files are matched when the runner writes the file's path as the JUnit `classname`,
+as vitest does). It is proven only when every linked test passed (a skipped one did not), and each
 listed file had a test that ran; a listed file the runs do not show is named in the dossier.
 Scan output from gitleaks, semgrep, trivy and SARIF tools is counted; other files are kept and
 hashed but not counted.

@@ -1,0 +1,17 @@
+{
+ "project_name": "demo",
+ "initiated_at": "2026-12-14T12:00:00Z",
+ "conductor_id": "build-0001",
+ "tier": "STANDARD",
+ "hardening": {
+  "status": "failed",
+  "scanHistory": [
+   {
+    "scanId": "1"
+   }
+  ]
+ },
+ "quality_gates": {
+  "code_review": "pass"
+ }
+}

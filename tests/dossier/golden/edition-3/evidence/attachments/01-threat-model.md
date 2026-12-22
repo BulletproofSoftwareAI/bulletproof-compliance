@@ -1,0 +1,3 @@
+# Threat model
+
+Spoofing: mitigated.

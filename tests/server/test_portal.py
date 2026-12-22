@@ -352,3 +352,15 @@ def test_step_up_lockout_expires_and_does_not_touch_other_users(server):
     gid3 = open_gate(server)
     server.login("ao@acme.test")
     assert decide(server, gid3).status_code == 303
+
+
+def test_a_law_that_no_control_speaks_to_can_still_be_reported(server, monkeypatch):
+    from dataclasses import replace
+
+    from bpc.controls.frameworks import FRAMEWORKS
+
+    law = replace(FRAMEWORKS["gdpr-2016-679"], id="utopia-1", title="Privacy Act of Utopia")
+    monkeypatch.setitem(FRAMEWORKS, "utopia-1", law)
+    co = fresh_client(server)
+    server.login("co@acme.test", co)
+    assert "Privacy Act of Utopia" in co.get("/projects/api").text

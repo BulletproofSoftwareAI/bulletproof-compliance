@@ -12,7 +12,8 @@ window), no_population (nothing happened that the control applies to, such as
 no merges in the window) and risk_accepted (failing or stale, but a person other
 than the requester accepted the risk with MFA, until a date). Requirements roll
 up as met, accepted, gap, attention, no_activity or not_covered (no control
-maps to them).
+maps to them). A law's entries roll up as evidence_incomplete or no_evidence instead: the ledger links no
+passing test to an entry, so it never reads as shown, let alone met (laws.py).
 
 Organisation-wide records (policy approvals, access reviews) live in the
 reserved ledger project ORG_PROJECT and count for every project.
@@ -35,6 +36,7 @@ from ..core.ledger import Ledger
 from ..core.timefmt import TS_FORMAT, check_ts, utc_now
 from ..docs.provenance import CheckpointRef, ProvenanceError, build_model
 from .frameworks import FRAMEWORKS, FrameworkError, requirements
+from .laws import with_law_mappings
 
 log = logging.getLogger("bpc.controls")
 
@@ -159,7 +161,8 @@ def load_controls(path: Path | str) -> ControlSet:
     except (OSError, ValueError) as exc:
         raise ControlError(f"cannot read controls from {path}: {exc}") from exc
     try:
-        return parse_controls(data)
+        parse_controls(data)  # the file as it is, so that an error names what is in it
+        return parse_controls(with_law_mappings(data))
     except FrameworkError as exc:
         raise ControlError(str(exc)) from exc
 
@@ -342,6 +345,8 @@ def _judge(ctx: _Context, c: Control) -> ControlResult:
 def requirement_status(results: list[ControlResult], controls: ControlSet, framework: str) -> list[dict[str, Any]]:
     """Each requirement of a framework with the controls mapped to it and a rolled-up status."""
     by_control = {r.control: r for r in results}
+    law = FRAMEWORKS[framework].law
+    entries = {e.id: e for e in law.entries} if law else {}
     mapped: dict[str, list[dict[str, str]]] = {}
     for c in controls.controls:
         for m in c.mappings:
@@ -352,7 +357,10 @@ def requirement_status(results: list[ControlResult], controls: ControlSet, frame
     for req in requirements(framework).values():
         rows = mapped.get(req.id, [])
         statuses = {r["status"] for r in rows}
-        if not rows:
+        found = (by_control[r["control"]] for r in rows)
+        if law:
+            status = "evidence_incomplete" if any(r.population or r.cite or r.cite_org for r in found) else "no_evidence"
+        elif not rows:
             status = "not_covered"
         elif "failing" in statuses:
             status = "gap"
@@ -365,5 +373,6 @@ def requirement_status(results: list[ControlResult], controls: ControlSet, frame
         else:
             status = "no_activity"
         out.append({"framework": framework, "requirement": req.id, "title": req.title, "group": req.group,
-                    "text": req.text, "status": status, "controls": rows})
+                    "text": req.text, "status": status, "controls": rows,
+                    **({"limits": entries[req.id].limits, "duty": entries[req.id].duty} if law else {})})
     return out
