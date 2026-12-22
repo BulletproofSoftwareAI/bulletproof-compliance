@@ -2,6 +2,7 @@
 dossier made without a key. Each refusal has the accepted case beside it as its control."""
 
 import json
+import random
 import shutil
 from pathlib import Path
 
@@ -539,6 +540,79 @@ def test_a_changed_javascript_test_proves_no_other_requirement_through_junit(wor
     changed = design(world["inputs"], **{"A": rule(file="tests/a.test.ts", test="FR-2: rejects", **MARKED)})
     out = make(world, runs=[junit(world, ("tests/a.test.ts", "links &gt; FR-2: rejects", ""))], designs=[changed])
     assert rows(out)["FR-2"]["verdict"] == "unreviewed"
+
+
+def test_a_requirement_without_a_test_gets_nothing_from_a_changed_test(world):
+    tracker(world, {"id": "FR-1"}, {"id": "FR-9"}, {"id": "FR-8", "test_files": ["tests/never.py"]})
+    changed = design(world["inputs"], **{"A": rule(file="tests/t.py", test="test_x", **MARKED)})
+    out = make(world, runs=[junit(world, ("tests.t", "test_x", ""))], designs=[changed])
+    assert {k: r["verdict"] for k, r in rows(out).items()} == {"FR-1": "unreviewed", "FR-9": "no_passing_run", "FR-8": "no_passing_run"}
+    assert "| FR-9 |  | - | 0 | no test | Not proven |" in (out / D.DOC_FILE).read_text()
+
+
+PY, JS = "tests/t.py", "tests/a.test.ts"
+
+
+@pytest.mark.parametrize("file,name,cls,title,same", [
+    (JS, "FR-2: rejects", "links FR-2: rejects", "links FR-2: rejects", True),  # jest-junit as it comes
+    (JS, "FR-2: rejects", JS, "links FR-2: rejects", True), (JS, "links FR-2: rejects", JS, "FR-2: rejects", True),
+    (JS, "links::FR-2: rejects", JS, "links &gt; FR-2: rejects", True), (JS, "FR-2: Foo::bar rejects", JS, "links &gt; FR-2: Foo::bar rejects", True),
+    (JS, "FR-2: Foo::bar rejects", "links FR-2: Foo::bar rejects", "links FR-2: Foo::bar rejects", True),
+    ("web/tests/a.test.ts", "FR-2: rejects", JS, "FR-2: rejects", True), (JS, "FR-2: rejects", "/repo/tests/a.test.ts", "FR-2: rejects", True),
+    (JS, "FR-2: rejects", "tests/b.test.ts", "FR-2: rejects", False), (JS, "FR-2: rejects", JS, "FR-2: rejects more", False),
+    (JS, "FR-2: rejects", JS, "XFR-2: rejects FR-2", False),
+    ("backend/tests/t.py", "test_FR_2_a", "tests.t", "test_FR_2_a", True), (PY, "test_FR_2_a", "backend.tests.t", "test_FR_2_a", True),
+    (PY, "test_FR_2_a", "t.TestX", "test_FR_2_a", True), (PY, "TestX.test_FR_2_a", "tests.t.TestX", "test_FR_2_a", True),
+    (PY, "test_FR_2_a[a.b]", "tests.t", "test_FR_2_a[a.b]", True), (PY, "test_FR_2_a", "", "test_FR_2_a", True),
+    (PY, "TestX::test_FR_2_a", "tests.t.MyTestX", "test_FR_2_a", False), (PY, "TestX::test_FR_2_a", "tests.t", "test_FR_2_a", False),
+    (PY, "test_FR_2_a", "tests.u", "test_FR_2_a", False), (PY, "test_FR_2_a", "other.t", "test_FR_2_a", False),
+    ("link_test.go", "TestFR_2_a", "example.com/links", "TestFR_2_a", True), ("src/LinkTest.java", "test_FR_2_a", "com.x.LinkTest", "test_FR_2_a", True)])
+def test_a_changed_test_is_known_in_junit_by_its_name_and_by_its_file_where_junit_gives_one(file, name, cls, title, same):
+    title = title.replace("&gt;", ">")
+    marked = [{"file": file, "test": name, "unreviewed": True}]
+    assert D._changed_in_junit({f"{cls}::{title}": "passed", "x::unrelated": "passed"}, marked) == ({f"{cls}::{title}": True} if same else {})
+
+
+def test_many_requirements_do_not_multiply_the_work_of_finding_changed_tests(world, monkeypatch):
+    calls, real = [], D._changed_in_junit
+    monkeypatch.setattr(D, "_changed_in_junit", lambda *a: calls.append(1) or real(*a))
+    tracker(world, *({"id": f"FR-{n}"} for n in range(1, 30)))
+    make(world, runs=[junit(world, ("tests.t", "test_x", ""))], designs=[design(world["inputs"], **{"A": rule(file="tests/t.py", test="test_x", **MARKED)})])
+    assert len(calls) == 1
+
+
+def test_a_mark_never_makes_any_requirement_stronger(world, rounds=250):
+    """Random evidence, once as it is and once without its marks: a mark takes a proof away or leaves the verdict, and
+    "unreviewed" stands only where everything else proves the requirement."""
+    dice = random.Random(20261222)
+    ids = ["FR-1", "FR-2", "FR-3"]
+    names = ["test_FR_1_a", "test_FR_2_a", "test_x"]
+    raw = {n: (world["build"] / n).read_bytes() for n in (D.STATE_FILE, D.BRD_FILE)}
+    seen = set()
+    for _ in range(rounds):
+        brd = {"requirements": [{"id": i, **({"test_files": ["tests/t.py"]} if dice.random() < .2 else {})} for i in ids]}
+        cases = "".join(f"<testcase classname='{dice.choice(['tests.t', 'tests.u'])}' name='{n}'>{dice.choice(['', '', '', '<skipped/>', '<failure/>'])}</testcase>"
+                        for n in names if dice.random() < .7)
+        runs = [("evidence/runs/01-j.xml", f"<testsuite>{cases}</testsuite>".encode())]
+        sets = [{f"R{n}": dict(file=dice.choice(["tests/t.py", "tests/u.py"]), test=dice.choice(names), requirements=dice.sample(ids, dice.choice([1, 1, 2])),
+                               result=dice.choice(["passed"] * 5 + ["skipped", "failed"]), exit_code=dice.choice([0] * 6 + [137]),
+                               mark=dice.random() < .4, code={"commit": COMMIT if dice.random() < .9 else OTHER})
+                 for n in range(dice.choice([1, 2, 3]))} for _ in range(dice.choice([1, 1, 2]))]
+
+        def verdicts(marked):
+            designs = [(f"evidence/design/0{n}-g.json", json.dumps({"format": D.DESIGN_FORMAT, "run": "green", "code_changed_during_run": False, "rules": {
+                k: rule(**{x: y for x, y in r.items() if x != "mark"}, test_changed_after_red=marked and r["mark"]) for k, r in rules.items()}}).encode())
+                for n, rules in enumerate(sets, 1)]
+            model = D.assemble(state=json.loads(raw[D.STATE_FILE]), brd=brd, state_raw=raw[D.STATE_FILE], brd_raw=json.dumps(brd).encode(), runs=runs, scans=[],
+                               attachments=[], created_at="2026-12-22T12:00:00.000000Z", commit=COMMIT, public_key=None, designs=designs, fingerprint=None)
+            return {r["id"]: (r["verdict"], r["tests"]) for r in model["requirements"]}
+        with_marks, without = verdicts(True), verdicts(False)
+        for i in ids:
+            now, before = with_marks[i][0], without[i][0]
+            seen.add((before, now))
+            assert now == before or (before, now) in {("proven", "unreviewed"), ("proven", "no_passing_run")}, (brd, cases, sets, i, before, now)
+            assert now not in ("proven", "unreviewed") or with_marks[i][1], (brd, cases, sets, i)
+    assert {("proven", "proven"), ("proven", "unreviewed"), ("no_passing_run", "no_passing_run"), ("failing", "failing")} <= seen
 
 
 def test_a_mark_on_a_red_run_is_no_pass(world):

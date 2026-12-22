@@ -302,7 +302,8 @@ committed, two runs can name one commit and differ, and then only `--fingerprint
 another commit (`<property name="commit" value="..."/>` on the test or a suite around it) does not count and
 is shown apart; for a test that names none, the notes say that its commit is the word of whoever made the dossier. A test that
 passed in one run and was skipped in another counts as passed, but two tests of one name in one run count as the worse; a design rule's test and a JUnit test are never
-taken for the same one, except that a changed test of a rule proves no requirement through JUnit either (Python, JavaScript and TypeScript).
+taken for the same one, except that a changed test of a rule proves no requirement through JUnit either. It is
+known there by its title, and by its file or class where JUnit names one; in doubt it counts as the changed test.
 
 Each dossier carries the edition of the rules and the text it was made with, and `verify` checks it by that
 edition, so a dossier stays verifiable when a later bpc changes a rule or a sentence. For an older edition it

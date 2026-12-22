@@ -480,19 +480,54 @@ def _rule_test(rule: dict[str, Any], edition: int = EDITION) -> str:
     return f"{rule['file']}::{rule['test']}"
 
 
-def _is_rule_test(rule: dict[str, Any], tid: str, edition: int) -> bool:
-    """Whether a JUnit test is the test of this rule, by its file and name; a parameter or a suite around it may differ."""
-    cls, title = tid.split("::", 1)
-    module = _module(rule["file"], edition)
-    *scopes, name = rule["test"].removeprefix(rule["file"] + "::").split("::")
-    return bool(module) and _in_module(cls, module, edition) and (not scopes or cls.endswith(scopes[-1])) and (
-        title == name or title.startswith(name + "[") or title.endswith(" > " + name))
+def _changed_in_junit(tests: dict[str, str], marked: list[dict[str, Any]]) -> dict[str, bool]:
+    """The JUnit tests that are the changed test of a design rule, each with whether the change is all that speaks
+    against it. Runners write one test in many ways, so in doubt it is the same: only a file or class that JUnit names
+    and that is another one, or another title, keeps a test out."""
+    def plain(text: str) -> str:
+        return " ".join(re.sub(r">|::", " ", text).split())
+
+    def ends_alike(a: list[str], b: list[str]) -> bool:
+        n = min(len(a), len(b))
+        return n > 0 and a[-n:] == b[-n:]
+
+    def same(rule: dict[str, Any], cls: str, title: str) -> bool:
+        name, file = rule["test"].removeprefix(rule["file"] + "::"), rule["file"].replace("\\", "/").split("/")
+        if rule["file"].endswith(".py"):
+            *scopes, last = re.split(r"::|\.", name.partition("[")[0])
+            parts, module = [x for x in cls.split(".") if x], [*file[:-1], file[-1][:-3]]
+            if title.partition("[")[0] != last:
+                return False
+            if len(parts) < 2 and parts != module[-1:]:  # no module that could be compared
+                return True
+            return any(ends_alike(parts[:n], module) for n in range(1, len(parts) + 1)) and (not scopes or parts[-1] == scopes[-1])
+        a, b = f" {plain(name)}", f" {plain(title)}"
+        suffix = "." + file[-1].rpartition(".")[2]
+        return (a.endswith(b) or b.endswith(a)) and (not cls.endswith(suffix) or ends_alike(cls.replace("\\", "/").split("/"), file))
+
+    def key(text: str) -> str:  # two titles of which one ends with the other share their last word
+        return (plain(text).split() or [""])[-1]
+
+    by_key: dict[str, list[dict[str, Any]]] = {}
+    for rule in marked:
+        python = rule["file"].endswith(".py")
+        by_key.setdefault(re.split(r"::|\.", rule["test"].removeprefix(rule["file"] + "::").partition("[")[0])[-1] if python
+                          else key(rule["test"]), []).append(rule)
+    found = {}
+    for tid, outcome in tests.items():
+        cls, title = tid.split("::", 1)
+        rules = [*by_key.get(title.partition("[")[0], ()), *by_key.get(key(title), ())] if outcome == "passed" and by_key else []
+        hits = [r for r in rules if same(r, cls, title)]
+        if hits:
+            found[tid] = all(r.get("unreviewed", False) for r in hits)
+    return found
 
 
 def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]],
                      tracker_ids: tuple[str, ...] = (), edition: int = EDITION,
                      designs: list[tuple[str, dict[str, Any]]] = (),
-                     others: list[tuple[str, dict[str, str]]] = ()) -> dict[str, Any]:
+                     others: list[tuple[str, dict[str, str]]] = (),
+                     changed_tests: dict[str, dict[str, bool]] | None = None) -> dict[str, Any]:
     rid = _text(req.get("id"), 80) or ""
     pattern = _token_re(rid, edition)
     # A test named after a longer tracker id that extends this one (`test_FR_1_2_login` when FR-1.2 is in the
@@ -548,18 +583,17 @@ def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]]
     links = rule_links
     # Both sets count: a test that names the requirement, and every test in a file the tracker lists for it.
     # A failure in either makes the requirement failing; a passing named test cannot hide a failing listed one.
-    marked = [r for _, run in designs for r in run["rules"] if run["run"] == "green" and r["test_changed_after_red"]] if edition > 2 else []
     for path, tests in [*runs, *others]:
         for tid, outcome in tests.items():
             cls, test = tid.split("::", 1)
-            same = [r for r in marked if _is_rule_test(r, tid, edition)] if outcome == "passed" else []
-            if same:  # a changed test proves nothing here either
-                outcome = "passed_but_test_changed"
-                changed[tid] = all(r.get("unreviewed") for r in same)
-            if pattern is not None and names_it(_title(test, edition)):
-                links.append({"run": path, "test": tid, "outcome": outcome, "basis": "named"})
-            elif any(_in_module(cls, m, edition) for m in modules):
-                links.append({"run": path, "test": tid, "outcome": outcome, "basis": "test_file"})
+            basis = "named" if pattern is not None and names_it(_title(test, edition)) else \
+                "test_file" if any(_in_module(cls, m, edition) for m in modules) else None
+            if basis is None:
+                continue
+            only = (changed_tests or {}).get(path, {}).get(tid)
+            if only is not None:  # a changed test proves nothing here either
+                outcome, changed[tid] = "passed_but_test_changed", changed.get(tid, True) and only
+            links.append({"run": path, "test": tid, "outcome": outcome, "basis": basis})
     links.sort(key=lambda link: (link["run"], link["test"]))
     outcomes = {link["outcome"] for link in links}
     # A rule's test and a JUnit test are never taken for the same one, even under one name.
@@ -569,7 +603,7 @@ def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]]
     enough = passed and (edition < 3 or passed == {which(link) for link in links})
     verdict = "failing" if outcomes & {"failed", "error"} else "proven" if enough and not unseen and not unsettled else "no_passing_run"
     waiting = {t for t, only in changed.items() if only}
-    if verdict == "no_passing_run" and waiting and not unseen and set(unsettled) <= waiting and all(
+    if verdict == "no_passing_run" and links and waiting and not unseen and set(unsettled) <= waiting and all(
             which(link) in passed or link["test"] in waiting and link["outcome"] == "passed_but_test_changed" for link in links):
         verdict = "unreviewed"
     return {
@@ -865,7 +899,9 @@ def assemble(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: li
             alike.setdefault(re.sub(r"[^A-Za-z0-9]", "_", rid), []).append(rid)
         notes += [f"{BRD_FILE}: a test name cannot tell {' and '.join(ids)} apart, so it names none of them"
                   for ids in alike.values() if len(ids) > 1]
-    rows = [_requirement_row(r, tests_by_run, tracker_ids, edition, design_runs, others) for n, r in enumerate(reqs) if n not in skipped]
+    marked = [r for _, run in design_runs for r in run["rules"] if run["run"] == "green" and r["test_changed_after_red"]] if edition > 2 else []
+    changed_tests = {path: _changed_in_junit(tests, marked) for path, tests in tests_by_run} if marked else {}
+    rows = [_requirement_row(r, tests_by_run, tracker_ids, edition, design_runs, others, changed_tests) for n, r in enumerate(reqs) if n not in skipped]
     if not rows:
         raise DossierError(f"{BRD_FILE} lists no requirements")
     run_records = []
