@@ -583,6 +583,12 @@ def test_a_changed_test_is_known_in_junit_by_its_name_and_by_its_file_where_juni
     assert D._changed_in_junit({f"{cls}::{title}": "passed", "x::unrelated": "passed"}, marked) == ({f"{cls}::{title}": True} if same else {})
 
 
+@pytest.mark.parametrize("order", [(True, False), (False, True)])
+def test_a_junit_test_of_two_changed_rules_takes_the_worse(order):
+    marked = [{"file": JS, "test": "FR-2: rejects", "unreviewed": u} for u in order]
+    assert D._changed_in_junit({f"{JS}::FR-2: rejects": "passed"}, marked) == {f"{JS}::FR-2: rejects": False}
+
+
 def test_a_test_of_another_commit_is_not_called_passed_because_it_changed(world):
     tracker(world, {"id": "FR-1"}, {"id": "FR-2"})
     path = world["inputs"] / "two.xml"
