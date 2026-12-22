@@ -554,7 +554,7 @@ def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]]
     # every linked test passed in some run of this commit; before edition 3 one of them was enough
     enough = passed and (edition < 3 or passed == {which(link) for link in links})
     verdict = "failing" if outcomes & {"failed", "error"} else "proven" if enough and not unseen and not unsettled else "no_passing_run"
-    waiting = {t for t, only in changed.items() if only} - ran
+    waiting = {t for t, only in changed.items() if only}
     if verdict == "no_passing_run" and waiting and not unseen and set(unsettled) <= waiting and all(
             which(link) in passed or link["test"] in waiting and link["outcome"] == "passed_but_test_changed" for link in links):
         verdict = "unreviewed"

@@ -377,6 +377,44 @@ def test_a_changed_test_beside_a_passing_named_test_or_a_file_nobody_ran(world):
     assert got["FR-1"]["verdict"] == "no_passing_run"
 
 
+@pytest.mark.parametrize("order", [("a", "b"), ("b", "a")])
+def test_a_changed_test_whose_other_green_run_does_not_count_is_not_called_passed(world, order):
+    tracker(world, {"id": "FR-1"})
+    runs = {"a": rule(test_changed_after_red=True), "b": rule(exit_code=137)}
+    files = [design(world["inputs"], **{"SEC-1": runs[n]}).rename(world["inputs"] / f"{n}.json") for n in order]
+    assert rows(make(world, runs=[], designs=files))["FR-1"]["verdict"] == "no_passing_run"
+
+
+def test_a_file_the_tracker_lists_counts_as_seen_when_its_changed_test_passed(world):
+    tracker(world, {"id": "FR-1", "test_files": ["tests/test_links.py"]})
+    out = make(world, runs=[], designs=[design(world["inputs"], **{"SEC-1": rule(test_changed_after_red=True)})])
+    assert rows(out)["FR-1"]["verdict"] == "unreviewed" and rows(out)["FR-1"]["unseen_test_files"] == []
+
+
+OLD_CODE = {"code": {"commit": "0" * 40, "fingerprint": "sha256:" + "1" * 64}}
+
+
+@pytest.mark.parametrize("red,green,verdict", [
+    ({**OLD_CODE, "test_sha256": "e" * 64}, {}, "unreviewed"),
+    ({**OLD_CODE, "test_sha256": None}, {}, "no_passing_run"), (OLD_CODE, {"test_sha256": None}, "no_passing_run"),
+    ({"test_sha256": "e" * 64}, {}, "no_passing_run"), ({}, {"test_changed_after_red": True}, "no_passing_run")])
+def test_a_changed_test_is_only_called_that_when_both_runs_are_known_and_agree(world, red, green, verdict):
+    """An unknown test file, or a test that failed on the same code, is more than a change nobody looked at."""
+    tracker(world, {"id": "FR-1"})
+    before = rule(result="failed", exit_code=1, started_at="2026-12-22T00:00:00Z", **red)
+    out = make(world, runs=[], designs=[design(world["inputs"], "red", **{"SEC-1": before}), design(world["inputs"], **{"SEC-1": rule(**green)})])
+    assert rows(out)["FR-1"]["verdict"] == verdict
+
+
+def test_the_command_line_counts_changed_tests_apart(world, capsys):
+    tracker(world, {"id": "FR-1"})
+    record, out = design(world["inputs"], **{"SEC-1": rule(test_changed_after_red=True)}), world["tmp"] / "cli"
+    assert main(["dossier", "build", "--path", str(world["build"]), "--out", str(out), "--unsigned", "--commit", COMMIT, "--design", str(record)]) == 0
+    assert main(["dossier", "verify", str(out), "--unsigned"]) == 3
+    said = capsys.readouterr()
+    assert all("0 not proven, 1 passed with a changed test whose review is not recorded" in text for text in (said.err, said.out))
+
+
 # ---------- what the operator dropped ----------
 
 DROP = {"finding": "3:security_impl:HIGH-1", "severity": "HIGH", "question": "HIGH-1 was wrong. Drop it?", "words": "Drop | it",
@@ -402,6 +440,21 @@ def test_a_finding_the_operator_dropped_stands_above_the_matrix_with_question_wo
 def test_what_the_record_of_a_drop_does_not_say_is_shown_as_not_recorded(world):
     out = make(world, attachments=[summary(world["inputs"], dropped_by_operator=[{"finding": "F-1"}])])
     assert "| `F-1` | not recorded | not recorded | not recorded | not recorded |" in (out / D.DOC_FILE).read_text()
+
+
+def test_a_drop_without_words_is_not_shown_as_an_empty_answer(world):
+    out = make(world, attachments=[summary(world["inputs"], dropped_by_operator=[{**DROP, "words": ""}])])
+    assert "| HIGH-1 was wrong. Drop it? | not recorded |" in (out / D.DOC_FILE).read_text()
+
+
+@pytest.mark.parametrize("edition,shown", [(1, False), (2, False), (3, True)])
+def test_an_earlier_edition_reads_a_design_summary_as_any_attachment(world, edition, shown):
+    raw = {n: (world["build"] / n).read_bytes() for n in (D.STATE_FILE, D.BRD_FILE)}
+    model = D.assemble(state=json.loads(raw[D.STATE_FILE]), brd=json.loads(raw[D.BRD_FILE]), state_raw=raw[D.STATE_FILE],
+                       brd_raw=raw[D.BRD_FILE], runs=[("evidence/runs/01-junit.xml", (world["inputs"] / "junit.xml").read_bytes())],
+                       scans=[], attachments=[("evidence/attachments/01-s.json", summary(world["inputs"]).read_bytes())],
+                       created_at="2026-12-22T12:00:00.000000Z", commit=COMMIT, public_key=None, edition=edition)
+    assert ("dropped" in model) is shown
 
 
 def test_a_record_without_a_drop_says_so_and_none_at_all_says_nothing(world):
