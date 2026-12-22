@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import importlib.util
 import json
 import os
 import re
 import socket
 import subprocess
 import sys
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -127,6 +129,23 @@ def test_a_wrong_setting_is_not_an_outage(servers, tmp_path):  # noqa: F811
     assert bpcd.requests[0]["path"] == "/v1/projects/my%20proj%2Fx/records"
     result, out = step(tmp_path, "http://127.0.0.1:1/a b", servers(oidc_ok).url, BPC_ON_UNREACHABLE="warn")
     assert result.returncode == 1 and out == {} and "setting" in annotations(result, "error")[0], result.stdout
+
+
+def test_a_missing_result_file_is_a_wrong_setting(servers, tmp_path):  # noqa: F811
+    bpcd = servers(lambda m, p: (201, {}, ACCEPTED))
+    result, out = step(tmp_path, bpcd.url, servers(oidc_ok).url, BPC_ON_UNREACHABLE="warn", BPC_FILE="none.xml")
+    assert result.returncode == 1 and out == {} and not bpcd.requests, result.stdout
+    assert "none.xml" in annotations(result, "error")[0] and "Traceback" not in result.stderr, result.stderr
+
+
+@pytest.mark.parametrize("name", ["EAI_NONAME", "EAI_AGAIN"])
+def test_a_failed_name_lookup_is_named_by_its_own_kind(name):
+    """Lookup errors have numbers of their own; read as system errors they get a wrong name or none."""
+    spec = importlib.util.spec_from_file_location("send_under_test", SEND)
+    send = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(send)
+    error = socket.gaierror(getattr(socket, name), "lookup of secret.example failed")
+    assert send._cause(urllib.error.URLError(error)) == f"gaierror ({name})"
 
 
 @pytest.mark.parametrize("status", [503, None])
@@ -245,6 +264,16 @@ def test_two_results_under_one_name_are_two_records(servers, tmp_path):  # noqa:
     assert len(keys) == 2 and len(set(hashes)) == 3, keys  # the same result twice has one key
 
 
+def test_two_files_with_the_same_status_are_two_records(servers, tmp_path):  # noqa: F811
+    report, bodies = tmp_path / "junit.xml", []
+    for text in ("<a/>", "<b/>"):
+        report.write_text(text)
+        bpcd, sent = recording(servers)
+        assert step(tmp_path, bpcd.url, servers(oidc_ok).url, BPC_FILE=str(report))[0].returncode == 0
+        bodies += sent
+    assert len({b["idempotency_key"] for b in bodies}) == 2, [b["idempotency_key"] for b in bodies]
+
+
 def test_a_long_name_still_makes_a_valid_key(servers, tmp_path):  # noqa: F811
     bpcd, bodies = recording(servers)
     for name in ("x" * 200 + "a", "x" * 200 + "b"):
@@ -264,6 +293,7 @@ def test_all_sends_what_an_earlier_attempt_kept(servers, tmp_path):  # noqa: F81
 def test_all_with_nothing_kept_needs_no_server(servers, tmp_path):  # noqa: F811
     result, _ = resend(tmp_path, f"http://127.0.0.1:{closed_port()}", servers, ["all"])
     assert result.returncode == 0 and not annotations(result, "warning"), result.stdout + result.stderr
+    assert "no kept record was found" in result.stdout and "expired" in result.stdout, result.stdout
 
 
 @pytest.mark.parametrize("other", [{"BPC_PROJECT": "q"}, {"GITHUB_SHA": "b2" * 20}, {"GITHUB_RUN_ID": "72"},

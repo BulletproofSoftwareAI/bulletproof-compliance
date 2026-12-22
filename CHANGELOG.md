@@ -17,8 +17,8 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 
 - **`action/ingest`: the legs of a matrix no longer collide.** Two legs that sent different results under the same
   name got HTTP 409 for the second one. The record's key now also holds a fingerprint of the content.
-- **`action/ingest` shows only the server's own error text.** The page of a proxy in between is left out, because it
-  can name hosts.
+- **`action/ingest` shows only an error text sent as JSON, as the server does.** The HTML page of a proxy in between
+  is left out, because it can name hosts.
 
 ## 0.3.0 — 2026-12-22 The GDPR as evidence, a stricter proof dossier, the amended EU AI Act
 

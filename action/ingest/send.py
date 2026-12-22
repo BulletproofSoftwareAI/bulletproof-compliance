@@ -6,7 +6,8 @@
 A server that gives no answer is tried three times. A repeat is safe: the record's key names the run, the
 attempt, the job and the content, and the server stores one record per key. After the last try the step
 fails or, with BPC_ON_UNREACHABLE=warn, keeps the record in a file and says that it is missing. An answer
-that refuses the record, a certificate that does not check out and a wrong setting always fail.
+that refuses the record, a certificate that does not check out and a setting that is refused always fail.
+A mistyped host name cannot be told from an outage and counts as one.
 """
 
 import base64
@@ -16,6 +17,7 @@ import http.client
 import json
 import os
 import re
+import socket
 import ssl
 import sys
 import time
@@ -115,12 +117,15 @@ def _cause(exc: BaseException) -> str:
     reason = getattr(exc, "reason", None)
     exc = reason if isinstance(reason, BaseException) else exc
     number = getattr(exc, "errno", None)
-    name = errno.errorcode.get(number) if isinstance(number, int) and not isinstance(exc, ssl.SSLError) else None
+    names = errno.errorcode
+    if isinstance(exc, socket.gaierror):  # name lookups have numbers of their own
+        names = {getattr(socket, n): n for n in dir(socket) if n.startswith("EAI_")}
+    name = names.get(number) if isinstance(number, int) and not isinstance(exc, ssl.SSLError) else None
     return type(exc).__name__ + (f" ({name})" if name else "")
 
 
 def _reason(exc: urllib.error.HTTPError) -> str:
-    """bpcd's own error text. Any other body, such as a proxy's page, can name hosts and is not shown."""
+    """The text of a JSON `error`, as bpcd answers. Any other body, such as a proxy's page, can name hosts."""
     try:
         text = json.loads(exc.read(100_000))["error"]
         return json.dumps({"error": text[:300]}, separators=(",", ":")) if isinstance(text, str) else ""
@@ -260,7 +265,7 @@ def send_kept(folder: str) -> None:
     server = server_url()
     records, problems = kept_records(folder)
     if not records and not problems:
-        print("no record was kept in this run")
+        print("no kept record was found: none was kept in this run, or its artifact has expired or was deleted")
         return
     done, down, jwt = 0, "", ""
     try:
@@ -303,7 +308,10 @@ def record() -> dict:
     }
     path = os.environ.get("BPC_FILE", "")
     if path:
-        data = Path(path).read_bytes()
+        try:
+            data = Path(path).read_bytes()
+        except OSError as exc:
+            fail(f"cannot read the result file {path}: {type(exc).__name__}")
         if len(data) > MAX_FILE:
             fail(f"{path} is over 5 MiB")
         body["payload_b64"] = base64.b64encode(data).decode("ascii")
