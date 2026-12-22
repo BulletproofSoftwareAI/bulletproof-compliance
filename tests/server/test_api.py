@@ -93,7 +93,7 @@ def test_github_oidc_token_writes_ci_verified_records_with_server_set_ci_context
 def test_ci_evidence_sent_twice_is_stored_once(server):
     """What action/ingest and action/resend rely on: a try repeated in one run attempt gets the stored record
     back, and a kept record sent from a later attempt gets 409 when the first try had arrived after all."""
-    body = {"type": "test_run", "idempotency_key": "gha:71:1:tests:pytest:test_run",
+    body = {"type": "test_run", "idempotency_key": "gha:71:1:tests:pytest:test_run:0f",
             "attrs": {"name": "pytest", "status": "passed"}, "payload_b64": "PHRlc3RzdWl0ZS8+"}
     kept = {**body, "client_ts": "2026-12-22T09:00:00.000000Z"}
 

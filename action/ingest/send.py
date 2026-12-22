@@ -1,12 +1,12 @@
 """Send one CI evidence record to bpcd using this GitHub Actions run's OIDC token (standard library only).
 
     send.py              send the record the BPC_* variables describe (action/ingest)
-    send.py --kept DIR   send the records an earlier job of this run kept in DIR (action/resend)
+    send.py --kept DIR   send the records that action/ingest kept in this run (action/resend)
 
-A server that cannot be reached is tried three times. A repeat is safe: the server answers a record it
-already has, sent by the same run attempt, with the stored one and adds nothing. After the last try the
-step fails or, with BPC_ON_UNREACHABLE=warn, keeps the record in a file and says that it is missing. An
-answer that refuses the record, and a certificate that does not check out, always fail.
+A server that gives no answer is tried three times. A repeat is safe: the record's key names the run, the
+attempt, the job and the content, and the server stores one record per key. After the last try the step
+fails or, with BPC_ON_UNREACHABLE=warn, keeps the record in a file and says that it is missing. An answer
+that refuses the record, a certificate that does not check out and a wrong setting always fail.
 """
 
 import base64
@@ -26,27 +26,30 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 MAX_FILE = 5 * 1024 * 1024
-TRY_TIMEOUT = 15  # seconds, for connecting and for each read
+TRY_TIMEOUT = 30  # seconds, for connecting and for each read
 WAITS = (3.0, 7.0)  # seconds between the three tries
-DOWN = {502, 503, 504}  # what a proxy answers when the server behind it does not
+DOWN = {502, 503, 504, *range(520, 528), 530}  # what a proxy answers when the server behind it does not
 # The Azure address that tells a GitHub-hosted runner its own region; nothing else answers there.
 REGION_URL = "http://169.254.169.254/metadata/instance/compute/location?api-version=2021-02-01&format=text"
 
 
 class Unreachable(Exception):
-    """bpcd gave no answer. The text names the kind of error, never a host or an address."""
+    """No answer after the last try. The text names the kind of error, never a host or an address."""
 
 
 class Refused(Exception):
-    """bpcd answered, and did not take the record."""
+    """The record was not taken, and another try would not change that."""
 
-    def __init__(self, code: int, detail: str) -> None:
-        super().__init__(f"HTTP {code} {detail}")
-        self.code = code
+    code = 0
+
+
+def note(level: str, msg: str) -> None:
+    """One annotation on one line: what a server answered must not start a workflow command of its own."""
+    print(f"::{level}::{' '.join(msg.split())}")
 
 
 def fail(msg: str) -> None:
-    print(f"::error::{msg}")
+    note("error", msg)
     sys.exit(1)
 
 
@@ -107,53 +110,84 @@ def server_url() -> str:
     return server
 
 
-def oidc_token(server: str) -> str:
-    req_url, req_token = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL"), os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
-    if not req_url or not req_token:
-        fail("no OIDC token available: add `permissions: id-token: write` to this job")
-    sep = "&" if "?" in req_url else "?"
-    oidc_req = urllib.request.Request(f"{req_url}{sep}audience={urllib.parse.quote(server, safe='')}",
-                                      headers={"Authorization": f"Bearer {req_token}"})
-    with open_no_redirect(oidc_req, 20, "the GitHub OIDC token endpoint") as resp:
-        jwt = json.loads(resp.read())["value"]
-    print(f"::add-mask::{jwt}")
-    return jwt
-
-
 def _cause(exc: BaseException) -> str:
     """The kind of a connection error. Its message can hold the host or address, so it is left out."""
     reason = getattr(exc, "reason", None)
     exc = reason if isinstance(reason, BaseException) else exc
-    if isinstance(exc, ssl.SSLCertVerificationError):
-        fail("bpcd's certificate does not check out, so nothing was sent")
     number = getattr(exc, "errno", None)
     name = errno.errorcode.get(number) if isinstance(number, int) and not isinstance(exc, ssl.SSLError) else None
     return type(exc).__name__ + (f" ({name})" if name else "")
 
 
-def post(server: str, jwt: str, body: dict) -> dict:
-    """bpcd's answer to `body`; raises Unreachable after the last try, or Refused at once."""
-    req = urllib.request.Request(f"{server}/v1/projects/{os.environ['BPC_PROJECT']}/records",
-                                 data=json.dumps(body).encode(), method="POST",
-                                 headers={"Authorization": f"Bearer {jwt}", "Content-Type": "application/json"})
+def _reason(exc: urllib.error.HTTPError) -> str:
+    """bpcd's own error text. Any other body, such as a proxy's page, can name hosts and is not shown."""
+    try:
+        text = json.loads(exc.read(100_000))["error"]
+        return json.dumps({"error": text[:300]}, separators=(",", ":")) if isinstance(text, str) else ""
+    except (OSError, http.client.HTTPException, ValueError, LookupError, TypeError):
+        return ""
+
+
+def request(req: urllib.request.Request, what: str, tries: int = 0) -> dict:
+    """The JSON object `what` answers; raises Unreachable after the last try, or Refused at once."""
     waits = [float(w) for w in os.environ["BPC_RETRY_WAITS"].split(",")] if os.environ.get("BPC_RETRY_WAITS") \
         else list(WAITS)
+    if tries:
+        waits = waits[:tries - 1]
     while True:
         try:
-            with open_no_redirect(req, TRY_TIMEOUT, "bpcd") as resp:
-                return json.loads(resp.read())
+            with open_no_redirect(req, TRY_TIMEOUT, what) as resp:
+                out = json.loads(resp.read())
+            if not isinstance(out, dict):
+                raise ValueError
+            return out
         except urllib.error.HTTPError as exc:
             if exc.code not in DOWN:
-                raise Refused(exc.code, exc.read()[:300].decode("utf-8", "replace")) from exc
+                refused = Refused(f"HTTP {exc.code} {_reason(exc)}".strip())
+                refused.code = exc.code
+                raise refused from None
             cause = f"HTTP {exc.code}"
+        except http.client.InvalidURL:
+            raise Refused("the server or project setting makes no valid URL") from None
         except (OSError, http.client.HTTPException) as exc:  # URLError and timeouts are OSErrors
+            if isinstance(getattr(exc, "reason", exc), ssl.SSLCertVerificationError):
+                raise Refused("its certificate does not check out, so nothing was sent") from None
             cause = _cause(exc)
         except ValueError:
-            fail("bpcd's answer is not JSON, so the record may be missing: check the server URL")
+            raise Refused("its answer is not the expected JSON, so check the server setting") from None
         if not waits:
-            raise Unreachable(cause)
-        print(f"bpcd not reached: {cause}; trying again")
+            raise Unreachable(f"{what}: {cause}")
+        print(f"no answer from {what}: {cause}; trying again")
         time.sleep(waits.pop(0))
+
+
+def oidc_token(server: str) -> str:
+    req_url, req_token = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL"), os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+    if not req_url or not req_token:
+        fail("no OIDC token available: add `permissions: id-token: write` to this job")
+    sep = "&" if "?" in req_url else "?"
+    out = request(urllib.request.Request(f"{req_url}{sep}audience={urllib.parse.quote(server, safe='')}",
+                                         headers={"Authorization": f"Bearer {req_token}"}),
+                  "the GitHub OIDC token endpoint")
+    if not isinstance(out.get("value"), str):
+        raise Refused("the GitHub OIDC token endpoint gave no token")
+    print(f"::add-mask::{out['value']}")
+    return out["value"]
+
+
+def post(server: str, jwt: str, body: dict, tries: int = 0) -> dict:
+    """bpcd's answer to `body`, once it says that it stored the record."""
+    project = urllib.parse.quote(os.environ["BPC_PROJECT"], safe="")
+    out = request(urllib.request.Request(f"{server}/v1/projects/{project}/records", data=json.dumps(body).encode(),
+                                         method="POST", headers={"Authorization": f"Bearer {jwt}",
+                                                                 "Content-Type": "application/json"}), "bpcd", tries)
+    try:
+        rec = out["record"]
+        print(f"recorded {rec['type']} as {rec['project']}#{rec['seq']} ({rec['assurance']}), hash {rec['hash']}")
+        out["receipt"]
+    except (LookupError, TypeError):
+        raise Refused("its answer names no stored record, so check the server setting") from None
+    return out
 
 
 def region() -> str:
@@ -170,15 +204,15 @@ def region() -> str:
     return name if re.fullmatch(r"[a-z0-9]{2,40}", name) else "unknown"
 
 
-def output(name: str, value: str) -> None:
-    if os.environ.get("GITHUB_OUTPUT"):
-        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
-            fh.write(f"{name}={value}\n")
+def origin() -> dict:
+    """What a kept record belongs to. A later send for anything else would file it in the wrong place."""
+    return {"project": os.environ["BPC_PROJECT"], "repository": os.environ.get("GITHUB_REPOSITORY"),
+            "run_id": os.environ.get("GITHUB_RUN_ID"), "sha": os.environ.get("GITHUB_SHA")}
 
 
 def keep(body: dict, utc: str, cause: str) -> None:
-    """Write everything a later send needs, and the outputs that let a later job trust the file."""
-    raw = json.dumps({"bpc_unsent": 1,
+    """Write everything a later send needs, and the step outputs that name the file."""
+    raw = json.dumps({"bpc_unsent": 1, "origin": origin(),
                       "failure": {"utc": utc, "error": cause, "tries": len(WAITS) + 1, "runner_region": region()},
                       "record": {**body, "client_ts": utc}}, indent=1).encode()
     digest = hashlib.sha256(raw).hexdigest()
@@ -186,70 +220,85 @@ def keep(body: dict, utc: str, cause: str) -> None:
     folder.mkdir(exist_ok=True)
     path = folder / f"{digest[:16]}.json"
     path.write_bytes(raw)
-    output("kept", digest)
-    output("kept-file", str(path))
-    output("artifact", f"bpc-unsent-{digest[:16]}")
-
-
-def print_recorded(out: dict) -> None:
-    rec = out["record"]
-    print(f"recorded {rec['type']} as {rec['project']}#{rec['seq']} ({rec['assurance']}), hash {rec['hash']}")
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+            fh.write(f"kept={digest}\nkept-file={path}\nartifact=bpc-unsent-{digest[:16]}\n")
 
 
 def missing(count: int) -> str:
-    return "1 evidence record is not on the server" if count == 1 else f"{count} evidence records are not on the server"
+    return "1 evidence record is missing" if count == 1 else f"{count} evidence records are missing"
+
+
+def kept_records(folder: str) -> tuple:
+    """({sha256: record}, [problem]) of the kept records to send: those BPC_KEPT lists, or `all` of them."""
+    wanted = os.environ.get("BPC_KEPT", "").split()
+    if wanted != ["all"] and not (wanted and all(re.fullmatch(r"[0-9a-f]{64}", h) for h in wanted)):
+        fail("kept must be `all`, or the SHA-256 of each kept record from the `kept` output of action/ingest")
+    records, problems, here = {}, [], origin()
+    for path in sorted(Path(folder).rglob("*.json")):
+        raw = path.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        if wanted != ["all"] and digest not in wanted:
+            continue
+        try:
+            doc = json.loads(raw)
+            if doc["origin"] != here:
+                raise ValueError
+            records[digest] = dict(doc["record"])
+        except (ValueError, LookupError, TypeError):
+            records.pop(digest, None)
+            problems.append(f"kept record {digest[:16]} is not a record of this run, commit and project")
+    if wanted != ["all"]:
+        found = set(records) | {h for h in wanted if any(h[:16] in p for p in problems)}
+        problems += [f"kept record {h[:16]} is not among the downloaded files, or was changed"
+                     for h in dict.fromkeys(wanted) if h not in found]
+    return dict(sorted(records.items(), key=lambda kv: str(kv[1].get("client_ts")))), problems  # oldest first
 
 
 def send_kept(folder: str) -> None:
-    """Send the kept records whose SHA-256 a job of this run passed on; any other file is ignored."""
     warn_only = mode() == "warn"
     server = server_url()
-    hashes = list(dict.fromkeys(os.environ.get("BPC_KEPT", "").split()))
-    if not hashes or not all(re.fullmatch(r"[0-9a-f]{64}", h) for h in hashes):
-        fail("kept must list the SHA-256 of each kept record, from the `kept` output of action/ingest")
-    files = {}
-    for path in Path(folder).rglob("*.json"):
-        raw = path.read_bytes()
-        files[hashlib.sha256(raw).hexdigest()] = raw
-    jwt = oidc_token(server)
-    done, problems, down = 0, [], ""
-    for h in hashes:
-        if h not in files:
-            problems.append(f"kept record {h[:16]} is not among the downloaded files, or was changed")
-        elif not down:
-            try:
-                print_recorded(post(server, jwt, json.loads(files[h])["record"]))
+    records, problems = kept_records(folder)
+    if not records and not problems:
+        print("no record was kept in this run")
+        return
+    done, down, jwt = 0, "", ""
+    try:
+        jwt = oidc_token(server) if records else ""
+    except Unreachable as exc:
+        down = str(exc)
+    except Refused as exc:
+        fail(f"no kept record was sent: {exc}")
+    for digest, record in records.items() if jwt else ():
+        try:
+            post(server, jwt, record, tries=1 if down else 0)  # still ask for each one: some may be there already
+            done += 1
+        except Refused as exc:
+            if exc.code == 409:  # the key holds a fingerprint of the content: it is this record
+                print(f"kept record {digest[:16]}: the server already has it")
                 done += 1
-            except Refused as exc:
-                if exc.code == 409:  # the key names this run, attempt, job, name and type
-                    print(f"kept record {h[:16]}: the server already has a record under this key")
-                    done += 1
-                else:
-                    problems.append(f"bpcd refused kept record {h[:16]}: {exc}")
-            except Unreachable as exc:
-                down = str(exc)
-    print(f"{done} of {len(hashes)} kept records are on the server")
+            else:
+                problems.append(f"bpcd did not take kept record {digest[:16]}: {exc}")
+        except Unreachable as exc:
+            down = str(exc)
+    total = len(records) + sum("not among" in p or "not a record" in p for p in problems)
+    print(f"{done} of {total} kept records are on the server")
     for problem in problems:
-        print(f"::error::{problem}")
+        note("error", problem)
     if down:
-        run, job = os.environ.get("GITHUB_RUN_ID"), os.environ.get("GITHUB_JOB")
-        repo = os.environ.get("GITHUB_REPOSITORY")
-        print(f"::{'warning' if warn_only else 'error'}::{missing(len(hashes) - done)}: bpcd could not be reached "
-              f"({down}). Send them later, within 30 days of this run, with: "
-              f"gh run rerun -R {repo} --job \"$(gh run view {run} -R {repo} --json jobs "
-              f"--jq '.jobs[] | select(.name == \"{job}\") | .databaseId')\"")
+        run, job, repo = (os.environ.get(f"GITHUB_{n}") for n in ("RUN_ID", "JOB", "REPOSITORY"))
+        note("warning" if warn_only else "error",
+             f"{missing(total - done)} on the server. No answer from {down}. Send later, within 30 days of this run, "
+             f"with: gh run rerun -R {repo} --job \"$(gh run view {run} -R {repo} --json jobs "
+             f"--jq '.jobs[] | select(.name == \"{job}\") | .databaseId')\"")
     if problems or (down and not warn_only):
         sys.exit(1)
 
 
-def main() -> None:
-    warn_only = mode() == "warn"
-    server = server_url()
-    jwt = oidc_token(server)
+def record() -> dict:
+    """The request body the BPC_* variables describe."""
     body = {
         "type": os.environ["BPC_TYPE"],
-        "idempotency_key": f"gha:{os.environ.get('GITHUB_RUN_ID')}:{os.environ.get('GITHUB_RUN_ATTEMPT')}:"
-                           f"{os.environ.get('GITHUB_JOB')}:{os.environ['BPC_NAME']}:{os.environ['BPC_TYPE']}",
         "attrs": {"name": os.environ["BPC_NAME"][:120], "status": os.environ.get("BPC_STATUS", "recorded")[:40]},
     }
     path = os.environ.get("BPC_FILE", "")
@@ -259,19 +308,31 @@ def main() -> None:
             fail(f"{path} is over 5 MiB")
         body["payload_b64"] = base64.b64encode(data).decode("ascii")
         body["attrs"]["file"] = Path(path).name
+    # The fingerprint keeps two results apart that share a job id and a name, as the legs of a matrix do.
+    print_of = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:24]
+    run = f"gha:{os.environ.get('GITHUB_RUN_ID')}:{os.environ.get('GITHUB_RUN_ATTEMPT')}"
+    key = f"{run}:{os.environ.get('GITHUB_JOB')}:{os.environ['BPC_NAME']}:{os.environ['BPC_TYPE']}:{print_of}"
+    if len(key) > 128:  # the server's limit
+        key = f"{run}:{hashlib.sha256(key.encode()).hexdigest()}"
+    return {**body, "idempotency_key": key}
+
+
+def main() -> None:
+    warn_only = mode() == "warn"
+    server = server_url()
+    body = record()
     started = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
     try:
-        out = post(server, jwt, body)
+        out = post(server, oidc_token(server), body)
     except Refused as exc:
         fail(f"bpcd refused the evidence: {exc}")
     except Unreachable as exc:
-        what = f"{missing(1)} ({body['type']}, {body['attrs']['name']}): bpcd could not be reached in 3 tries ({exc})"
+        what = f"{missing(1)} on the server ({body['type']}, {body['attrs']['name']}): no answer in 3 tries from {exc}"
         if not warn_only:
             fail(what)
         keep(body, started, str(exc))
-        print(f"::warning::{what}. It is kept as a build artifact; action/resend sends it from this run.")
+        note("warning", f"{what}. It is kept as a build artifact; action/resend sends it from this run.")
         return
-    print_recorded(out)
     receipt_file = os.environ.get("RUNNER_TEMP", ".") + "/bpc-receipt.json"
     Path(receipt_file).write_text(json.dumps(out["receipt"]))
     print(f"receipt saved to {receipt_file}")

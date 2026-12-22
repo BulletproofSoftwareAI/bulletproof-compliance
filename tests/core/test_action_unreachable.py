@@ -42,7 +42,7 @@ def step(tmp_path: Path, server_url: str, oidc_url: str, *args: str, **env_extra
     env.update(BPC_SERVER=server_url, BPC_PROJECT="p", BPC_TYPE="test_run", BPC_NAME="pytest", BPC_STATUS="passed",
                BPC_FILE="", ACTIONS_ID_TOKEN_REQUEST_URL=f"{oidc_url}/token",
                ACTIONS_ID_TOKEN_REQUEST_TOKEN=REQUEST_MARK, GITHUB_RUN_ID="71", GITHUB_RUN_ATTEMPT="1",
-               GITHUB_JOB="test", GITHUB_REPOSITORY="acme/api", GITHUB_OUTPUT=str(out_file),
+               GITHUB_JOB="test", GITHUB_REPOSITORY="acme/api", GITHUB_SHA="a1" * 20, GITHUB_OUTPUT=str(out_file),
                RUNNER_TEMP=str(tmp_path), BPC_RETRY_WAITS="0,0", BPC_REGION_URL="")
     env.update(env_extra)
     result = subprocess.run([sys.executable, str(SEND), *args], env=env, cwd=tmp_path, capture_output=True,
@@ -69,7 +69,7 @@ def posts(server: Server) -> int:
 # ── tries ────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("code", [502, 503, 504])
+@pytest.mark.parametrize("code", [502, 503, 504, 520, 522, 524, 530])
 def test_a_short_outage_is_bridged(code, servers, tmp_path):  # noqa: F811
     answers = iter([code, code, 200])
     bpcd = servers(lambda m, p: ((status := next(answers)), {}, ACCEPTED if status == 200 else {"error": "down"}))
@@ -98,6 +98,46 @@ def test_a_refused_record_fails_in_both_modes_after_one_try(code, mode, servers,
     assert posts(bpcd) == 1 and out == {}
 
 
+def test_a_proxys_page_is_never_shown(servers, tmp_path):  # noqa: F811
+    page = {"page": "compliance.example.com | blocked", "error": {"host": "compliance.example.com"}}
+    bpcd = servers(lambda m, p: (403, {}, page))
+    result, _ = step(tmp_path, bpcd.url, servers(oidc_ok).url)
+    assert result.returncode == 1 and "HTTP 403" in result.stdout and "example.com" not in result.stdout + result.stderr
+
+
+def test_a_servers_text_cannot_start_a_workflow_command(servers, tmp_path):  # noqa: F811
+    bpcd = servers(lambda m, p: (422, {}, {"error": "no\n::set-output name=x::y"}))
+    result, _ = step(tmp_path, bpcd.url, servers(oidc_ok).url)
+    assert result.returncode == 1 and [x for x in result.stdout.splitlines() if x.startswith("::")][1:] \
+        == annotations(result, "error"), result.stdout
+
+
+@pytest.mark.parametrize("answer", [{}, [], {"record": {}}, {"record": 1, "receipt": {}}])
+def test_an_answer_that_names_no_record_is_a_failure(answer, servers, tmp_path):  # noqa: F811
+    bpcd = servers(lambda m, p: (200, {}, answer))
+    result, out = step(tmp_path, bpcd.url, servers(oidc_ok).url, BPC_ON_UNREACHABLE="warn")
+    assert result.returncode == 1 and len(annotations(result, "error")) == 1 and out == {}, result.stdout
+    assert "Traceback" not in result.stderr
+
+
+def test_a_wrong_setting_is_not_an_outage(servers, tmp_path):  # noqa: F811
+    bpcd = servers(lambda m, p: (404, {}, {"error": "no such project"}))
+    result, out = step(tmp_path, bpcd.url, servers(oidc_ok).url, BPC_ON_UNREACHABLE="warn", BPC_PROJECT="my proj/x")
+    assert result.returncode == 1 and out == {} and "no such project" in result.stdout, result.stdout + result.stderr
+    assert bpcd.requests[0]["path"] == "/v1/projects/my%20proj%2Fx/records"
+    result, out = step(tmp_path, "http://127.0.0.1:1/a b", servers(oidc_ok).url, BPC_ON_UNREACHABLE="warn")
+    assert result.returncode == 1 and out == {} and "setting" in annotations(result, "error")[0], result.stdout
+
+
+@pytest.mark.parametrize("status", [503, None])
+def test_an_outage_of_githubs_token_endpoint_keeps_the_record_too(status, servers, tmp_path):  # noqa: F811
+    url = servers(lambda m, p: (status, {}, {})).url if status else f"http://127.0.0.1:{closed_port()}"
+    bpcd = servers(lambda m, p: (200, {}, ACCEPTED))
+    result, out = step(tmp_path, bpcd.url, url, BPC_ON_UNREACHABLE="warn")
+    assert result.returncode == 0 and out["kept"] and bpcd.requests == [], result.stdout + result.stderr
+    assert "GitHub OIDC token endpoint" in annotations(result, "warning")[0]
+
+
 def test_an_untrusted_certificate_is_never_only_a_warning(servers, tls, tmp_path):  # noqa: F811
     ctx, _ = tls
     bpcd = servers(lambda m, p: (200, {}, ACCEPTED), tls=ctx)
@@ -124,16 +164,17 @@ def test_warn_keeps_a_complete_record_and_says_one_is_missing(servers, tmp_path)
                        BPC_FILE="junit.xml", BPC_REGION_URL=region.url)
     assert result.returncode == 0, result.stdout + result.stderr
     [warning] = annotations(result, "warning")
-    assert "1 evidence record" in warning and "not on the server" in warning and "test_run" in warning
+    assert "1 evidence record" in warning and "is missing on the server" in warning and "test_run" in warning
     raw = Path(out["kept-file"]).read_bytes()
     assert out["kept"] == hashlib.sha256(raw).hexdigest() and out["artifact"] == f"bpc-unsent-{out['kept'][:16]}"
     kept = json.loads(raw)
-    assert set(kept) == {"bpc_unsent", "failure", "record"} and kept["bpc_unsent"] == 1
-    assert kept["failure"]["error"] == "ConnectionRefusedError (ECONNREFUSED)" and kept["failure"]["tries"] == 3
+    assert set(kept) == {"bpc_unsent", "origin", "failure", "record"} and kept["bpc_unsent"] == 1
+    assert kept["origin"] == {"project": "p", "repository": "acme/api", "run_id": "71", "sha": "a1" * 20}
+    assert kept["failure"]["error"] == "bpcd: ConnectionRefusedError (ECONNREFUSED)" and kept["failure"]["tries"] == 3
     assert kept["failure"]["runner_region"] == "westus2"
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z", kept["failure"]["utc"])
     record = kept["record"]
-    assert record["idempotency_key"] == "gha:71:1:test:pytest:test_run"
+    assert re.fullmatch("gha:71:1:test:pytest:test_run:[0-9a-f]{24}", record["idempotency_key"])
     assert record["attrs"] == {"name": "pytest", "status": "passed", "file": "junit.xml"}
     assert base64.b64decode(record["payload_b64"]) == b"<testsuite/>" and record["client_ts"] == kept["failure"]["utc"]
     # The log and the artifact of a public repository can be read by anyone.
@@ -193,6 +234,67 @@ def test_a_record_the_server_already_has_is_not_missing(servers, tmp_path):  # n
     assert result.returncode == 0 and "already" in result.stdout, result.stdout + result.stderr
 
 
+def test_two_results_under_one_name_are_two_records(servers, tmp_path):  # noqa: F811
+    """The legs of a matrix share job id, name and type. One key for both would drop the second result."""
+    hashes = [keep(tmp_path, servers, BPC_STATUS=s)[1] for s in ("passed", "failed", "passed")]
+    bpcd, bodies = recording(servers)
+    result, _ = resend(tmp_path, bpcd.url, servers, ["all"])
+    assert result.returncode == 0, result.stdout
+    assert {b["attrs"]["status"] for b in bodies} == {"passed", "failed"}
+    keys = {(b["attrs"]["status"], b["idempotency_key"]) for b in bodies}
+    assert len(keys) == 2 and len(set(hashes)) == 3, keys  # the same result twice has one key
+
+
+def test_a_long_name_still_makes_a_valid_key(servers, tmp_path):  # noqa: F811
+    bpcd, bodies = recording(servers)
+    for name in ("x" * 200 + "a", "x" * 200 + "b"):
+        assert step(tmp_path, bpcd.url, servers(oidc_ok).url, BPC_NAME=name)[0].returncode == 0
+    keys = [b["idempotency_key"] for b in bodies]
+    assert len(set(keys)) == 2 and all(k.startswith("gha:71:1:") and len(k) <= 128 for k in keys), keys
+
+
+def test_all_sends_what_an_earlier_attempt_kept(servers, tmp_path):  # noqa: F811
+    keep(tmp_path, servers, BPC_STATUS="failed")
+    keep(tmp_path, servers, GITHUB_RUN_ATTEMPT="2")
+    bpcd, bodies = recording(servers)
+    result, _ = resend(tmp_path, bpcd.url, servers, ["all"])
+    assert result.returncode == 0 and len(bodies) == 2 and "2 of 2" in result.stdout, result.stdout
+
+
+def test_all_with_nothing_kept_needs_no_server(servers, tmp_path):  # noqa: F811
+    result, _ = resend(tmp_path, f"http://127.0.0.1:{closed_port()}", servers, ["all"])
+    assert result.returncode == 0 and not annotations(result, "warning"), result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("other", [{"BPC_PROJECT": "q"}, {"GITHUB_SHA": "b2" * 20}, {"GITHUB_RUN_ID": "72"},
+                                   {"GITHUB_REPOSITORY": "acme/web"}])
+def test_a_record_of_another_run_commit_or_project_is_refused(other, servers, tmp_path):  # noqa: F811
+    keep(tmp_path, servers)
+    bpcd, bodies = recording(servers)
+    result, _ = resend(tmp_path, bpcd.url, servers, ["all"], BPC_ON_UNREACHABLE="warn", **other)
+    assert result.returncode == 1 and bodies == [] and "0 of 1" in result.stdout, result.stdout
+
+
+@pytest.mark.parametrize("text", ["{", "[]", "{}", '{"origin": 1}'])
+def test_a_file_that_is_no_record_is_refused(text, servers, tmp_path):  # noqa: F811
+    _, h = keep(tmp_path, servers)
+    (tmp_path / "bpc-unsent" / "other.json").write_text(text)
+    bpcd, bodies = recording(servers)
+    result, _ = resend(tmp_path, bpcd.url, servers, ["all"])
+    assert result.returncode == 1 and len(bodies) == 1 and "1 of 2" in result.stdout, result.stdout + result.stderr
+
+
+def test_an_outage_midway_counts_only_what_is_missing(servers, tmp_path):  # noqa: F811
+    """A record an earlier resend delivered is not reported as missing because another try fails first."""
+    for n in ("a", "b", "c"):
+        keep(tmp_path, servers, name=n)
+    answers = iter([503, 503, 503, 409, 201])
+    bpcd = servers(lambda m, p: ((s := next(answers)), {}, ACCEPTED if s == 201 else {"error": "x"}))
+    result, _ = resend(tmp_path, bpcd.url, servers, ["all"], BPC_ON_UNREACHABLE="warn")
+    assert result.returncode == 0 and "2 of 3" in result.stdout, result.stdout
+    assert "1 evidence record is missing" in annotations(result, "warning")[0]
+
+
 def test_a_file_no_job_vouches_for_is_never_sent(servers, tmp_path):  # noqa: F811
     """Any job of the run can upload an artifact. Only a hash from a job's output makes it evidence."""
     kept, h = keep(tmp_path, servers)
@@ -213,7 +315,7 @@ def test_a_kept_record_that_is_gone_or_changed_fails(mode, servers, tmp_path):  
     assert result.returncode == 1 and bodies == [] and h[:16] in annotations(result, "error")[0], result.stdout
 
 
-@pytest.mark.parametrize("hashes", [[], ["not-a-hash"], ["../" + "a" * 61]])
+@pytest.mark.parametrize("hashes", [[], ["not-a-hash"], ["../" + "a" * 61], ["all", "a" * 64]])
 def test_no_or_malformed_hashes_are_refused(hashes, servers, tmp_path):  # noqa: F811
     keep(tmp_path, servers)
     bpcd, bodies = recording(servers)
@@ -246,21 +348,24 @@ def test_still_unreachable_names_the_number_and_the_command(mode, code, level, s
 def test_the_repository_keeps_and_resends_every_record_it_sends():
     wf = yaml.safe_load((ROOT / ".github/workflows/compliance.yml").read_text())
     jobs = wf["jobs"]
-    resend_job = jobs["resend-evidence"]
-    assert resend_job["permissions"] == {"id-token": "write", "contents": "read"}
-    [send_step] = [s for s in resend_job["steps"] if s.get("uses") == "./action/resend"]
-    assert send_step["with"]["on-unreachable"] == "warn"
-    found = 0
-    for name, job in jobs.items():
-        for s in job.get("steps", []):
-            if s.get("uses") != "./action/ingest":
-                continue
-            found += 1
-            assert s["with"]["on-unreachable"] == "warn", (name, s["with"]["name"])
-            [output] = [k for k, v in job["outputs"].items() if v == f"${{{{ steps.{s['id']}.outputs.kept }}}}"]
-            ref = f"needs.{name}.outputs.{output}"
-            assert name in resend_job["needs"] and ref in resend_job["if"] and ref in send_step["with"]["kept"]
-    assert found == 3
+    job = jobs["resend-evidence"]
+    assert job["permissions"] == {"id-token": "write", "contents": "read"} and "name" not in job
+    assert "!cancelled()" in job["if"] and "github.event_name == 'push'" in job["if"]
+    [send_step] = [s for s in job["steps"] if s.get("uses") == "./action/resend"]
+    assert (send_step["with"]["on-unreachable"], send_step["with"]["kept"]) == ("warn", "all")
+    sending = [(name, s["with"]) for name, j in jobs.items() for s in j.get("steps", [])
+               if s.get("uses") == "./action/ingest"]
+    assert len(sending) == 3 and {name for name, _ in sending} == set(job["needs"])
+    for _, given in [*sending, ("", send_step["with"])]:
+        assert given["on-unreachable"] == "warn"
+        assert given["server"] == "${{ secrets.BPC_SERVER || vars.BPC_SERVER }}"
+        assert given["project"] == send_step["with"]["project"]
+
+
+def test_no_push_run_cancels_another():
+    """Running the resend job of an older commit again must not stop the run of a newer one."""
+    wf = yaml.safe_load((ROOT / ".github/workflows/compliance.yml").read_text())
+    assert wf["concurrency"]["group"].endswith("${{ github.event_name == 'pull_request' && github.ref || github.run_id }}")
 
 
 def test_the_default_of_both_actions_is_to_fail():

@@ -3,8 +3,8 @@ description: >
   Send the evidence records that action/ingest kept in this run because the server could not be
   reached (`on-unreachable: warn`). Run it in a job of the same workflow, after the jobs that send
   evidence: the server takes the commit from the run's own GitHub OIDC token, so a separate run would
-  file the evidence under another commit. While the server stays down, run that job again. Needs
-  `permissions: id-token: write` on the job.
+  file the evidence under another commit. While the server stays down, run that job again. A record that
+  names another run, commit or project is refused. Needs `permissions: id-token: write` on the job.
 inputs:
   server:
     description: bpcd URL, as for action/ingest
@@ -14,8 +14,10 @@ inputs:
     required: true
   kept:
     description: >
-      the `kept` outputs of the action/ingest steps, separated by spaces and passed on as job outputs.
-      Only these records are sent, so another job of the run cannot add evidence by uploading a file.
+      `all` sends every record kept in this run, in earlier attempts and matrix legs too. Any job of a run
+      can upload an artifact, so use it only when you trust every job of the workflow. Otherwise list the
+      `kept` outputs of the action/ingest steps, separated by spaces and passed on as job outputs: only
+      those records are sent. Job outputs hold the last attempt and one matrix leg only.
     required: true
   on-unreachable:
     description: fail or warn, as for action/ingest
