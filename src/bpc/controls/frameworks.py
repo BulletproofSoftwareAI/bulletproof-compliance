@@ -7,6 +7,7 @@ tools/build_nist_profiles.py extracts those from the pinned NIST PDFs (public
 domain, verbatim) and the generated files are pinned here too. Catalogs for
 frameworks whose text is not free to copy (SOC 2, ISO/IEC 27001, SLSA) are
 written by tools/build_catalogs.py with identifiers and our own summaries only.
+Laws in catalogs/law/ describe themselves (laws.py): each file there is a framework, with no entry here.
 """
 
 from __future__ import annotations
@@ -18,6 +19,8 @@ from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from typing import Any
+
+from .laws import Law, LawError, installed
 
 CATALOG_DIR = Path(__file__).resolve().parent / "catalogs"
 OSCAL_CONTENT = "https://github.com/usnistgov/oscal-content/blob/f0de6d8d8c059d374f15e0ae07508d82e370fc1d/"
@@ -36,6 +39,7 @@ class Framework:
     rights: str
     sha256: str | None = None  # pinned for vendored third-party catalogs
     leaf_class: str | None = None  # the catalog class a control maps to (e.g. SSDF tasks, AI RMF subcategories)
+    law: Law | None = None  # set for a law from catalogs/law/
 
     @property
     def catalog_href(self) -> str:
@@ -88,6 +92,10 @@ FRAMEWORKS: dict[str, Framework] = {f.id: f for f in (
               "requirement identifiers only (ASVS is CC BY-SA 4.0); summaries are bulletproof-compliance's own "
               "wording; the other ASVS chapters verify the running application"),
 )}
+for _law in installed().values():
+    if _law.id in FRAMEWORKS:
+        raise LawError(f"law file {_law.id}.json: {_law.id} is already the id of another framework")
+    FRAMEWORKS[_law.id] = Framework(_law.id, _law.title, f"law/{_law.id}.json", _law.source, _law.rights, law=_law)
 
 
 @dataclass(frozen=True)

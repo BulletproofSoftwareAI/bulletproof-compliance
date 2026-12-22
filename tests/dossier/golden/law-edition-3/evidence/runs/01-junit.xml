@@ -1,0 +1,1 @@
+<testsuites><testsuite name="pytest"><properties><property name="commit" value="7897df7bc685f74f129043423e6fef759513f966"/></properties><testcase classname="tests.test_a" name="test_FR_1_erases"/><testcase classname="tests.test_a" name="test_FR_2_refuses"/></testsuite></testsuites>

@@ -7,7 +7,7 @@
 </head>
 <body>
 {% macro cite(refs) %}{% for r in refs %}<a class="cite" href="#{{ r }}">{{ r }}</a>{% endfor %}{% endmacro %}
-{% macro affects(rows) %}{% for f in rows %}{{ f.title }}: {{ f.requirements | join(", ") }}{% if not loop.last %}<br>{% endif %}{% endfor %}{% endmacro %}
+{% macro affects(rows) %}{% for f in rows %}{{ f.title }}: {{ f.requirements | join(", ") }}{% for e in f.get("entries", []) %}<br>{{ e.id }}: what evidence cannot show: {{ e.limits }} Stays an organisational or legal duty: {{ e.duty }}{% endfor %}{% if not loop.last %}<br>{% endif %}{% endfor %}{% endmacro %}
 <header>
   <p class="org">{{ m.org }}</p>
   <h1>{{ m.title }}</h1>

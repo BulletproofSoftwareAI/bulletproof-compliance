@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from bpc.controls import engine
+from bpc.controls.laws import installed
 from bpc.controls.engine import (ORG_PROJECT, ControlError, default_controls, evaluate, parse_controls,
                                  requirement_status)
 from bpc.core.timefmt import TS_FORMAT
@@ -56,7 +57,7 @@ def test_the_default_controls_load_and_every_mapping_resolves():
     assert {m["framework"] for c in cs.controls for m in c.mappings} == {
         "nist-ssdf-1.1", "nist-ai-rmf-1.0", "aicpa-tsc-2017", "iso-27001-2022-a8", "slsa-1.2",
         "nist-sp-800-218a", "nist-ai-600-1", "iso-42001-2023", "eu-ai-act-2024", "nydfs-500-2023", "sox-itgc",
-        "naic-668", "owasp-asvs-5.0"}
+        "naic-668", "owasp-asvs-5.0", *installed()}
     # 800-218A keeps SSDF's task ids, so each SSDF mapping holds for the profile too
     for c in cs.controls:
         ssdf = {(m["requirement"], m["relationship"]) for m in c.mappings if m["framework"] == "nist-ssdf-1.1"}

@@ -26,7 +26,8 @@ Statuses: a control is `pass`, `fail` or `no_evidence` (the build recorded
 nothing that shows it, for example a gate still pending or skipped). A framework
 requirement is `met` (every build control mapped to it passes), `gap` (one
 fails), `no_evidence` (none fails, at least one has no evidence) or
-`not_covered` (no build control maps to it).
+`not_covered` (no build control maps to it). A law's entries have their own three states (controls/laws.py);
+this report sees no test run, only what the tracker says, so here an entry is at most `evidence_incomplete`.
 
 The yardstick a build is graded against comes first in the report (the
 `yardstick` list in build_controls.json): NIST SSDF for the process, OWASP ASVS
@@ -56,6 +57,8 @@ from typing import Any
 
 from .client.conductor import BRD_FILE, MAX_FILE_BYTES, STATE_FILE, requirement_state
 from .controls.frameworks import FRAMEWORKS, requirements
+from .controls.laws import LawError, check_refs, installed, judge, summary, with_law_mappings
+from .controls.laws import markdown as law_markdown
 
 CHANGE_LOG = ".conductor/change-log.jsonl"
 ATTESTATIONS = "compliance-evidence/attestations"
@@ -132,7 +135,7 @@ def parse_build_controls(data: dict[str, Any]) -> tuple[BuildControl, ...]:
 
 @cache
 def build_controls() -> tuple[BuildControl, ...]:
-    return parse_build_controls(json.loads(BUILD_CONTROLS.read_text(encoding="utf-8")))
+    return parse_build_controls(with_law_mappings(json.loads(BUILD_CONTROLS.read_text(encoding="utf-8"))))
 
 
 def parse_yardstick(data: dict[str, Any]) -> tuple[dict[str, Any], ...]:
@@ -369,13 +372,18 @@ def _check_gate(ev: Evidence, gate: str) -> tuple[str, str, list[str], str | Non
     return "no_evidence", f"{field_} is {shown}", [], f"{STATE_FILE}: {field_} = 'pass' (now {shown})"
 
 
+def tracked(ev: Evidence) -> list[dict[str, Any]]:
+    """The tracker's requirements, in either of the two shapes the conductor writes."""
+    reqs = ev.brd.get("requirements") if ev.brd else None
+    if isinstance(reqs, dict):
+        reqs = [{"id": k, **v} if isinstance(v, dict) else {"id": k, "status": v} for k, v in reqs.items()]
+    return [r for r in reqs if isinstance(r, dict)] if isinstance(reqs, list) else []
+
+
 def _check_requirements(ev: Evidence) -> tuple[str, str, list[str], str | None]:
     if ev.brd is None:
         return "no_evidence", f"no {BRD_FILE}", [], f"{BRD_FILE}: the build's requirements (missing)"
-    reqs = ev.brd.get("requirements")
-    if isinstance(reqs, dict):
-        reqs = [{"id": k, **v} if isinstance(v, dict) else {"id": k, "status": v} for k, v in reqs.items()]
-    reqs = [r for r in reqs if isinstance(r, dict)] if isinstance(reqs, list) else []
+    reqs = tracked(ev)
     if not reqs:
         return "no_evidence", f"{BRD_FILE} lists no requirements", [], f"{BRD_FILE}: at least one requirement"
     counts: dict[str, int] = {}
@@ -644,7 +652,16 @@ def report_model(ev: Evidence, frameworks: list[str] | None = None) -> dict[str,
     for r in results:
         counts[r.status] += 1
     missing = [{"control": r.control.id, "needs": r.missing} for r in results if r.missing]
-    rolled = roll_up(results, fws)
+    rolled = roll_up(results, [f for f in fws if not FRAMEWORKS[f].law])
+    reqs = tracked(ev)
+    try:
+        check_refs(reqs, installed().values())
+    except LawError as exc:
+        raise BuildEvidenceError(f"{BRD_FILE}: {exc}", []) from None
+    cited = [(r["legal_refs"], {"id": _text(r["id"], 80), "verdict": f"tracker says {_text(r.get('status'), 40)}"},
+              False) for r in reqs if r.get("legal_refs")]
+    statuses = {r.control.id: r.status for r in results}
+    rolled = {f: judge(law, cited, statuses) if (law := FRAMEWORKS[f].law) else rolled[f] for f in fws}
     return {
         "schema": SCHEMA,
         "assurance": "declared",
@@ -667,7 +684,8 @@ def report_model(ev: Evidence, frameworks: list[str] | None = None) -> dict[str,
             "mappings": [dict(m) for m in r.control.mappings],
         } for r in results],
         "missing": missing,
-        "frameworks": rolled,
+        "frameworks": {f: info for f, info in rolled.items() if not FRAMEWORKS[f].law},
+        "laws": {f: info for f, info in rolled.items() if FRAMEWORKS[f].law},
         "evidence_files": [{"path": p, "sha256": h} for p, h in sorted(ev.files.items())],
         "notes": list(ev.notes),
     }
@@ -733,14 +751,16 @@ def render_markdown(model: dict[str, Any]) -> str:
         "",
         f"{len(model['controls'])} build controls: {s['pass']} pass, {s['fail']} fail, "
         f"{s['no_evidence']} no evidence.",
-        "",
-        "| Framework | Met | Gap | No evidence | Not covered |",
-        "|---|---:|---:|---:|---:|",
     ]
-    for fw, info in model["frameworks"].items():
+    laws, frameworks = model["laws"], model["frameworks"]
+    if frameworks:
+        lines += ["", "| Framework | Met | Gap | No evidence | Not covered |", "|---|---:|---:|---:|---:|"]
+    for fw, info in frameworks.items():
         c = info["counts"]
         lines.append(f"| {_md(info['title'])} (`{fw}`) | {c['met']} | {c['gap']} | {c['no_evidence']} | "
                      f"{c['not_covered']} |")
+    if laws:
+        lines += ["", *(f"- {_md(info['title'])} (`{fw}`): {summary(info)}." for fw, info in laws.items())]
     if model["missing"]:
         lines += ["", "## What is missing", "",
                   "The build recorded nothing that shows these controls. Each line names what it would need:", ""]
@@ -764,7 +784,7 @@ def render_markdown(model: dict[str, Any]) -> str:
               "of them, so `met` means every mapped control passes, not that the requirement is met in "
               "full for the organisation.",
               ""]
-    for fw, info in model["frameworks"].items():
+    for fw, info in frameworks.items():
         lines += [f"### {_md(info['title'])} (`{fw}`)", ""]
         if not info["requirements"]:
             lines += ["No build control maps to this framework.", ""]
@@ -775,6 +795,11 @@ def render_markdown(model: dict[str, Any]) -> str:
             text = r["text"] if len(r["text"]) <= 140 else r["text"][:139].rstrip() + "…"
             lines.append(f"| {_md(r['requirement'])} {_md(text)} | {REQ_LABEL[r['status']]} | {ctl} |")
         lines.append("")
+    for fw, info in laws.items():
+        lines += [f"## {_md(info['title'])} (`{fw}`)", "",
+                  "This report reads what the build says about itself and no test run, so no entry gets past "
+                  "\"evidence incomplete\" here. `bpc dossier build --framework` works the states out from the "
+                  "recorded test runs.", "", *law_markdown(info, _md, {})]
     lines += ["## Evidence files", "", "| File | sha256 |", "|---|---|"]
     lines += [f"| `{_md(f['path'])}` | {f['sha256'] or 'not present'} |" for f in model["evidence_files"]]
     if model["notes"]:
@@ -804,7 +829,11 @@ def cmd_report(args: argparse.Namespace) -> int:
                   "holds its conductor-state.json.", file=sys.stderr)
         return EXIT_NO_EVIDENCE
     try:
-        model = report_model(ev, list(dict.fromkeys(args.framework)) or None)
+        try:
+            model = report_model(ev, list(dict.fromkeys(args.framework)) or None)
+        except BuildEvidenceError as exc:
+            print(f"bpc: {exc}", file=sys.stderr)
+            return EXIT_NO_EVIDENCE
         text = (json.dumps(model, indent=2, sort_keys=True, ensure_ascii=False) + "\n" if args.format == "json"
                 else render_markdown(model))
     except (RecursionError, ValueError) as exc:  # a value no check anticipated; never a traceback or exit 1

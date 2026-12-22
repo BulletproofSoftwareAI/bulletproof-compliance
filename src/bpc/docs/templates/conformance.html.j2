@@ -18,6 +18,7 @@
     <dt>Checkpoint root</dt><dd><code>{{ m.checkpoint.root }}</code></dd>
     {% if m.org_checkpoint %}<dt>Organisation</dt><dd>bpc.org checkpoint {{ m.org_checkpoint.size }} · <code>{{ m.org_checkpoint.root | short }}</code></dd>{% endif %}
     <dt>Catalog</dt><dd>{{ m.framework.title }} · <code>{{ m.framework.sha256 | short }}</code></dd>
+    {% if m.framework.get("text_version") %}<dt>Text of the law</dt><dd>{{ m.framework.text_version }}; checked {{ m.framework.checked }}</dd>{% endif %}
     <dt>Controls</dt><dd>version {{ m.controls_version }}</dd>
   </dl>
 </header>
@@ -41,13 +42,13 @@
   {% for g in m.groups %}
   {% if g.title %}<h3>{{ g.title }}</h3>{% endif %}
   <table>
-    <thead><tr><th>Requirement</th><th>Status</th><th>Controls</th><th>Text</th></tr></thead>
+    <thead><tr><th>Requirement</th><th>Status</th><th>Controls</th><th>Text</th>{% if m.framework.get("text_version") %}<th>Cannot show</th><th>Stays a duty</th>{% endif %}</tr></thead>
     <tbody>
     {% for r in g.requirements %}
       <tr><td><code>{{ r.id }}</code></td>
           <td class="state {{ 'satisfied' if r.status == 'met' else ('not-satisfied' if r.status in ('gap', 'attention') else '') }}">{{ r.status }}</td>
           <td>{% for c in r.controls %}{{ c.control }} ({{ c.status }}){{ cite(c.refs) }}{% if not loop.last %}<br>{% endif %}{% else %}none{% endfor %}</td>
-          <td>{{ r.text }}</td></tr>
+          <td>{{ r.text }}</td>{% if r.get("duty") %}<td>{{ r.limits }}</td><td>{{ r.duty }}</td>{% endif %}</tr>
     {% endfor %}
     </tbody>
   </table>

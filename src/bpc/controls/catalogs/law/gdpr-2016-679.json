@@ -1,0 +1,1359 @@
+{
+ "catalog": {
+  "uuid": "2d527a8c-c5f6-56fd-a08d-0739aa06b09b",
+  "metadata": {
+   "title": "EU General Data Protection Regulation (GDPR), Regulation (EU) 2016/679: what software evidence can support",
+   "last-modified": "2026-12-22T00:00:00.000000Z",
+   "version": "OJ L 119, 4.5.2016, p. 1, with the corrigendum OJ L 127, 23.5.2018, p. 2",
+   "oscal-version": "1.2.3",
+   "props": [
+    {
+     "name": "text-checked",
+     "ns": "https://bulletproofsoftware.ai/ns/bpc",
+     "value": "2026-12-22"
+    },
+    {
+     "name": "rights",
+     "ns": "https://bulletproofsoftware.ai/ns/bpc",
+     "value": "Article numbers and our own short summaries; the text itself is not copied. EUR-Lex holds the authentic text."
+    },
+    {
+     "name": "note",
+     "ns": "https://bulletproofsoftware.ai/ns/bpc",
+     "value": "This shows evidence, not a legal opinion. It never says that a product or an organisation complies with the GDPR."
+    },
+    {
+     "name": "note",
+     "ns": "https://bulletproofsoftware.ai/ns/bpc",
+     "value": "Only paragraphs that software and its build evidence can speak to are listed. A paragraph that is not listed, such as the legal basis in Article 6 or transfers in Chapter V, is not looked at."
+    },
+    {
+     "name": "note",
+     "ns": "https://bulletproofsoftware.ai/ns/bpc",
+     "value": "Whether the GDPR, or one of these paragraphs, applies to the software is a legal question that this catalog does not answer."
+    }
+   ],
+   "links": [
+    {
+     "href": "https://eur-lex.europa.eu/eli/reg/2016/679/oj",
+     "rel": "canonical",
+     "text": "Official Journal text on EUR-Lex"
+    },
+    {
+     "href": "http://publications.europa.eu/resource/celex/32016R0679",
+     "rel": "source",
+     "text": "The copy the entries were checked against (Publications Office, English, sha256 962539af03738bf552319ff4ce42d69e5f95a576307c4dfed7bf87e81b646b9d)"
+    },
+    {
+     "href": "http://publications.europa.eu/resource/celex/32016R0679R%2802%29",
+     "rel": "source",
+     "text": "Corrigendum of 23 May 2018; it changes no paragraph listed here"
+    }
+   ]
+  },
+  "groups": [
+   {
+    "id": "principles",
+    "class": "group",
+    "title": "Principles",
+    "controls": [
+     {
+      "id": "Art.5.1.b",
+      "class": "requirement",
+      "title": "Purpose limitation",
+      "parts": [
+       {
+        "id": "Art.5.1.b_smt",
+        "name": "statement",
+        "prose": "Personal data is collected for stated, legitimate purposes and not used later in a way that is incompatible with them. Archiving in the public interest, scientific or historical research and statistics under Article 89(1) count as compatible."
+       },
+       {
+        "id": "Art.5.1.b_evd",
+        "name": "evidence",
+        "prose": "A requirement that ties each stored personal field to its purposes, with a test that a use not on the list of compatible uses is refused.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.5.1.b_lim",
+        "name": "limits",
+        "prose": "Whether the purposes are legitimate, or whether staff reuse the data outside the software.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.5.1.b_dut",
+        "name": "duty",
+        "prose": "Deciding and stating the purposes, and judging whether a new use is compatible.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.5.1.c",
+      "class": "requirement",
+      "title": "Data minimisation",
+      "parts": [
+       {
+        "id": "Art.5.1.c_smt",
+        "name": "statement",
+        "prose": "Personal data is adequate, relevant and limited to what the purposes need."
+       },
+       {
+        "id": "Art.5.1.c_evd",
+        "name": "evidence",
+        "prose": "A requirement that lists the personal fields collected, with a test that other fields are refused or not stored.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.5.1.c_lim",
+        "name": "limits",
+        "prose": "Whether each listed field is really needed.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.5.1.c_dut",
+        "name": "duty",
+        "prose": "Judging what is necessary for each purpose.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.5.1.d",
+      "class": "requirement",
+      "title": "Accuracy",
+      "parts": [
+       {
+        "id": "Art.5.1.d_smt",
+        "name": "statement",
+        "prose": "Personal data is accurate and, where necessary, kept up to date. Every reasonable step is taken to erase or correct without delay data that is inaccurate for the purposes it is processed for."
+       },
+       {
+        "id": "Art.5.1.d_evd",
+        "name": "evidence",
+        "prose": "A requirement for validating and correcting personal data, with a test that a correction replaces the old value.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.5.1.d_lim",
+        "name": "limits",
+        "prose": "Whether the stored data is true.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.5.1.d_dut",
+        "name": "duty",
+        "prose": "Taking reasonable steps to keep the data accurate in daily work.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.5.1.e",
+      "class": "requirement",
+      "title": "Storage limitation",
+      "parts": [
+       {
+        "id": "Art.5.1.e_smt",
+        "name": "statement",
+        "prose": "Data that identifies people is kept no longer than the purposes need. It may be stored longer only if it is used solely for archiving in the public interest, scientific or historical research or statistics under Article 89(1), with appropriate safeguards."
+       },
+       {
+        "id": "Art.5.1.e_evd",
+        "name": "evidence",
+        "prose": "A requirement with a retention period, with a test that expired personal data is deleted or made anonymous.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.5.1.e_lim",
+        "name": "limits",
+        "prose": "Whether the period is justified, or whether copies and backups outside the tested system expire too.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.5.1.e_dut",
+        "name": "duty",
+        "prose": "Setting and justifying each retention period.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.5.1.f",
+      "class": "requirement",
+      "title": "Integrity and confidentiality",
+      "parts": [
+       {
+        "id": "Art.5.1.f_smt",
+        "name": "statement",
+        "prose": "Personal data has appropriate security, with protection against unauthorised or unlawful processing and against accidental loss, destruction or damage."
+       },
+       {
+        "id": "Art.5.1.f_evd",
+        "name": "evidence",
+        "prose": "A requirement for access control or protection against loss of personal data, with a passing test.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.5.1.f_lim",
+        "name": "limits",
+        "prose": "Whether the protection is appropriate to the risk, or works in production.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.5.1.f_dut",
+        "name": "duty",
+        "prose": "Choosing measures that fit the risk and running them.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.5.2",
+      "class": "requirement",
+      "title": "Accountability",
+      "parts": [
+       {
+        "id": "Art.5.2_smt",
+        "name": "statement",
+        "prose": "The controller is responsible for the principles in paragraph 1 and must be able to demonstrate compliance with them."
+       },
+       {
+        "id": "Art.5.2_evd",
+        "name": "evidence",
+        "prose": "A requirement for records that show how personal data was handled, with a passing test.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.5.2_lim",
+        "name": "limits",
+        "prose": "That the principles are followed; the records are one input to that.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.5.2_dut",
+        "name": "duty",
+        "prose": "Carrying the responsibility and demonstrating compliance to the authority.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "consent",
+    "class": "group",
+    "title": "Consent",
+    "controls": [
+     {
+      "id": "Art.7.1",
+      "class": "requirement",
+      "title": "Proof of consent",
+      "parts": [
+       {
+        "id": "Art.7.1_smt",
+        "name": "statement",
+        "prose": "Where processing rests on consent, the controller can demonstrate that the person consented."
+       },
+       {
+        "id": "Art.7.1_evd",
+        "name": "evidence",
+        "prose": "A requirement to record who consented to what and when, with a passing test.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.7.1_lim",
+        "name": "limits",
+        "prose": "Whether the consent was freely given, specific, informed and valid.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.7.1_dut",
+        "name": "duty",
+        "prose": "Deciding whether consent is the right legal basis, and its wording.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.7.3",
+      "class": "requirement",
+      "title": "Withdrawal of consent",
+      "parts": [
+       {
+        "id": "Art.7.3_smt",
+        "name": "statement",
+        "prose": "A person can withdraw consent at any time and is told so before giving it. Withdrawing is as easy as giving consent, and does not make the earlier processing unlawful."
+       },
+       {
+        "id": "Art.7.3_evd",
+        "name": "evidence",
+        "prose": "A requirement for withdrawing consent, with a test that processing that rests only on it stops afterwards.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.7.3_lim",
+        "name": "limits",
+        "prose": "Whether withdrawing is as easy in practice as giving consent.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.7.3_dut",
+        "name": "duty",
+        "prose": "Informing people of the right, and stopping processing outside the software.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "transparency",
+    "class": "group",
+    "title": "Information for the person",
+    "controls": [
+     {
+      "id": "Art.12.3",
+      "class": "requirement",
+      "title": "Answering requests in time",
+      "parts": [
+       {
+        "id": "Art.12.3_smt",
+        "name": "statement",
+        "prose": "The person is told what was done about a request under Articles 15 to 22 without undue delay and within one month of its receipt. Two more months are possible where the complexity and number of requests make it necessary, if the person is told of it and why within the first month. An electronic request is answered electronically where possible, unless the person asks otherwise."
+       },
+       {
+        "id": "Art.12.3_evd",
+        "name": "evidence",
+        "prose": "A requirement that records each request with its date of receipt and due date, with a test that a late one is flagged.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.12.3_lim",
+        "name": "limits",
+        "prose": "Whether real requests were answered in time.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.12.3_dut",
+        "name": "duty",
+        "prose": "Handling each request, deciding on extensions and explaining delays.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.13.1",
+      "class": "requirement",
+      "title": "Information at collection",
+      "parts": [
+       {
+        "id": "Art.13.1_smt",
+        "name": "statement",
+        "prose": "When data is collected from the person, they are told who the controller is and how to reach it, its representative and its data protection officer, if any; the purposes and the legal basis; the legitimate interests, if relied on; the recipients, if any; and any intended transfer to a third country or international organisation, with the adequacy decision or its absence, or the safeguards and how to get a copy. What the person already knows need not be repeated (paragraph 4)."
+       },
+       {
+        "id": "Art.13.1_evd",
+        "name": "evidence",
+        "prose": "A requirement that the notice is shown when data is collected, with a test that it appears and has a text for each of these points that applies.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.13.1_lim",
+        "name": "limits",
+        "prose": "Whether the notice is true, complete and clear.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.13.1_dut",
+        "name": "duty",
+        "prose": "Writing the notice and keeping it correct.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.13.2",
+      "class": "requirement",
+      "title": "Further information at collection",
+      "parts": [
+       {
+        "id": "Art.13.2_smt",
+        "name": "statement",
+        "prose": "The person is also told the storage period or how it is set; their rights, including withdrawal of consent where processing rests on it; the right to complain to an authority; whether the data are required by law, by a contract or to enter into one, whether they must provide it and what follows if they do not; and any automated decision under Article 22, with its logic and consequences. What the person already knows need not be repeated (paragraph 4)."
+       },
+       {
+        "id": "Art.13.2_evd",
+        "name": "evidence",
+        "prose": "A requirement that the notice covers each of these points that applies, with a test that each is present.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.13.2_lim",
+        "name": "limits",
+        "prose": "Whether the information matches what really happens.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.13.2_dut",
+        "name": "duty",
+        "prose": "Writing the information and keeping it correct.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "rights",
+    "class": "group",
+    "title": "Rights of the person",
+    "controls": [
+     {
+      "id": "Art.15.1",
+      "class": "requirement",
+      "title": "Right of access",
+      "parts": [
+       {
+        "id": "Art.15.1_smt",
+        "name": "statement",
+        "prose": "A person can learn whether their data is processed and, if so, get access to it and to these details: purposes, categories of data, recipients, the storage period or how it is set, their rights and the right to complain, what is known of the source if the data did not come from them, and any automated decision under Article 22, with its logic and consequences."
+       },
+       {
+        "id": "Art.15.1_evd",
+        "name": "evidence",
+        "prose": "A requirement for an access function, with a test that it returns the person's data and each of these details that applies.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.15.1_lim",
+        "name": "limits",
+        "prose": "Whether data held outside the tested system is included.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.15.1_dut",
+        "name": "duty",
+        "prose": "Checking identity and answering each request in full.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.15.3",
+      "class": "requirement",
+      "title": "Copy of the data",
+      "parts": [
+       {
+        "id": "Art.15.3_smt",
+        "name": "statement",
+        "prose": "The person gets a copy of the data being processed. A reasonable fee may be charged for further copies. An electronic request is answered in a commonly used electronic form, unless the person asks otherwise."
+       },
+       {
+        "id": "Art.15.3_evd",
+        "name": "evidence",
+        "prose": "A requirement for an export, with a test that the copy holds all data stored about the person.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.15.3_lim",
+        "name": "limits",
+        "prose": "Whether a copy harms the rights of others (paragraph 4).",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.15.3_dut",
+        "name": "duty",
+        "prose": "Reviewing copies for other people's data and handing them over safely.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.16",
+      "class": "requirement",
+      "title": "Right to rectification",
+      "parts": [
+       {
+        "id": "Art.16_smt",
+        "name": "statement",
+        "prose": "A person can have inaccurate data about them corrected without undue delay. They can have incomplete data completed, as far as the purposes of the processing call for it, also by adding a statement. (The article has one paragraph.)"
+       },
+       {
+        "id": "Art.16_evd",
+        "name": "evidence",
+        "prose": "A requirement for correcting personal data, with a test that the correction is stored and used.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.16_lim",
+        "name": "limits",
+        "prose": "Whether a disputed fact is true.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.16_dut",
+        "name": "duty",
+        "prose": "Deciding on disputed corrections, and on what the purposes need to be complete.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.17.1",
+      "class": "requirement",
+      "title": "Right to erasure",
+      "parts": [
+       {
+        "id": "Art.17.1_smt",
+        "name": "statement",
+        "prose": "A person can have their data erased without undue delay when one of the listed grounds applies, for example that the data is no longer needed, or that consent was withdrawn and no other legal ground remains. The exceptions are in paragraph 3."
+       },
+       {
+        "id": "Art.17.1_evd",
+        "name": "evidence",
+        "prose": "A requirement for erasure, with a test that data due for erasure is gone from every store the software uses.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.17.1_lim",
+        "name": "limits",
+        "prose": "Whether a ground or an exception (paragraph 3) applies, or whether copies outside the tested system are erased.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.17.1_dut",
+        "name": "duty",
+        "prose": "Deciding on each request, and erasing in backups and at processors.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.17.2",
+      "class": "requirement",
+      "title": "Telling others about erasure",
+      "parts": [
+       {
+        "id": "Art.17.2_smt",
+        "name": "statement",
+        "prose": "A controller that made the data public and must erase it takes reasonable steps, given the available technology and the cost, to inform controllers that process the data that the person asked them to erase links to it and copies of it."
+       },
+       {
+        "id": "Art.17.2_evd",
+        "name": "evidence",
+        "prose": "A requirement to notify other systems of an erasure, with a test that the notice is sent.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.17.2_lim",
+        "name": "limits",
+        "prose": "Whether the others act on it, or whether the steps are reasonable.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.17.2_dut",
+        "name": "duty",
+        "prose": "Deciding which steps are reasonable, and taking them.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.18.1",
+      "class": "requirement",
+      "title": "Right to restriction",
+      "parts": [
+       {
+        "id": "Art.18.1_smt",
+        "name": "statement",
+        "prose": "A person can have processing restricted in the listed cases, for example when they contest the accuracy of the data, for as long as the controller needs to check it."
+       },
+       {
+        "id": "Art.18.1_evd",
+        "name": "evidence",
+        "prose": "A requirement to mark data as restricted, with a passing test.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.18.1_lim",
+        "name": "limits",
+        "prose": "Whether one of the cases applies.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.18.1_dut",
+        "name": "duty",
+        "prose": "Deciding on each request.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.18.2",
+      "class": "requirement",
+      "title": "Effect of restriction",
+      "parts": [
+       {
+        "id": "Art.18.2_smt",
+        "name": "statement",
+        "prose": "Restricted data may be stored. Any other use needs the person's consent, or must serve legal claims, the protection of another person's rights, or an important public interest of the Union or a Member State."
+       },
+       {
+        "id": "Art.18.2_evd",
+        "name": "evidence",
+        "prose": "A requirement that restricted data is left out of normal processing, with a test that shows it.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.18.2_lim",
+        "name": "limits",
+        "prose": "Whether an exception was used rightly.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.18.2_dut",
+        "name": "duty",
+        "prose": "Approving any use of restricted data.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.19",
+      "class": "requirement",
+      "title": "Telling recipients",
+      "parts": [
+       {
+        "id": "Art.19_smt",
+        "name": "statement",
+        "prose": "Each recipient of the data is told about a correction under Article 16, an erasure under Article 17(1) or a restriction under Article 18, unless that is impossible or takes disproportionate effort. The person is told who the recipients are on request. (The article has one paragraph.)"
+       },
+       {
+        "id": "Art.19_evd",
+        "name": "evidence",
+        "prose": "A requirement to pass changes on to recipients, with a test that the message is sent.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.19_lim",
+        "name": "limits",
+        "prose": "Whether the list of recipients is complete, or whether they acted.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.19_dut",
+        "name": "duty",
+        "prose": "Keeping the list of recipients.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.20.1",
+      "class": "requirement",
+      "title": "Right to portability",
+      "parts": [
+       {
+        "id": "Art.20.1_smt",
+        "name": "statement",
+        "prose": "Where automated processing rests on consent or a contract, a person can get the data about them that they provided in a structured, commonly used, machine-readable format, and pass it on to another controller without hindrance."
+       },
+       {
+        "id": "Art.20.1_evd",
+        "name": "evidence",
+        "prose": "A requirement for a machine-readable export, with a test that it can be read back.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.20.1_lim",
+        "name": "limits",
+        "prose": "Whether the right applies to the processing.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.20.1_dut",
+        "name": "duty",
+        "prose": "Deciding which data falls under the right, and answering requests.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.20.2",
+      "class": "requirement",
+      "title": "Direct transfer",
+      "parts": [
+       {
+        "id": "Art.20.2_smt",
+        "name": "statement",
+        "prose": "When a person uses the right in paragraph 1, they can have the data sent directly from one controller to another where that is technically feasible."
+       },
+       {
+        "id": "Art.20.2_evd",
+        "name": "evidence",
+        "prose": "A requirement for a direct transfer, with a passing test.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.20.2_lim",
+        "name": "limits",
+        "prose": "Whether the right in paragraph 1 applies, or whether transfer to a given controller is feasible.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.20.2_dut",
+        "name": "duty",
+        "prose": "Agreeing the transfer with the other controller.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.21.1",
+      "class": "requirement",
+      "title": "Right to object",
+      "parts": [
+       {
+        "id": "Art.21.1_smt",
+        "name": "statement",
+        "prose": "A person can object at any time, on grounds of their particular situation, to processing that rests on Article 6(1)(e) (public interest or official authority) or (f) (legitimate interests), including profiling. It then stops, unless the controller demonstrates compelling legitimate grounds that override the person's interests, rights and freedoms, or needs the data for legal claims."
+       },
+       {
+        "id": "Art.21.1_evd",
+        "name": "evidence",
+        "prose": "A requirement to record an objection and stop the processing, with a passing test.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.21.1_lim",
+        "name": "limits",
+        "prose": "Whether the controller's grounds are compelling, or whether legal claims need the data.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.21.1_dut",
+        "name": "duty",
+        "prose": "Weighing each case; the controller has to demonstrate its grounds.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.21.3",
+      "class": "requirement",
+      "title": "Objection to direct marketing",
+      "parts": [
+       {
+        "id": "Art.21.3_smt",
+        "name": "statement",
+        "prose": "After an objection to direct marketing, the data is no longer used for it."
+       },
+       {
+        "id": "Art.21.3_evd",
+        "name": "evidence",
+        "prose": "A requirement that an objection stops marketing, with a test that no message goes out afterwards.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.21.3_lim",
+        "name": "limits",
+        "prose": "Whether marketing outside the tested system also stops.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.21.3_dut",
+        "name": "duty",
+        "prose": "Passing the objection on to every marketing channel and supplier.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.22.3",
+      "class": "requirement",
+      "title": "Human review of automated decisions",
+      "parts": [
+       {
+        "id": "Art.22.3_smt",
+        "name": "statement",
+        "prose": "Where a solely automated decision with legal or similarly significant effect is allowed because entering into or performing a contract with the person needs it, or because of explicit consent, the controller takes suitable measures to safeguard the person's rights, freedoms and legitimate interests. These are at least the right to get human intervention, to give their view and to contest the decision."
+       },
+       {
+        "id": "Art.22.3_evd",
+        "name": "evidence",
+        "prose": "A requirement that sends a contested decision to a person, with a passing test.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.22.3_lim",
+        "name": "limits",
+        "prose": "Whether the human review is real, or whether the automated decision was allowed at all.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.22.3_dut",
+        "name": "duty",
+        "prose": "Providing reviewers with the authority to change the decision.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "by-design",
+    "class": "group",
+    "title": "Data protection by design and by default",
+    "controls": [
+     {
+      "id": "Art.25.1",
+      "class": "requirement",
+      "title": "By design",
+      "parts": [
+       {
+        "id": "Art.25.1_smt",
+        "name": "statement",
+        "prose": "Both when the means are chosen and during processing, the controller takes appropriate measures, such as pseudonymisation, that put the principles into effect and build in the safeguards. What is appropriate depends on the state of the art, the cost, the nature, scope, context and purposes of the processing, and the risks to people."
+       },
+       {
+        "id": "Art.25.1_evd",
+        "name": "evidence",
+        "prose": "A privacy requirement written before the code, with a passing test for its safeguard.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.25.1_lim",
+        "name": "limits",
+        "prose": "Whether the measures are appropriate, given all of these factors.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.25.1_dut",
+        "name": "duty",
+        "prose": "Weighing these factors, and reviewing the measures during use.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.25.2",
+      "class": "requirement",
+      "title": "By default",
+      "parts": [
+       {
+        "id": "Art.25.2_smt",
+        "name": "statement",
+        "prose": "By default only the data needed for each purpose is processed; this covers how much is collected, how far it is processed, how long it is stored and who can reach it. Data is not open to an indefinite number of people without the person's action."
+       },
+       {
+        "id": "Art.25.2_evd",
+        "name": "evidence",
+        "prose": "A requirement for private default settings, with a test of a new account's defaults.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.25.2_lim",
+        "name": "limits",
+        "prose": "Whether the defaults are the least that the purpose needs, or are kept in production.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.25.2_dut",
+        "name": "duty",
+        "prose": "Deciding what is necessary for each purpose.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "records",
+    "class": "group",
+    "title": "Records of processing",
+    "controls": [
+     {
+      "id": "Art.30.1",
+      "class": "requirement",
+      "title": "Controller's record",
+      "parts": [
+       {
+        "id": "Art.30.1_smt",
+        "name": "statement",
+        "prose": "The controller, and its representative if there is one, keeps a record of processing: names and contacts; purposes; categories of people, data and recipients; any transfers with the country or organisation they go to and, for transfers under the second subparagraph of Article 49(1), the safeguards; and where possible erasure limits and security measures. Paragraph 5 exempts some organisations under 250 people."
+       },
+       {
+        "id": "Art.30.1_evd",
+        "name": "evidence",
+        "prose": "A requirement for a data map kept with the code, with a test that every stored personal field is in it.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.30.1_lim",
+        "name": "limits",
+        "prose": "Whether the record covers processing outside this software.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.30.1_dut",
+        "name": "duty",
+        "prose": "Keeping the organisation's record and giving it to the authority on request.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.30.2",
+      "class": "requirement",
+      "title": "Processor's record",
+      "parts": [
+       {
+        "id": "Art.30.2_smt",
+        "name": "statement",
+        "prose": "A processor, and its representative if there is one, keeps a record of the kinds of processing done for each controller: names and contacts; any transfers with the country or organisation they go to and, for transfers under the second subparagraph of Article 49(1), the safeguards; and where possible security measures. Paragraph 5 exempts some organisations under 250 people."
+       },
+       {
+        "id": "Art.30.2_evd",
+        "name": "evidence",
+        "prose": "A requirement that processing is recorded per customer, with a passing test.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.30.2_lim",
+        "name": "limits",
+        "prose": "Whether the record is complete for all customers and services.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.30.2_dut",
+        "name": "duty",
+        "prose": "Keeping the record and giving it to the authority on request.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "security",
+    "class": "group",
+    "title": "Security of processing",
+    "controls": [
+     {
+      "id": "Art.32.1",
+      "class": "requirement",
+      "title": "Security appropriate to the risk",
+      "props": [
+       {
+        "name": "control",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc",
+        "value": "BPC-BLD-02"
+       },
+       {
+        "name": "control",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc",
+        "value": "BPC-BLD-08"
+       },
+       {
+        "name": "control",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc",
+        "value": "BPC-POL-01"
+       }
+      ],
+      "parts": [
+       {
+        "id": "Art.32.1_smt",
+        "name": "statement",
+        "prose": "Controller and processor take technical and organisational measures that give a level of security appropriate to the risk. They take into account the state of the art, the cost, the nature, scope, context and purposes of the processing, and how likely and how severe the harm to people's rights and freedoms is."
+       },
+       {
+        "id": "Art.32.1_evd",
+        "name": "evidence",
+        "prose": "A security requirement with a passing test. The build's security review and its check of third-party components add to it.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.32.1_lim",
+        "name": "limits",
+        "prose": "Whether the level fits the risk, or how the running system is protected.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.32.1_dut",
+        "name": "duty",
+        "prose": "Weighing these factors, and organisational measures such as training and access rules.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.32.1.a",
+      "class": "requirement",
+      "title": "Pseudonymisation and encryption",
+      "parts": [
+       {
+        "id": "Art.32.1.a_smt",
+        "name": "statement",
+        "prose": "Pseudonymisation and encryption of personal data, as appropriate to the risk."
+       },
+       {
+        "id": "Art.32.1.a_evd",
+        "name": "evidence",
+        "prose": "A requirement to encrypt or pseudonymise personal data, with a test that the stored form is unreadable or not linked to the person.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.32.1.a_lim",
+        "name": "limits",
+        "prose": "Whether keys are kept safely, or production uses the tested settings.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.32.1.a_dut",
+        "name": "duty",
+        "prose": "Managing keys and deciding where encryption is needed.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.32.1.b",
+      "class": "requirement",
+      "title": "Lasting security of systems",
+      "parts": [
+       {
+        "id": "Art.32.1.b_smt",
+        "name": "statement",
+        "prose": "The ability to keep processing systems and services confidential, intact, available and resilient on an ongoing basis, as appropriate to the risk."
+       },
+       {
+        "id": "Art.32.1.b_evd",
+        "name": "evidence",
+        "prose": "A requirement for access control, integrity or resilience, with a passing test.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.32.1.b_lim",
+        "name": "limits",
+        "prose": "Whether the running service stays so over time.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.32.1.b_dut",
+        "name": "duty",
+        "prose": "Operating, monitoring and staffing the service.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.32.1.c",
+      "class": "requirement",
+      "title": "Recovery",
+      "parts": [
+       {
+        "id": "Art.32.1.c_smt",
+        "name": "statement",
+        "prose": "The ability to restore availability of and access to personal data in time after a physical or technical incident, as appropriate to the risk."
+       },
+       {
+        "id": "Art.32.1.c_evd",
+        "name": "evidence",
+        "prose": "A requirement for restore, with a test that restores personal data from a backup.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.32.1.c_lim",
+        "name": "limits",
+        "prose": "How long a restore takes in a real incident.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.32.1.c_dut",
+        "name": "duty",
+        "prose": "Making backups, rehearsing recovery and setting recovery times.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.32.1.d",
+      "class": "requirement",
+      "title": "Regular testing of measures",
+      "props": [
+       {
+        "name": "control",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc",
+        "value": "BPC-BLD-05"
+       },
+       {
+        "name": "control",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc",
+        "value": "BPC-BLD-06"
+       },
+       {
+        "name": "control",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc",
+        "value": "BPC-BLD-07"
+       },
+       {
+        "name": "control",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc",
+        "value": "BPC-SCAN-01"
+       }
+      ],
+      "parts": [
+       {
+        "id": "Art.32.1.d_smt",
+        "name": "statement",
+        "prose": "A process to test, assess and evaluate regularly how effective the technical and organisational security measures are, as appropriate to the risk."
+       },
+       {
+        "id": "Art.32.1.d_evd",
+        "name": "evidence",
+        "prose": "A requirement for repeated security tests, with a passing test. The build's code review, security scan and penetration test each show one such check.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.32.1.d_lim",
+        "name": "limits",
+        "prose": "That testing is regular, since one build shows one point in time, or that organisational measures work.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.32.1.d_dut",
+        "name": "duty",
+        "prose": "Running the process on a schedule and acting on the results.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.32.4",
+      "class": "requirement",
+      "title": "Access only on instructions",
+      "parts": [
+       {
+        "id": "Art.32.4_smt",
+        "name": "statement",
+        "prose": "Controller and processor take steps to ensure that people under their authority with access to personal data process it only on the controller's instructions, unless Union or Member State law requires them to."
+       },
+       {
+        "id": "Art.32.4_evd",
+        "name": "evidence",
+        "prose": "A requirement that limits access by role, with a test that other roles are refused.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.32.4_lim",
+        "name": "limits",
+        "prose": "Whether people with access follow the instructions.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.32.4_dut",
+        "name": "duty",
+        "prose": "Giving the instructions and making sure they are followed.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "breach",
+    "class": "group",
+    "title": "Personal data breaches",
+    "controls": [
+     {
+      "id": "Art.33.1",
+      "class": "requirement",
+      "title": "Notifying the authority",
+      "parts": [
+       {
+        "id": "Art.33.1_smt",
+        "name": "statement",
+        "prose": "The controller notifies a breach to the competent supervisory authority (Article 55) without undue delay and, where feasible, within 72 hours of becoming aware of it, unless a risk to people's rights and freedoms is unlikely. A later notice gives the reasons for the delay."
+       },
+       {
+        "id": "Art.33.1_evd",
+        "name": "evidence",
+        "prose": "A requirement that a detected breach raises an alert with its time, with a passing test.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.33.1_lim",
+        "name": "limits",
+        "prose": "Whether a real breach would be noticed or notified in time.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.33.1_dut",
+        "name": "duty",
+        "prose": "Judging the risk and notifying the authority.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.33.2",
+      "class": "requirement",
+      "title": "Processor tells the controller",
+      "parts": [
+       {
+        "id": "Art.33.2_smt",
+        "name": "statement",
+        "prose": "A processor notifies the controller without undue delay after becoming aware of a breach."
+       },
+       {
+        "id": "Art.33.2_evd",
+        "name": "evidence",
+        "prose": "A requirement for a breach notice to the controller the data is processed for, with a test that it is sent.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.33.2_lim",
+        "name": "limits",
+        "prose": "Whether a real notice would go out without undue delay.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.33.2_dut",
+        "name": "duty",
+        "prose": "Notifying the controller.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.33.5",
+      "class": "requirement",
+      "title": "Record of breaches",
+      "parts": [
+       {
+        "id": "Art.33.5_smt",
+        "name": "statement",
+        "prose": "The controller documents every breach: the facts, its effects and the remedial action."
+       },
+       {
+        "id": "Art.33.5_evd",
+        "name": "evidence",
+        "prose": "A requirement for a breach log with these fields, with a passing test.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.33.5_lim",
+        "name": "limits",
+        "prose": "Whether every breach was recorded.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.33.5_dut",
+        "name": "duty",
+        "prose": "Keeping the record so that the authority can check it.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.34.1",
+      "class": "requirement",
+      "title": "Telling the people affected",
+      "parts": [
+       {
+        "id": "Art.34.1_smt",
+        "name": "statement",
+        "prose": "When a breach is likely to put people's rights and freedoms at high risk, the controller tells the people concerned without undue delay."
+       },
+       {
+        "id": "Art.34.1_evd",
+        "name": "evidence",
+        "prose": "A requirement to find and contact affected people, with a test that finds them.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.34.1_lim",
+        "name": "limits",
+        "prose": "Whether the risk is high, or an exception (paragraph 3) applies.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.34.1_dut",
+        "name": "duty",
+        "prose": "Judging the risk, and writing and sending the message.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "impact",
+    "class": "group",
+    "title": "Impact assessment",
+    "controls": [
+     {
+      "id": "Art.35.1",
+      "class": "requirement",
+      "title": "Assessment before high-risk processing",
+      "parts": [
+       {
+        "id": "Art.35.1_smt",
+        "name": "statement",
+        "prose": "Before processing that, given its nature, scope, context and purposes, is likely to put people's rights and freedoms at high risk, the controller assesses its impact on the protection of personal data. One assessment may cover a set of similar operations with similar high risks. Paragraph 10 exempts some processing whose legal basis was already assessed."
+       },
+       {
+        "id": "Art.35.1_evd",
+        "name": "evidence",
+        "prose": "A requirement that high-risk processing stays off until an assessment that covers it is recorded, with a passing test.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.35.1_lim",
+        "name": "limits",
+        "prose": "Whether the processing is high-risk, or whether the assessment is sound.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.35.1_dut",
+        "name": "duty",
+        "prose": "Deciding whether an assessment is needed and carrying it out.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     },
+     {
+      "id": "Art.35.7",
+      "class": "requirement",
+      "title": "Content of the assessment",
+      "parts": [
+       {
+        "id": "Art.35.7_smt",
+        "name": "statement",
+        "prose": "The assessment holds at least a systematic description of the processing and its purposes, with the legitimate interest if relied on; an assessment of necessity and proportionality; an assessment of the risks to people's rights and freedoms; and the measures against those risks, including safeguards, security and ways to demonstrate compliance, with regard to the rights and interests of the persons concerned."
+       },
+       {
+        "id": "Art.35.7_evd",
+        "name": "evidence",
+        "prose": "A requirement that the assessment holds each of these parts, with a test that they are present.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.35.7_lim",
+        "name": "limits",
+        "prose": "Whether the content is right.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       },
+       {
+        "id": "Art.35.7_dut",
+        "name": "duty",
+        "prose": "Writing the assessment, with the data protection officer's advice where there is one.",
+        "ns": "https://bulletproofsoftware.ai/ns/bpc"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}
