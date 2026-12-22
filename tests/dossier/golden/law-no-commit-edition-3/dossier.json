@@ -1,0 +1,264 @@
+{
+  "attachments": [],
+  "build": {
+    "commit": null,
+    "id": "af7d181885c7036a",
+    "initiated_at": "2026-12-14T12:00:00Z",
+    "project": "demo",
+    "tier": "STANDARD"
+  },
+  "created_at": "2026-12-22T00:00:00.000000Z",
+  "edition": 3,
+  "evidence": {
+    "brd_tracker": {
+      "path": "evidence/build/BRD-tracker.json",
+      "sha256": "8349b14bf8f51ce965c44638c9d672d0a88f7316e34cf71f8d06365bef39cc62"
+    },
+    "build_controls": {
+      "path": "evidence/build/build_controls.json",
+      "sha256": "55e56c5e65a7ba683984f83fa5b38554698a31ac8b5e6c2d0fae31f29a989b0b"
+    },
+    "conductor_state": {
+      "path": "evidence/build/conductor-state.json",
+      "sha256": "35cc701cf974c63cd0b5f9299bcc68c1506c7c4e0b9beecde179786bf3e1694a"
+    }
+  },
+  "format": "bpc.proof-dossier.v1",
+  "laws": [
+    {
+      "checked": "2026-12-22",
+      "counts": {
+        "evidence_incomplete": 6,
+        "evidence_shown": 0,
+        "no_evidence": 1
+      },
+      "entries": [
+        {
+          "controls": [],
+          "duty": "The duty of rule s-1.",
+          "entry": "s-1",
+          "limits": "The limits of rule s-1.",
+          "requirements": [
+            {
+              "id": "FR-1",
+              "verdict": "no_passing_run"
+            }
+          ],
+          "state": "evidence_incomplete",
+          "supports": "The evidence of rule s-1.",
+          "text": "The statement of rule s-1.",
+          "title": "Rule s-1"
+        },
+        {
+          "controls": [],
+          "duty": "The duty of rule s-2.",
+          "entry": "s-2",
+          "limits": "The limits of rule s-2.",
+          "requirements": [
+            {
+              "id": "FR-2",
+              "verdict": "no_passing_run"
+            }
+          ],
+          "state": "evidence_incomplete",
+          "supports": "The evidence of rule s-2.",
+          "text": "The statement of rule s-2.",
+          "title": "Rule s-2"
+        },
+        {
+          "controls": [],
+          "duty": "The duty of rule s-3.",
+          "entry": "s-3",
+          "limits": "The limits of rule s-3.",
+          "requirements": [
+            {
+              "commit": "none",
+              "id": "FR-3",
+              "verdict": "proven"
+            }
+          ],
+          "state": "evidence_incomplete",
+          "supports": "The evidence of rule s-3.",
+          "text": "The statement of rule s-3.",
+          "title": "Rule s-3"
+        },
+        {
+          "controls": [],
+          "duty": "The duty of rule s-4.",
+          "entry": "s-4",
+          "limits": "The limits of rule s-4.",
+          "requirements": [
+            {
+              "id": "FR-4",
+              "verdict": "no_passing_run"
+            }
+          ],
+          "state": "evidence_incomplete",
+          "supports": "The evidence of rule s-4.",
+          "text": "The statement of rule s-4.",
+          "title": "Rule s-4"
+        },
+        {
+          "controls": [],
+          "duty": "The duty of rule s-5.",
+          "entry": "s-5",
+          "limits": "The limits of rule s-5.",
+          "requirements": [
+            {
+              "id": "FR-5",
+              "verdict": "no_passing_run"
+            }
+          ],
+          "state": "evidence_incomplete",
+          "supports": "The evidence of rule s-5.",
+          "text": "The statement of rule s-5.",
+          "title": "Rule s-5"
+        },
+        {
+          "controls": [
+            {
+              "control": "BPC-BLD-05",
+              "status": "no_evidence"
+            },
+            {
+              "control": "BPC-BLD-06",
+              "status": "fail"
+            },
+            {
+              "control": "BPC-BLD-07",
+              "status": "no_evidence"
+            },
+            {
+              "control": "BPC-BLD-08",
+              "status": "no_evidence"
+            }
+          ],
+          "duty": "The duty of rule s-6.",
+          "entry": "s-6",
+          "limits": "The limits of rule s-6.",
+          "requirements": [],
+          "state": "evidence_incomplete",
+          "supports": "The evidence of rule s-6.",
+          "text": "The statement of rule s-6.",
+          "title": "Rule s-6"
+        },
+        {
+          "controls": [],
+          "duty": "The duty of rule s-7.",
+          "entry": "s-7",
+          "limits": "The limits of rule s-7.",
+          "requirements": [],
+          "state": "no_evidence",
+          "supports": "The evidence of rule s-7.",
+          "text": "The statement of rule s-7.",
+          "title": "Rule s-7"
+        }
+      ],
+      "id": "utopia-1",
+      "notes": [
+        "This shows evidence, not a legal opinion. It never says that a product or an organisation complies with the GDPR.",
+        "Only paragraphs that software and its build evidence can speak to are listed. A paragraph that is not listed, such as the legal basis in Article 6 or transfers in Chapter V, is not looked at.",
+        "Whether the GDPR, or one of these paragraphs, applies to the software is a legal question that this catalog does not answer."
+      ],
+      "path": "evidence/laws/01-utopia-1.json",
+      "sha256": "afe15a5eac9f8691e3bbbc3fc779dbbe4ee32ae3666348d8278cdb6d2ce00174",
+      "shown_by": {
+        "code": 0,
+        "run": 0,
+        "stated": 0
+      },
+      "source": "https://eur-lex.europa.eu/eli/reg/2016/679/oj",
+      "text_version": "Utopian Gazette 7",
+      "title": "Privacy Act of Utopia"
+    }
+  ],
+  "notes": [],
+  "requirements": [
+    {
+      "description": "Rule 1",
+      "id": "FR-1",
+      "priority": null,
+      "tests": [],
+      "tracker_status": "complete",
+      "unseen_test_files": [],
+      "unsettled_rule_tests": [],
+      "verdict": "no_passing_run"
+    },
+    {
+      "description": "Rule 2",
+      "id": "FR-2",
+      "priority": null,
+      "tests": [],
+      "tracker_status": "complete",
+      "unseen_test_files": [],
+      "unsettled_rule_tests": [],
+      "verdict": "no_passing_run"
+    },
+    {
+      "description": "Rule 3",
+      "id": "FR-3",
+      "priority": null,
+      "tests": [
+        {
+          "basis": "named",
+          "outcome": "passed",
+          "run": "evidence/runs/01-plain.xml",
+          "test": "tests.test_a::test_FR_3_a"
+        }
+      ],
+      "tracker_status": "complete",
+      "unseen_test_files": [],
+      "unsettled_rule_tests": [],
+      "verdict": "proven"
+    },
+    {
+      "description": "Rule 4",
+      "id": "FR-4",
+      "priority": null,
+      "tests": [],
+      "tracker_status": "complete",
+      "unseen_test_files": [],
+      "unsettled_rule_tests": [],
+      "verdict": "no_passing_run"
+    },
+    {
+      "description": "Rule 5",
+      "id": "FR-5",
+      "priority": null,
+      "tests": [],
+      "tracker_status": "complete",
+      "unseen_test_files": [],
+      "unsettled_rule_tests": [],
+      "verdict": "no_passing_run"
+    }
+  ],
+  "runs": [
+    {
+      "counts": {
+        "error": 0,
+        "failed": 0,
+        "other_commit": 0,
+        "passed": 1,
+        "skipped": 0
+      },
+      "path": "evidence/runs/01-plain.xml",
+      "sha256": "4dd363f077a26d8e1c0a4b0599df20ef1d91163d1c6f87cd91606348a0e25046",
+      "timestamp": null
+    }
+  ],
+  "scans": [],
+  "signer": {
+    "kid": "AjFRU7Z3qqIg1w9FnjlDYXpUgCO-YGzPYwnkycUEMis",
+    "public_key": "oGOs4NhTsD4mofAFQUV5vmvoBcnHdMrzPoMhJtfRR3A"
+  },
+  "signoff": {
+    "gates": [],
+    "release_candidate": null
+  },
+  "summary": {
+    "failing": 0,
+    "no_passing_run": 4,
+    "proven": 1,
+    "requirements": 5
+  }
+}

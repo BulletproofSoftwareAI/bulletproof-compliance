@@ -143,6 +143,7 @@ Results are `satisfied`, `failing` (listing the failing pull requests), `stale`,
 | IT general controls for SOX 404 | 14 | our own model (SOX and PCAOB do not number ITGCs) |
 | NAIC Insurance Data Security Model Law #668 | 11 | section numbers plus our own summaries |
 | OWASP ASVS 5.0.0 Level 2, chapter V15 Secure Coding and Architecture | 13 (Levels 1 and 2) | identifiers plus our own summaries (ASVS is CC BY-SA 4.0) |
+| GDPR, Regulation (EU) 2016/679 (a law, see below) | 40 paragraphs and points | article numbers plus our own summaries |
 
 ```bash
 bpc controls --framework nist-ssdf-1.1     # exit 1 while any control is failing
@@ -150,6 +151,16 @@ bpcd controls export oscal/                 # OSCAL catalog of the controls + on
 ```
 
 Requirements no control speaks to stay `not_covered` rather than being claimed: most EU AI Act obligations bind providers and deployers of high-risk AI systems or general-purpose models, which a team using coding agents usually is not, so only Article 4 (AI literacy) is mapped. The summaries for ISO, EU, NYDFS and NAIC are not legal advice; the published texts are authoritative.
+
+**Laws: evidence, not a legal opinion.** A law is one file in `src/bpc/controls/catalogs/law/`; today that is `gdpr-2016-679`. For each entry (an article and paragraph) the file says what evidence supports it, what evidence cannot show and what stays an organisational or legal duty, and every report prints the last two beside the entry's state. There are three states, and none of them says that the law is met:
+
+- **evidence shown**: every build requirement that cites the entry passed its tests in a run that counts for the release: the run names the release commit, or whoever made the dossier states it or gave the fingerprint of the code. A run that names the commit does not show changes that were not committed when it ran;
+- **evidence incomplete**: something speaks to the entry, but a citing requirement is not proven, no release commit was named, a control failed, or only a control speaks to it;
+- **no evidence**: nothing speaks to it.
+
+A build requirement cites an entry in `BRD-tracker.json`: `"legal_refs": ["gdpr-2016-679:Art.17.1"]`. A reference to an entry that does not exist stops the command and names the nearest valid ones. Scans, reviews and gates count only towards the GDPR's security entries (Article 32); they prove nothing about, say, erasure. Only `bpc dossier build --framework gdpr-2016-679` can say "evidence shown", because only the dossier holds the recorded test runs. `bpc report` and the server's documents stop at "evidence incomplete".
+
+To add a law, add its file; no code changes. The file is an OSCAL catalog named `<id>.json` with the version of the text, a link to the official text, the date the entries were checked against it (`text-checked`) and, per entry, the parts `statement`, `evidence`, `limits` and `duty` and any `control` props. `gdpr-2016-679.json` is the example. A file with another shape stops every `bpc` and `bpcd` command with its name. Run `python3 tools/pin_plugin_source.py --write` afterwards, as for any change under `src/`, and `BPC_UPDATE_GOLDEN=1` for the sample report.
 
 Agents get the same through the MCP tools `controls_status` and `requirement_status`.
 
@@ -186,7 +197,7 @@ The report opens with the **yardstick** a build is graded against, each with one
 - **OWASP ASVS 5.0.0 Level 2**, application security. Build evidence reaches only chapter V15 (components and how the software is built); the other chapters verify the running application and need an ASVS verification of it, which the report says;
 - **SLSA Build Level 2**, signed and traceable builds: signed SLSA provenance read from `compliance-evidence/attestations/` (DSSE envelopes, one per line, or Sigstore bundles). The signature and the builder are not verified here, and the report says so.
 
-A skipped scan or a pending gate is never counted as a pass, and a "What is missing" section names each file or field the build would have to record. With no evidence at all it exits 3 and lists the files it looked for. Every result is **declared** evidence, written by the build agent, and the report says so on its first line; for CI-verified and human-approved evidence connect a server and issue `bpcd report conformance`. A sample made from the fixture build is [`tests/buildreport/golden/sample-build.md`](tests/buildreport/golden/sample-build.md).
+A skipped scan or a pending gate is never counted as a pass, and a "What is missing" section names each file or field the build would have to record. With no evidence at all it exits 3 and lists the files it looked for. It also exits 3 when a `legal_refs` value in the tracker names no entry of a law, and names the value and the nearest entries. Every result is **declared** evidence, written by the build agent, and the report says so on its first line; for CI-verified and human-approved evidence connect a server and issue `bpcd report conformance`. A sample made from the fixture build is [`tests/buildreport/golden/sample-build.md`](tests/buildreport/golden/sample-build.md).
 
 **From the plugin, nothing to install by hand.** The plugin ships `bin/bpc`, which Claude Code puts on the PATH of the Bash tool, and the skill `build-compliance-report`. On first use the launcher installs this package into a private environment under `~/.local/share/bulletproof-compliance/` and later runs start it directly. What it installs is pinned by `plugin/bpc.lock`: it fetches the lock's release tag with git, copies out the files the source digest covers (`plugin/lib/source_digest.py`: `pyproject.toml`, `deploy/constraints.txt`, `README.md`, `LICENSE`, `NOTICE` and every file under `src/`), and pip installs that copy only if its sha256 equals the lock's, so nothing else in the tag (a `setup.py`, say) reaches pip; dependencies are installed at the versions in `deploy/constraints.txt`. In a clone of this repository it installs the clone's source the same way. It needs Python 3.12 or newer (`BPC_PYTHON` picks one) and, on first use, git and network access; it exits 4 with the reason when it cannot install.
 
@@ -317,9 +328,26 @@ bpc dossier keygen dossier-key.pem                     # prints the public key t
 bpc dossier build --path <project> --key dossier-key.pem --out dossier/ \
     --run junit.xml --check .conductor/runs/test.json \
     --scan gitleaks.json --scan semgrep.json --attach docs/threat-model.md
+    # add --framework gdpr-2016-679 for a table of GDPR entries and what this build's evidence says about each
     # gitleaks.json from: gitleaks git --redact --report-format json --report-path gitleaks.json
 bpc dossier verify dossier/ --anchor <public-key>
 ```
+
+With `--framework`, the law's file is copied into the signed folder and `verify` works each entry's state out
+again from that copy; it warns when the law it ships differs. A test run counts for the release commit when
+its JUnit file names it (`<property name="commit" value="...">` on the file or a suite). For a run that names
+no commit the dossier relies on the `--commit` given to `build`, says so in the row and counts those entries
+apart; without `--commit`, no entry gets past "evidence incomplete". Every test linked to a citing requirement
+must pass in a run that counts; the weakest of them decides what the row says. A JUnit run that names another commit never
+counts. A design record that names another commit or none and counts by `--fingerprint` is counted apart too: the
+fingerprint is also the word of whoever made the dossier, and `verify` cannot check that it belongs to the commit.
+
+What to expect: the real build of section 6.2 of the design (36 requirements, 33 proven by the rules of edition 3) cites no law,
+so its GDPR line reads "40 entries: 0 evidence shown, 2 evidence incomplete, 38 no evidence". The two are the
+security entries its reviews and scans speak to. That is the honest answer for a build that never asked what
+the GDPR needs. To change it, add requirements that cite the entries, each with a test.
+
+`--require-complete` does not look at the law table.
 
 Run gitleaks with `--redact`: the build refuses gitleaks output (JSON or SARIF, as a scan or an
 attachment) that holds the secrets it found, and notes in the dossier when findings name commit

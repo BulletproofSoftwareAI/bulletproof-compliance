@@ -85,7 +85,8 @@ def test_uncovered_requirements_are_never_reported_as_met(ledger):
     ledger.checkpoint()
     for fw in FRAMEWORKS:
         for r in rows(model_of(ledger, fw)).values():
-            assert (r["status"] == "not_covered") == (r["controls"] == []), (fw, r["id"])
+            nothing = "no_evidence" if FRAMEWORKS[fw].law else "not_covered"
+            assert (r["status"] == nothing) == (r["controls"] == []), (fw, r["id"])
 
 
 def test_org_records_are_cited_in_their_own_chain_and_held(ledger, signer, seal, tmp_path):

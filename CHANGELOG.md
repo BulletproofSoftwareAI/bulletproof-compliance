@@ -39,6 +39,18 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
   `verify` works it out and renders it by that edition. A dossier made by 0.2.0 verifies, with a warning that
   its rules were looser; one of a newer edition asks for a newer bpc and is not called changed.
 
+- **GDPR, and laws as data files** (`src/bpc/controls/catalogs/law/gdpr-2016-679.json`, `controls/laws.py`).
+  40 paragraphs and points of Regulation (EU) 2016/679 that software evidence can speak to, each with what
+  supports it, what evidence cannot show and what stays an organisational or legal duty, checked against the
+  Official Journal text on 2026-12-22. The states are "evidence shown", "evidence incomplete" and "no
+  evidence", never "met". A build requirement cites an entry with `legal_refs` in `BRD-tracker.json`; a
+  reference to no entry is an error. `bpc dossier build --framework gdpr-2016-679` adds the table to the signed
+  dossier and `verify` works it out again; a dossier made without the flag is unchanged. `bpc report`, the
+  evidence report of the server, `bpc controls` and the MCP tool `requirement_status`
+  show the same entries. The project overview counts them; the action plan (POA&M) names the
+  entries its open controls speak to, with their limits and duties. Another law needs only its own file. A broken law file stops every `bpc` and `bpcd`
+  command by name. In `bpc report --format json` laws stand under `laws`, beside `frameworks`. If a tracker
+  already has `legal_refs` with free text, `bpc report` and `bpc dossier build` now stop at it; use an entry's id.
 - **Recorded checks in the proof dossier** (`bpc dossier build --check RECORD.json`, repeatable). A
   record is one run of a declared check command or of a guard hook, in conductor-kernel's
   `bulletproof.recorded-run.v1` format (program plan row W4-9): the command, its exit code, the SHA-256

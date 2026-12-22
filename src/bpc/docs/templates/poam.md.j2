@@ -49,6 +49,9 @@
 - **Newest evidence:** received {{ it.last_evidence }}
 {% endif %}
 - **Affects:** {{ affects(it.affects) }}
+{% for f in it.affects %}{% for e in f.get("entries", []) %}
+  - {{ e.id | md }}: what evidence cannot show: {{ e.limits | md }} Stays an organisational or legal duty: {{ e.duty | md }}
+{% endfor %}{% endfor %}
 - **First detected:** {% if it.first_detected.ref %}version {{ it.first_detected.version }}, issued {{ it.first_detected.date }}{{ cite([it.first_detected.ref]) }}{% else %}this version, {{ it.first_detected.date }}{% endif %}
 
 {% if it.assignment %}
@@ -74,6 +77,9 @@ No control is failing or stale at the evidence cut-off.
 - **Acceptance:** approved by {{ it.acceptance.approved_by | md }} at the request of {{ it.acceptance.requested_by | md }}, risk owner {{ it.acceptance.owner | md }}, until {{ it.acceptance.expires | md }}{{ cite([it.acceptance.ref]) }}
 - **Reason:** {{ it.acceptance.reason | md }}
 - **Affects:** {{ affects(it.affects) }}
+{% for f in it.affects %}{% for e in f.get("entries", []) %}
+  - {{ e.id | md }}: what evidence cannot show: {{ e.limits | md }} Stays an organisational or legal duty: {{ e.duty | md }}
+{% endfor %}{% endfor %}
 
 {% else %}
 No risk acceptance is in effect.

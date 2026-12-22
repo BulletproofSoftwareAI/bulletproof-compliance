@@ -47,6 +47,20 @@
 </section>
 
 <section>
+  <h2>Laws</h2>
+  <p class="note">Counted over every entry in the law's catalog. This is not a legal opinion. What the evidence cannot show and what stays an organisational or legal duty stand beside each entry in the law's own report.</p>
+  <table>
+    <thead><tr><th>Law</th>{% for s in m.law_status_text %}<th>{{ s | replace("_", " ") }}</th>{% endfor %}<th>Total</th><th>Last report</th></tr></thead>
+    <tbody>
+    {% for p in m.laws %}
+      <tr><td>{{ p.title }}, {{ p.text_version }}</td>{% for s, n in p.counts %}<td>{{ n }}</td>{% endfor %}<td>{{ p.total }}</td>
+          <td>{% if p.report %}v{{ p.report.version }} · {{ p.report.date[:10] }} {{ cite([p.report.ref]) }}{% else %}none{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section>
   <h2>Controls and owners</h2>
   <table>
     <thead><tr><th>Control</th><th>Owner</th><th>Status</th><th>Finding</th></tr></thead>

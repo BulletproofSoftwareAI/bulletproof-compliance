@@ -44,6 +44,14 @@ Requirements roll up from the controls in section 4. Statuses: {% for s in m.sta
 | {{ p.title | md }} (`{{ p.id }}`) | {% for s, n in p.counts %}{{ n }} | {% endfor %}{{ p.total }} | {% if p.report %}version {{ p.report.version }}, {{ p.report.date }}{{ cite([p.report.ref]) }}{% else %}none issued{% endif %} |
 {% endfor %}
 
+Laws, counted over every entry in their catalog. This is not a legal opinion.{% for s, text in m.law_status_text.items() %} **{{ s }}** = {{ text }}{% endfor %} What the evidence cannot show and what stays an organisational or legal duty stand beside each entry in the law's own report.
+
+| Law | Evidence shown | Evidence incomplete | No evidence | Total | Last report |
+|---|---|---|---|---|---|
+{% for p in m.laws %}
+| {{ p.title | md }} (`{{ p.id }}`), {{ p.text_version | md }} | {% for s, n in p.counts %}{{ n }} | {% endfor %}{{ p.total }} | {% if p.report %}version {{ p.report.version }}, {{ p.report.date }}{{ cite([p.report.ref]) }}{% else %}none issued{% endif %} |
+{% endfor %}
+
 ## 4. Controls and owners
 
 | Control | Owner | Frequency | Status | Finding |

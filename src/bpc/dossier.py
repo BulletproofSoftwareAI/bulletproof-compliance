@@ -21,6 +21,7 @@ a reader who is not an engineer (`dossier.md`), with the same content as data
     evidence/design/NN-<name>        design rules and their tests' red and green runs (bulletproof.design-run.v1)
     evidence/checks/NN-<name>        recorded check runs (bulletproof.recorded-run.v1) and their output
     evidence/scans/NN-<name>         scan output (gitleaks, semgrep, trivy, SARIF; others kept, not counted)
+    evidence/laws/NN-<id>.json       the laws asked for with --framework, as this bpc ships them
     evidence/attachments/NN-<name>   anything else the build wants cited (threat model, reports)
 
 The signature is the one the rest of compliance uses: a DSSE envelope signed with
@@ -54,6 +55,12 @@ dossier given no `--check` has no `checks` field, so dossiers made
 before recorded checks existed verify unchanged. `verify --require-complete` also fails a
 dossier with a refused check or a design rule without a passing run that counts.
 
+`--framework LAW` copies a law's catalog into the folder and adds a table with a state for each of its entries,
+worked out from the requirements that cite it (`legal_refs` in the tracker), their recorded tests and the build
+controls (controls/laws.py). `verify` works it out again from that copy, and warns when the installed law differs.
+A run that names no commit (a JUnit `commit` property) rests on the `--commit` given to `build`, a design rule
+that names another commit or none on the `--fingerprint`; the table tells the weakest. Without `--framework` there is no `laws` field.
+
 A requirement links to every test whose name carries the requirement id in
 underscore form (`FR-2` -> `test_FR_2_...`, the conductor's convention; not
 `test_FR_2_1_...`, which is FR-2.1's) or as a JavaScript title writes it, and to every
@@ -85,8 +92,11 @@ from xml.parsers import expat
 from pathlib import Path
 from typing import Any
 
-from .buildreport import BuildEvidenceError, _read_bytes, build_id, load_evidence
+from .buildreport import (BUILD_CONTROLS, BuildControl, BuildEvidenceError, Evidence, _read_bytes, build_id, evaluate,
+                          load_evidence)
 from .client.conductor import BRD_FILE, STATE_FILE
+from .controls import laws as L
+from .controls.laws import law_file
 from .core.canonical import CanonicalError, canonical_bytes
 from .core.signing import (DsseError, FileSigner, Keyring, KeyringError, Signer, b64url, b64url_decode, dsse_sign,
                            dsse_verify, kid_for)
@@ -118,6 +128,8 @@ _STATUS = {**dict.fromkeys(("notrun", "notexecuted", "disabled", "suppressed", "
 # sentence below needs a new edition, with the old behaviour kept for the old one; tests/dossier/golden/ holds a
 # dossier of each and fails otherwise. 1: released up to 0.2.0, no field. 2: never released, field `matcher`.
 EDITION = 3
+LAWS_DIR = "evidence/laws"
+CONTROLS_COPY = "evidence/build/build_controls.json"  # with a law: what its build controls check
 RUN_RECORD_FORMAT = "bulletproof.recorded-run.v1"
 _OUTPUT_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 _CHECK_NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")  # the recorder's rule for a check name
@@ -280,7 +292,8 @@ def _of_build(code: dict[str, Any], commit: str | None, fingerprint: str | None)
 
 def parse_junit(raw: bytes, name: str, commit: str | None = None, edition: int = EDITION) -> dict[str, Any]:
     """{"timestamp": str|None, "tests": {test id: outcome}, "other": {test id: outcome}} from a JUnit XML file.
-    Test id: classname::name. "other" holds the tests that name another commit than the one given."""
+    Test id: classname::name. "other" holds the tests that name another commit than the one given,
+    "unnamed" counts the test cases that name none and "unnamed_ids" holds their ids."""
     if _has_doctype(raw):
         raise DossierError(f"{name}: a JUnit file with a DOCTYPE or ENTITY declaration is refused")
     try:
@@ -296,6 +309,7 @@ def parse_junit(raw: bytes, name: str, commit: str | None = None, edition: int =
     unnamed, rank = 0, _OUTCOME_RANK if edition < 3 else _OUTCOME_RANK_3
     ours: dict[str, str] = {}
     other: dict[str, str] = {}
+    unnamed_ids: set[str] = set()
     for n, (case, named, elsewhere) in enumerate(_cases(root, commit)):
         if named and commit is None and edition > 2:
             raise DossierError(f"{name} names the commit it ran on; give the build's commit too (--commit)")
@@ -314,8 +328,10 @@ def parse_junit(raw: bytes, name: str, commit: str | None = None, edition: int =
         tid = f"{cls}::{test}"
         if tid not in tests or rank[outcome] > rank[tests[tid]]:
             tests[tid] = outcome
+        if not named:
+            unnamed_ids.add(tid)
     return {"timestamp": _text(suite.get("timestamp"), 60) if suite is not None else None, "tests": ours,
-            "other": other, "unnamed": unnamed}
+            "other": other, "unnamed": unnamed, "unnamed_ids": unnamed_ids}
 
 
 # ---------- scans ----------
@@ -781,11 +797,55 @@ def check_entry(path: str, raw: bytes, output_path: str | None, output_raw: byte
     }
 
 
+def law_section(path: str, raw: bytes, *, state: dict[str, Any], reqs: list[Any], rows: list[dict[str, Any]],
+                ties: dict[tuple[str, str], str], commit: str | None, controls_raw: bytes | None) -> dict[str, Any]:
+    """One law's entries against this build. Raises DossierError for a bad law file or a reference to no entry."""
+    m = re.fullmatch(rf"{LAWS_DIR}/\d{{2,}}-(.+)\.json", path)
+    if not m:
+        raise DossierError(f"{path} is not a law's place in a dossier")
+    listed = [r for r in reqs if isinstance(r, dict)]
+    try:
+        law = L.parse_law(raw, m.group(1), installed_file=False)
+        L.check_refs(listed, [law], only=law.id)  # `build` checked the rest; a reader may not have those laws
+    except L.LawError as exc:
+        raise DossierError(str(exc)) from None
+
+    def tie(tests: list[dict[str, Any]]) -> str:
+        """How a proven requirement's tests are tied to the release."""
+        order, best = list(L.TIES), {}
+        for t in tests:  # for each test the strongest tie among the runs it passed in; of those, the weakest
+            key = (t["run"].startswith(DESIGN_DIR + "/"), t["test"])  # a rule's test is not a JUnit test of its name
+            if t["outcome"] == "passed":
+                n = order.index(ties.get((t["run"], t["test"]), "run"))
+                best[key] = min(n, best.get(key, n))
+        return "none" if commit is None else order[max(best.values())]
+
+    cited = []
+    with_id = [r for r in listed if isinstance(r.get("id"), str) and r["id"]]
+    for req, row in zip(with_id, rows, strict=True):
+        if not req.get("legal_refs"):
+            continue
+        shown = {"id": row["id"], "verdict": row["verdict"]}
+        if row["verdict"] == "proven":
+            shown["commit"] = tie(row["tests"])
+        cited.append((req["legal_refs"], shown, shown.get("commit") in ("run", "code", "stated")))
+    try:  # by the folder's own definitions: a later bpc may have other controls
+        named = {c for e in law.entries for c in e.controls}
+        defs = tuple(BuildControl(c["id"], "", "", c["check"], ()) for c in json.loads(controls_raw or b"")["controls"]
+                     if c["id"] in named)
+        controls = {r.control.id: r.status for r in evaluate(Evidence(Path(), state, {"requirements": reqs}, None),
+                                                             defs)} if defs else {}
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
+        raise DossierError(f"{CONTROLS_COPY} does not define the build's controls ({type(exc).__name__})") from None
+    return {"path": path, "sha256": _sha(raw), **L.judge(law, cited, controls)}
+
+
 def assemble(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: list[tuple[str, bytes]],
              scans: list[tuple[str, bytes]], attachments: list[tuple[str, bytes]], created_at: str,
              commit: str | None, public_key: bytes | None,
              checks: list[tuple[str, bytes, str | None, bytes | None]] = (),
-             designs: list[tuple[str, bytes]] = (), edition: int = EDITION, fingerprint: str | None = None) -> dict[str, Any]:
+             designs: list[tuple[str, bytes]] = (), edition: int = EDITION, fingerprint: str | None = None,
+             laws: list[tuple[str, bytes]] = (), controls_raw: bytes | None = None) -> dict[str, Any]:
     """The dossier model, a pure function of the evidence. The generator and the verifier both call it."""
     if not isinstance(state, dict):
         raise DossierError(f"{STATE_FILE} is not a JSON object")
@@ -883,6 +943,17 @@ def assemble(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: li
         model["design"] = [{"path": path, "sha256": _sha(raw), **run} for (path, raw), (_, run) in zip(designs, design_runs)]
     if checks:  # only when given: a dossier made before recorded checks existed has no such field
         model["checks"] = check_rows
+    if laws and edition < 3:
+        raise DossierError("no bpc of this edition showed laws")
+    if laws:  # likewise
+        ties = {(p, t): "stated" for p, j in parsed for t in j["unnamed_ids"]}
+        ties |= {(p, _rule_test(r, edition)): "code" for p, d in design_runs for r in d["rules"]
+                 if not _same_commit(r["commit"] or "", commit or "")}
+        model["laws"] = [law_section(p, raw, state=state, reqs=reqs, rows=rows, commit=commit,
+                                     ties=ties, controls_raw=controls_raw) for p, raw in laws]
+        if len({law["id"] for law in model["laws"]}) != len(laws):
+            raise DossierError("a law is there twice")
+        model["evidence"]["build_controls"] = {"path": CONTROLS_COPY, "sha256": _sha(controls_raw or b"")}
     return model
 
 
@@ -1090,6 +1161,8 @@ def render_markdown(model: dict[str, Any]) -> str:
                        f"`{scan['sha256']}` |")
     else:
         out.append("No scan output was given for this build.")
+    for law in model.get("laws", []):
+        out += ["", f"## {_cell(law['title'])}", "", *L.markdown(law, _cell, label)]
     out += ["", "## Sign-off", "",
             "No person's sign-off is recorded in this build's evidence. The gates below are the verdicts the build "
             "agent recorded.", ""]
@@ -1204,7 +1277,8 @@ def build_dossier(build_dir: Path | str, out: Path | str, signer: Signer | None,
                   scans: list[Path | str] = (), attachments: list[Path | str] = (), created_at: str | None = None,
                   commit: str | None = None, build: str | None = None,
                   checks: list[Path | str] = (), check_records: list[Path | str] = (),
-                  designs: list[Path | str] = (), fingerprint: str | None = None) -> dict[str, Any]:
+                  designs: list[Path | str] = (), fingerprint: str | None = None,
+                  laws: list[str] = ()) -> dict[str, Any]:
     """Write a dossier for the conductor build in build_dir to the new directory out, signed unless signer is
     None. Returns the model."""
     build_dir, out = Path(build_dir), Path(out)
@@ -1213,7 +1287,9 @@ def build_dossier(build_dir: Path | str, out: Path | str, signer: Signer | None,
         raise DossierError(f"commit {commit!r} is not a lower-case hex git commit id (7 to 64 characters)")
     if fingerprint is not None and not re.fullmatch(r"sha256:[0-9a-f]{64}", fingerprint):
         raise DossierError("the code fingerprint is not sha256: and 64 lower-case hex characters")
-    if len(runs) + len(scans) + len(attachments) + 2 * len(checks) + len(check_records) + len(designs) + 4 > MAX_FILES:
+    laws = list(dict.fromkeys(laws))
+    if (len(runs) + len(scans) + len(attachments) + 2 * len(checks) + len(check_records) + len(designs) + len(laws)
+            + 4 + bool(laws) > MAX_FILES):
         raise DossierError(f"a dossier holds at most {MAX_FILES} files")
     given = [Path(p) for p in (*runs, *scans, *attachments, *checks, *check_records, *designs)]
     if sum(p.stat().st_size for p in given if p.is_file()) > MAX_TOTAL_BYTES:  # before reading any of it
@@ -1237,6 +1313,12 @@ def build_dossier(build_dir: Path | str, out: Path | str, signer: Signer | None,
         raise DossierError(f"{BRD_FILE} is not valid JSON")
     if not isinstance(state, dict):
         raise DossierError(f"{STATE_FILE} is not a JSON object")
+    listed = brd.get("requirements") if isinstance(brd, dict) else brd
+    try:  # against every installed law, asked for or not, as `bpc report` does
+        L.check_refs([r for r in listed if isinstance(r, dict)] if isinstance(listed, list) else [],
+                     L.installed().values())
+    except L.LawError as exc:
+        raise DossierError(str(exc)) from None
     if build and build_id(state) != build:  # judged on the bytes that are signed, not an earlier read
         raise DossierError(f"{STATE_FILE} in {build_dir} changed while it was read: it is no longer build {build}")
 
@@ -1247,6 +1329,13 @@ def build_dossier(build_dir: Path | str, out: Path | str, signer: Signer | None,
     run_files = collect(list(runs), RUNS_DIR, "recorded run")
     scan_files = collect(list(scans), SCANS_DIR, "scan")
     attach_files = collect(list(attachments), ATTACH_DIR, "attachment")
+    law_files = []
+    for n, law_id in enumerate(laws, 1):
+        law_raw = law_file(law_id)
+        if law_raw is None:
+            raise DossierError(f"{law_id} is not a law a dossier can show; choose from {', '.join(L.installed())}")
+        law_files.append((f"{LAWS_DIR}/{n:02d}-{law_id}.json", law_raw))
+    controls_raw = BUILD_CONTROLS.read_bytes() if laws else None
     check_files = []
     for n, p in enumerate(checks, 1):
         real = Path(os.path.realpath(p))  # resolved once: the record and its output are read from one folder
@@ -1274,14 +1363,15 @@ def build_dossier(build_dir: Path | str, out: Path | str, signer: Signer | None,
         refusal, _ = scan_problems(raw, path)
         if refusal:
             raise DossierError(refusal)
-    total = len(state_raw) + len(brd_raw) + sum(len(r) for _, r in run_files + scan_files + attach_files + design_files) + \
+    total = len(state_raw) + len(brd_raw) + \
+        sum(len(r) for _, r in run_files + scan_files + attach_files + design_files + law_files) + \
         sum(len(r) + len(o or b"") for _, r, _, o in check_files)
     if total > MAX_TOTAL_BYTES:
         raise DossierError(f"the evidence is over {MAX_TOTAL_BYTES // 1024 // 1024} MiB")
     model = assemble(state=state, brd=brd, state_raw=state_raw, brd_raw=brd_raw, runs=run_files, scans=scan_files,
                      attachments=attach_files, created_at=created_at, commit=commit,
                      public_key=signer.public_key if signer else None, checks=check_files, designs=design_files,
-                     fingerprint=fingerprint)
+                     fingerprint=fingerprint, laws=law_files, controls_raw=controls_raw)
     try:
         canonical_bytes(model)
     except CanonicalError as exc:
@@ -1294,6 +1384,7 @@ def build_dossier(build_dir: Path | str, out: Path | str, signer: Signer | None,
         raise DossierError(f"{out} already exists; give a new directory for the dossier") from None
     try:
         files = [(STATE_COPY, state_raw), (BRD_COPY, brd_raw), *run_files, *scan_files, *attach_files, *design_files,
+                 *law_files, *([(CONTROLS_COPY, controls_raw)] if controls_raw else []),
                  *[(r, raw) for r, raw, _, _ in check_files], *[(o, oraw) for _, _, o, oraw in check_files if o],
                  (MODEL_FILE, model_json(model)), (DOC_FILE, render_markdown(model).encode("utf-8"))]
         for rel, raw in files:
@@ -1371,7 +1462,7 @@ def _check_manifest(manifest: Any) -> str | None:
 def _cited_paths(model: dict[str, Any]) -> list[str]:
     ev = model.get("evidence") if isinstance(model.get("evidence"), dict) else {}
     out = [v.get("path") for v in ev.values() if isinstance(v, dict)]
-    for key in ("runs", "scans", "attachments", "checks", "design"):
+    for key in ("runs", "scans", "attachments", "checks", "design", "laws"):
         items = model.get(key) if isinstance(model.get(key), list) else []
         out += [i.get("path") for i in items if isinstance(i, dict)]
     checks = model.get("checks") if isinstance(model.get("checks"), list) else []
@@ -1556,7 +1647,9 @@ def _verify_content(root: Path, manifest: Any, payload: bytes | None, anchor_pub
     attach_paths = _paths_under(model, "attachments", ATTACH_DIR)
     check_paths = _check_paths(model)
     design_paths = _paths_under(model, "design", DESIGN_DIR) if "design" in model else []
-    if None in (run_paths, scan_paths, attach_paths, check_paths, design_paths) or not all(p in contents for p in cited):
+    law_paths = _paths_under(model, "laws", LAWS_DIR) if "laws" in model else []
+    if None in (run_paths, scan_paths, attach_paths, check_paths, design_paths, law_paths) \
+            or not all(p in contents for p in cited):
         return report.fail("model_mismatch", "the model cites evidence that is not in the dossier", MODEL_FILE)
     uncited = sorted(set(contents) - set(cited) - {MODEL_FILE, DOC_FILE})
     if uncited:
@@ -1586,7 +1679,8 @@ def _verify_content(root: Path, manifest: Any, payload: bytes | None, anchor_pub
             created_at=manifest["created_at"], commit=commit, public_key=anchor_public_key,
             checks=[(p, contents[p], op, contents[op] if op else None) for p, op in check_paths],
             designs=[(p, contents[p]) for p in design_paths], edition=edition,
-            fingerprint=fingerprint)
+            fingerprint=fingerprint, laws=[(p, contents[p]) for p in law_paths],
+            controls_raw=contents.get(CONTROLS_COPY))
     except DossierError as exc:
         return report.fail("model_mismatch", f"the evidence cannot be read again: {exc}", MODEL_FILE)
     # Compared as bytes, not as parsed values: JSON equality would let true stand for 1 and a duplicate key
@@ -1609,6 +1703,23 @@ def _verify_content(root: Path, manifest: Any, payload: bytes | None, anchor_pub
     if expected.get("checks"):
         report.stats.update({"checks": len(expected["checks"]),
                              "checks_refused": sum(c["verdict"] == "refused" for c in expected["checks"])})
+    if "laws" in expected and BUILD_CONTROLS.read_bytes() != contents[CONTROLS_COPY]:
+        report.warnings.append(Finding("controls_differ", "these build controls are not the ones this bpc ships; the "
+                                       "states of the laws follow the copy", CONTROLS_COPY))
+    for law in expected.get("laws", []):
+        report.stats.setdefault("laws", {})[law["id"]] = {k: law[k] for k in
+                                                               ("text_version", "counts", "shown_by")}
+        if law_file(law["id"]) != contents[law["path"]]:
+            mine = L.installed().get(law["id"])
+            here = {e.id: e for e in mine.entries} if mine else {}
+            copy = {e.id: e for e in L.parse_law(contents[law["path"]], law["id"], installed_file=False).entries}
+            other = [e for e in [*copy, *(here.keys() - copy)] if copy.get(e) != here.get(e)]
+            why = ("this bpc does not ship this law" if not mine else
+                   f"not the one this bpc ships; differing entries: {len(other)} ({', '.join(sorted(other)[:5])})" if other else
+                   f"not the one this bpc ships; no entry differs, only the file's own data (here: {mine.text_version}, "
+                   f"checked on {mine.checked})")
+            report.warnings.append(Finding("law_differs", f"this copy ({law['text_version']}): {why}; the states follow "
+                                           "the copy", law["path"]))
     if require_complete:
         for row in expected["requirements"]:
             if row["verdict"] != "proven":
@@ -1661,6 +1772,12 @@ def _not_proven(s: dict[str, Any]) -> str:
             f"{s['no_passing_run']} not proven for other reasons")
 
 
+def _print_laws(laws: dict[str, dict[str, Any]], out: Any) -> None:
+    for law_id, info in laws.items():
+        print(_visible(f"{law_id} ({info['text_version']}): {L.summary(info)}. Not a legal opinion; {DOC_FILE} says for "
+                       "each entry what the evidence cannot show and what stays a duty."), file=out)
+
+
 def cmd_build(args: argparse.Namespace) -> int:
     try:
         signer = None if args.unsigned else FileSigner.load(args.key)
@@ -1670,7 +1787,7 @@ def cmd_build(args: argparse.Namespace) -> int:
     try:
         model = build_dossier(args.path, args.out, signer, runs=args.run, scans=args.scan, attachments=args.attach,
                               commit=args.commit, build=args.build, checks=args.check, check_records=args.check_record,
-                              designs=args.design, fingerprint=args.fingerprint)
+                              designs=args.design, fingerprint=args.fingerprint, laws=args.framework)
     except DossierError as exc:
         print(_visible(f"bpc: {exc}"), file=sys.stderr)
         return 1
@@ -1679,6 +1796,7 @@ def cmd_build(args: argparse.Namespace) -> int:
           f"{s['failing']} failing, {_not_proven(s)}"
           + (f"; {len(model['checks'])} recorded checks, {sum(c['verdict'] == 'refused' for c in model['checks'])} "
              f"refused" if model.get("checks") else "") + (f"; signed by key {signer.kid}" if signer else "; UNSIGNED")), file=sys.stderr)
+    _print_laws({law["id"]: law for law in model.get("laws", [])}, sys.stderr)
     return 0
 
 
@@ -1709,6 +1827,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
         detail = f"{len(report.errors)} errors"
     good = "UNSIGNED, but consistent with its own evidence" if args.unsigned else "VERIFIED"
     print(_visible(f"{good if report.ok else 'FAILED'}: {detail}"))
+    _print_laws(s.get("laws", {}), sys.stdout)
     return code
 
 
@@ -1740,6 +1859,8 @@ def add_dossier_command(sub: argparse._SubParsersAction) -> None:
     b.add_argument("--scan", action="append", default=[], metavar="FILE", help="scan output (repeatable)")
     b.add_argument("--attach", action="append", default=[], metavar="FILE",
                    help="other evidence to cite, e.g. the threat model (repeatable)")
+    b.add_argument("--framework", action="append", default=[], metavar="LAW",
+                   help="also show what the evidence says about this law, e.g. gdpr-2016-679 (repeatable)")
     b.add_argument("--commit", help="the git commit the build and the run are of")
     b.add_argument("--fingerprint", help="the released code's fingerprint, worked out from the release itself as "
                                          "conductor-dev's build-dossier.py does, not copied from a record: recorded checks "

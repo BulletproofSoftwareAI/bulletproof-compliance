@@ -19,6 +19,8 @@ from typing import Any
 
 from ..controls.engine import ORG_PROJECT, ControlSet, default_controls, evaluate, requirement_status
 from ..controls.frameworks import CATALOG_DIR, FRAMEWORKS
+from ..controls.laws import NEXT_STEP, SHOWN_MEANS
+from ..controls.laws import STATES as LAW_STATES
 from ..core.ledger import Ledger
 from . import base
 from .base import NS, CheckpointRef, DocumentError, line
@@ -34,6 +36,14 @@ STATUS_TEXT = {
     "no_activity": "The mapped controls had nothing to judge in their window (for example, no merges).",
     "not_covered": "No internal control maps to this requirement. This tool does not assess it; evidence for it "
                    "must come from outside the ledger.",
+}
+
+# A law's entries never read as met here: the ledger links no test of a citing requirement to them.
+LAW_STATUS_TEXT = {
+    "evidence_shown": f"{SHOWN_MEANS} The ledger does not hold that link, so this report never says it; `bpc dossier` does.",
+    "evidence_incomplete": "A control that speaks to the entry has evidence, good or bad, but no test of a "
+                           "requirement that cites the entry is linked here.",
+    "no_evidence": "Nothing in the ledger speaks to the entry.",
 }
 
 # What a reader must know about each framework before relying on the report.
@@ -131,10 +141,11 @@ def build_model(ledger: Ledger, *, project: str, subject: dict[str, Any], checkp
         groups[-1]["requirements"].append({
             "id": r["requirement"], "title": r["title"], "text": r["text"], "status": r["status"],
             "controls": [{**row, "refs": refs_of[row["control"]]} for row in r["controls"]],
+            **({"limits": r["limits"], "duty": r["duty"]} if fw.law else {}),
         })
 
     counts = Counter(r["status"] for r in reqs)
-    title = f"{fw.title}: conformance report"
+    title = f"{fw.title}: {'evidence' if fw.law else 'conformance'} report"
     return {
         "doc_type": doc_type(framework),
         "doc_id": base.doc_uuid(ledger.origin, project, doc_type(framework), subject, version),
@@ -150,13 +161,15 @@ def build_model(ledger: Ledger, *, project: str, subject: dict[str, Any], checkp
         "org_checkpoint": org_checkpoint.to_dict() if org_checkpoint else None,
         "label": base.SELF_ASSESSMENT,
         "framework": {"id": framework, "title": fw.title, "source": fw.source, "rights": fw.rights,
-                      "sha256": catalog_sha256(framework)},
-        "notes": NOTES.get(framework, []),
+                      "sha256": catalog_sha256(framework),
+                      **({"text_version": fw.law.text_version, "checked": fw.law.checked} if fw.law else {})},
+        "notes": ([*fw.law.notes, f"{NEXT_STEP} `bpc dossier build --framework` then shows it; this report does not."]
+                  if fw.law else NOTES.get(framework, [])),
         "controls_version": controls.version,
         "catalogs": {framework: catalog_sha256(framework)},
-        "summary": [(s, counts.get(s, 0)) for s in STATUSES],
+        "summary": [(s, counts.get(s, 0)) for s in (LAW_STATES if fw.law else STATUSES)],
         "total": len(reqs),
-        "status_text": STATUS_TEXT,
+        "status_text": LAW_STATUS_TEXT if fw.law else STATUS_TEXT,
         "groups": groups,
         "controls": control_rows,
         "not_covered": [r["requirement"] for r in reqs if r["status"] == "not_covered"],
@@ -178,41 +191,55 @@ def render_html(model: dict[str, Any]) -> str:
 
 def render_oscal(model: dict[str, Any]) -> dict[str, Any]:
     subject = {"framework": model["framework"]["id"]}
+    status_text = model["status_text"]
 
     def uid(part: str) -> str:
         return base.doc_uuid(model["origin"], model["project"], model["doc_type"], subject, model["version"], part)
 
     obs_of = {base.ref(e["project"], e["seq"], model["project"]): uid(f"obs:{e['project']}:{e['seq']}")
               for e in model["evidence"]}
-    covered, findings = [], []
+    covered, findings, outside, states = [], [], list(model["not_covered"]), []
     for g in model["groups"]:
         for r in g["requirements"]:
             if r["status"] == "not_covered":
                 continue
+            if "duty" in r and not r["controls"]:
+                outside.append(r["id"])
+                continue
             covered.append(r["id"])
             refs = sorted({ref for c in r["controls"] for ref in c["refs"]})
-            explain = "; ".join(f"{c['control']} {c['status']}" for c in r["controls"])
+            explain = "; ".join(f"{c['control']} {c['status']}" for c in r["controls"]) or "none"
+            beside = f" Cannot show: {r['limits']} Stays a duty: {r['duty']}" if "duty" in r else ""
+            if "duty" in r:  # a finding must be satisfied or not-satisfied, and for a law this report says neither
+                states.append({
+                    "uuid": uid(f"finding:{r['id']}"), "title": line(f"{r['id']}: {r['title']}"),
+                    "description": line(f"{status_text[r['status']]} Controls: {explain}.{beside}"),
+                    "props": [{"name": "rollup-status", "ns": NS, "value": r["status"]}],
+                    "methods": ["EXAMINE"], "collected": model["generated_at"]})
+                continue
             findings.append({
                 "uuid": uid(f"finding:{r['id']}"),
                 "title": line(f"{r['id']}: {r['title']}"),
-                "description": line(f"{STATUS_TEXT[r['status']]} Controls: {explain}."),
+                "description": line(f"{status_text[r['status']]} Controls: {explain}.{beside}"),
                 "props": [{"name": "rollup-status", "ns": NS, "value": r["status"]}],
                 "target": {"type": "objective-id", "target-id": r["id"],
                            "status": {"state": "satisfied" if r["status"] == "met" else "not-satisfied",
-                                      **({"remarks": STATUS_TEXT[r["status"]]} if r["status"] != "met" else {})}},
+                                      **({"remarks": status_text[r["status"]]} if r["status"] != "met" else {})}},
                 **({"related-observations": [{"observation-uuid": obs_of[x]} for x in refs]} if refs else {}),
             })
-    selection: dict[str, Any] = {"include-controls": [{"control-id": c} for c in covered]}
-    if model["not_covered"]:
-        selection["exclude-controls"] = [{"control-id": c} for c in model["not_covered"]]
+    selection: dict[str, Any] = {"include-controls": [{"control-id": c} for c in covered]} if covered else {"include-all": {}}
+    if outside:
+        selection["exclude-controls"] = [{"control-id": c} for c in outside]
         selection["remarks"] = "Excluded requirements have no mapped internal control and were not assessed."
     plan_uuid = uid("assessment-plan")
     fw = model["framework"]
+    observations = [*base.oscal_observations(model, uid), *states]
     return {"assessment-results": {
         "uuid": model["doc_id"],
         "metadata": base.oscal_metadata(model, extra_props=[
             {"name": "framework", "ns": NS, "value": fw["id"]},
             {"name": "catalog-sha256", "ns": NS, "value": fw["sha256"]},
+            *([{"name": "law-text", "ns": NS, "value": line(fw["text_version"])}] if "text_version" in fw else []),
             {"name": "controls-version", "ns": NS, "value": line(model["controls_version"])}]),
         "import-ap": {"href": f"#{plan_uuid}"},
         "results": [{
@@ -224,8 +251,8 @@ def render_oscal(model: dict[str, Any]) -> dict[str, Any]:
             "start": model["generated_at"],
             "end": model["generated_at"],
             "reviewed-controls": {"control-selections": [selection]},
-            **({"observations": base.oscal_observations(model, uid)} if model["evidence"] else {}),
-            "findings": findings,
+            **({"observations": observations} if observations else {}),
+            **({"findings": findings} if findings else {}),
         }],
         "back-matter": {"resources": [
             {"uuid": plan_uuid, "title": "bpc control-mapping assessment method",
