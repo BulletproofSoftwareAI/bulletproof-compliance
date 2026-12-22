@@ -12,7 +12,10 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
   sufficient literacy. The conformance report names the text used and the new dates of application (the
   high-risk requirements from 2 December 2027 or 2 August 2028) and the articles that hold exceptions to them.
   The summaries of Articles 5, 11, 20, 49, 50, 53, 72 and 73 left out a condition and now name it. The 24 requirement ids
-  and their mappings are unchanged.
+  and their mappings are unchanged. Reports already issued keep the old text and stay valid as issued; issue
+  the EU AI Act report again to get the new one. An old report can be rebuilt byte for byte only with the version
+  that issued it, because the catalog's hash is part of it. The OSCAL export carries the new catalog hash, not
+  the dates.
 
 ### Added
 

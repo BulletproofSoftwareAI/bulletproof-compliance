@@ -3,7 +3,7 @@
     python tools/build_catalogs.py
 
 SOC 2, ISO/IEC 27001 and SLSA text is not ours to copy. These catalogs carry the
-framework's requirement identifiers with one-sentence summaries written for
+framework's requirement identifiers with short summaries written for
 this project; the normative text is in the source publication, which the
 catalog's metadata names. NIST catalogs are vendored unchanged from
 usnistgov/oscal-content instead (public domain, CC0).
@@ -217,9 +217,9 @@ CATALOGS = {
             "general": ("General provisions and prohibited practices", {
                 "Art.4": "Providers and deployers take measures to support the AI literacy of their staff and others "
                          "who operate or use AI systems for them; no set level per person is required.",
-                "Art.5": "No one uses AI for the practices the Act prohibits; each point says whether it bans "
-                         "placing the system on the market, putting it into service or using it, and under which "
-                         "conditions.",
+                "Art.5": "The AI practices the Act prohibits are banned; the article says for each one whether that "
+                         "means placing the system on the market, putting it into service or using it, and under "
+                         "which conditions.",
             }),
             "high-risk-requirements": ("Requirements for high-risk AI systems", {
                 "Art.9": "A risk management system runs throughout the life cycle of a high-risk AI system.",
