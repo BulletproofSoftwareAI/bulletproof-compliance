@@ -292,7 +292,7 @@ failed rule explains. The document gives the reason.
 
 `--attach design-summary.json` cites what conductor-kernel's design gate judged (format `bulletproof.design-summary.v1`). The
 document then lists, above the matrix, every finding the operator dropped: what they were asked, their words and the time. A
-summary whose dropped findings cannot be read is refused.
+file named `design-summary.json`, or one whose content says it is such a summary, is refused when its dropped findings cannot be read.
 
 Evidence of other code does not count. With `--commit`, a recorded check or green rule must name that commit;
 with `--fingerprint` it must have that fingerprint instead, which survives a commit of the build's own
@@ -302,7 +302,7 @@ committed, two runs can name one commit and differ, and then only `--fingerprint
 another commit (`<property name="commit" value="..."/>` on the test or a suite around it) does not count and
 is shown apart; for a test that names none, the notes say that its commit is the word of whoever made the dossier. A test that
 passed in one run and was skipped in another counts as passed, but two tests of one name in one run count as the worse; a design rule's test and a JUnit test are never
-taken for the same one.
+taken for the same one, except that a changed test of a rule proves no requirement through JUnit either (Python, JavaScript and TypeScript).
 
 Each dossier carries the edition of the rules and the text it was made with, and `verify` checks it by that
 edition, so a dossier stays verifiable when a later bpc changes a rule or a sentence. For an older edition it

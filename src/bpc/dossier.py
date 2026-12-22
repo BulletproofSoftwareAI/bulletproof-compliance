@@ -480,6 +480,15 @@ def _rule_test(rule: dict[str, Any], edition: int = EDITION) -> str:
     return f"{rule['file']}::{rule['test']}"
 
 
+def _is_rule_test(rule: dict[str, Any], tid: str, edition: int) -> bool:
+    """Whether a JUnit test is the test of this rule, by its file and name; a parameter or a suite around it may differ."""
+    cls, title = tid.split("::", 1)
+    module = _module(rule["file"], edition)
+    *scopes, name = rule["test"].removeprefix(rule["file"] + "::").split("::")
+    return bool(module) and _in_module(cls, module, edition) and (not scopes or cls.endswith(scopes[-1])) and (
+        title == name or title.startswith(name + "[") or title.endswith(" > " + name))
+
+
 def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]],
                      tracker_ids: tuple[str, ...] = (), edition: int = EDITION,
                      designs: list[tuple[str, dict[str, Any]]] = (),
@@ -539,9 +548,14 @@ def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]]
     links = rule_links
     # Both sets count: a test that names the requirement, and every test in a file the tracker lists for it.
     # A failure in either makes the requirement failing; a passing named test cannot hide a failing listed one.
+    marked = [r for _, run in designs for r in run["rules"] if run["run"] == "green" and r["test_changed_after_red"]] if edition > 2 else []
     for path, tests in [*runs, *others]:
         for tid, outcome in tests.items():
             cls, test = tid.split("::", 1)
+            same = [r for r in marked if _is_rule_test(r, tid, edition)] if outcome == "passed" else []
+            if same:  # a changed test proves nothing here either
+                outcome = "passed_but_test_changed"
+                changed[tid] = all(r.get("unreviewed") for r in same)
             if pattern is not None and names_it(_title(test, edition)):
                 links.append({"run": path, "test": tid, "outcome": outcome, "basis": "named"})
             elif any(_in_module(cls, m, edition) for m in modules):
@@ -620,6 +634,9 @@ def parse_design(raw: bytes, path: str, commit: str | None = None, fingerprint: 
                             if isinstance(v, dict)]} if edition > 2 else {})}
 
 
+DROP_FIELDS = ("finding", "severity", "question", "words", "at")
+
+
 def _dropped(attachments: list[tuple[str, bytes]]) -> list[dict[str, Any]] | None:
     """The findings the operator dropped, as the design gate's summary records them. None: no such summary was given.
     A file that is meant to be one, by its name or by the format it names, is read in full or refused."""
@@ -629,11 +646,17 @@ def _dropped(attachments: list[tuple[str, bytes]]) -> list[dict[str, Any]] | Non
         return dict(pairs)
 
     found: list[dict[str, Any]] | None = None
+    seen: set[str] = set()
     for path, raw in attachments:
         rec = _json_or_none(raw)
+        kind = SUMMARY_FORMAT.rpartition(".")[0]
         named = isinstance(rec, dict) and rec.get("format") == SUMMARY_FORMAT
-        looks = raw.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"{") and SUMMARY_FORMAT.rpartition(".")[0].encode() in raw
-        if not (named or looks or path.endswith("design-summary.json")):
+        if rec is None:  # not readable as JSON, perhaps cut off or in another encoding
+            text = raw.replace(b"\0", b"").lstrip(b"\xef\xbb\xbf\xff\xfe \t\r\n")
+            looks = text.startswith(b"{") and kind.encode() in text
+        else:
+            looks = isinstance(rec, dict) and (str(rec.get("format")).startswith(kind) or "dropped_by_operator" in rec)
+        if not (looks or re.fullmatch(r"(?:\d+-)?design-summary\.json", path.rpartition("/")[2])):
             continue
         try:
             rows = json.loads(raw.decode("utf-8"), object_pairs_hook=once)["dropped_by_operator"] if named else None
@@ -641,12 +664,14 @@ def _dropped(attachments: list[tuple[str, bytes]]) -> list[dict[str, Any]] | Non
             rows = None
         if not isinstance(rows, list) or len(rows) > MAX_ROWS or not all(
                 isinstance(d, dict) and isinstance(d.get("finding"), str) and d["finding"].strip() for d in rows):
-            raise DossierError(f"{path}: the findings the operator dropped cannot be read ({SUMMARY_FORMAT})")
+            raise DossierError(f"{path}: its name or content says it is the design gate's summary, but the findings the operator "
+                               f"dropped cannot be read as {SUMMARY_FORMAT}")
         found = found or []
         for d in rows:
-            row = {k: _text(d.get(k), 1000) for k in ("finding", "severity", "question", "words", "at")}
-            if not any(row == {k: v for k, v in f.items() if k != "path"} for f in found):
-                found.append({**row, "path": path})
+            whole = json.dumps([d.get(k) for k in DROP_FIELDS], sort_keys=True)
+            if whole not in seen:
+                seen.add(whole)
+                found.append({**{k: _text(d.get(k), 1000) for k in DROP_FIELDS}, "path": path})
     return found
 
 
@@ -665,7 +690,7 @@ def _pair_runs(designs: list[tuple[str, dict[str, Any]]]) -> None:
             for red in reds:
                 if red["result"] == "failed" and green["fingerprint"] and green["fingerprint"] == red["fingerprint"]:
                     red["red_was"], green["contradicted"] = "on the same code", True
-            if reds and (unknown or not green["test_sha256"] or any(r["test_sha256"] != green["test_sha256"] for r in reds)):
+            if reds and (unknown or any(r["test_sha256"] != green["test_sha256"] for r in reds)):
                 green["test_changed_after_red"] = True
         marks = [k for k in ("test_changed_after_red", "command_changed_after_red") if any(g[k] for g in greens)]
         for green in greens:

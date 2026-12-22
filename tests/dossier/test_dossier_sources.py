@@ -472,6 +472,12 @@ def test_a_mark_on_one_green_run_of_a_test_holds_for_its_other_runs(world, sets,
     assert verify(out, world["signer"]).ok
 
 
+def test_a_changed_command_is_not_called_a_changed_test(world):
+    tracker(world, {"id": "FR-1"})
+    doc = (make(world, runs=[], designs=greens(world, {"A": rule(command_changed_after_red=True)}, {"A": rule()})) / D.DOC_FILE).read_text()
+    assert doc.count("the test's command changed after its first run") == 2 and "the test changed" not in doc
+
+
 BEFORE = {"result": "failed", "exit_code": 1, "started_at": "2026-12-22T00:00:00Z", **OLD_CODE}
 WHOLE_ID = "tests/test_links.py::test_refuses_empty"
 
@@ -512,6 +518,27 @@ def test_a_changed_test_that_never_failed_first_is_not_said_to_have_failed(world
     red = design(world["inputs"], "red", **{"A": rule(**{**BEFORE, "result": "passed", "exit_code": 0, "already_met": "src/a.py", "test_sha256": "e" * 64})})
     doc = (make(world, runs=[], designs=[red, design(world["inputs"], **{"A": rule()})]) / D.DOC_FILE).read_text()
     assert CHANGED_TEST in doc and "failing run" not in doc
+
+
+@pytest.mark.parametrize("rule_test,case,more,verdict", [
+    ("test_FR_2_a", ("tests.t", "test_FR_2_a"), {}, "unreviewed"), ("tests/t.py::test_FR_2_a", ("tests.t", "test_FR_2_a"), {}, "unreviewed"),
+    ("test_FR_2_a", ("tests.t", "test_FR_2_a[x-1]"), {}, "unreviewed"), ("TestX::test_FR_2_a", ("tests.t.TestX", "test_FR_2_a"), {}, "unreviewed"),
+    ("test_FR_2_a", ("tests.t", "test_FR_2_a"), {"test_sha256": None}, "no_passing_run"),
+    ("test_FR_2_a", ("tests.t", "test_FR_2_a"), {"test_changed_after_red": False}, "proven"),
+    ("test_FR_2_a", ("tests.t", "test_FR_2_ab"), {}, "proven"), ("test_FR_2_a", ("tests.other", "test_FR_2_a"), {}, "proven")])
+def test_a_changed_test_proves_no_other_requirement_through_junit(world, rule_test, case, more, verdict):
+    tracker(world, {"id": "FR-1"}, {"id": "FR-2"})
+    changed = rule(file="tests/t.py", test=rule_test, **{**MARKED, **more})
+    out = make(world, runs=[junit(world, (*case, ""))], designs=[design(world["inputs"], **{"A": changed})])
+    assert rows(out)["FR-2"]["verdict"] == verdict
+    assert verify(out, world["signer"]).ok
+
+
+def test_a_changed_javascript_test_proves_no_other_requirement_through_junit(world):
+    tracker(world, {"id": "FR-1"}, {"id": "FR-2"})
+    changed = design(world["inputs"], **{"A": rule(file="tests/a.test.ts", test="FR-2: rejects", **MARKED)})
+    out = make(world, runs=[junit(world, ("tests/a.test.ts", "links &gt; FR-2: rejects", ""))], designs=[changed])
+    assert rows(out)["FR-2"]["verdict"] == "unreviewed"
 
 
 def test_a_mark_on_a_red_run_is_no_pass(world):
@@ -589,12 +616,26 @@ GOOD = json.dumps({"format": "bulletproof.design-summary.v1", "dropped_by_operat
     ("design-summary.json", GOOD[:-3]), ("design-summary.json", b"\xef\xbb\xbf" + GOOD), ("design-summary.json", GOOD.decode().encode("utf-16")),
     ("design-summary.json", GOOD.replace(b"summary.v1", b"summary.v2")), ("design-summary.json", b'{"dropped_by_operator": []}'),
     ("design-summary.json", b"[]"), ("other.json", GOOD[:-3]), ("other.json", b"\xef\xbb\xbf" + GOOD), ("other.json", GOOD.replace(b"summary.v1", b"summary.v2")),
+    ("other.json", GOOD.decode().encode("utf-16")), ("other.json", b'{"dropped_by_operator": []}'),
     ("other.json", GOOD[:-1] + b', "dropped_by_operator": []}'), ("other.json", GOOD.replace(b'"severity"', b'"finding": "F-0", "severity"'))])
 def test_a_damaged_design_summary_is_refused_and_not_taken_for_any_file(world, name, raw):
     path = world["inputs"] / name
     path.write_bytes(raw)
     with pytest.raises(D.DossierError, match="dropped"):
         make(world, attachments=[path])
+
+
+@pytest.mark.parametrize("name,raw", [
+    ("ui-design-summary.json", b'{"title": "Pages", "pages": 4}'), ("manifest.json", b'{"formats": ["bulletproof.design-summary.v1"]}')])
+def test_an_honest_file_that_only_resembles_a_design_summary_is_attached(world, name, raw):
+    path = world["inputs"] / name
+    path.write_bytes(raw)
+    assert "dropped" not in json.loads((make(world, attachments=[path]) / D.MODEL_FILE).read_text())
+
+
+def test_two_drops_that_differ_only_after_the_cut_stay_two(world):
+    two = [{**DROP, "question": "q" * 1200 + end} for end in ("a", "b")]
+    assert "dropped: 2." in (make(world, attachments=[summary(world["inputs"], dropped_by_operator=two)]) / D.DOC_FILE).read_text()
 
 
 def test_a_document_that_only_speaks_of_a_design_summary_is_an_ordinary_attachment(world):
@@ -604,11 +645,11 @@ def test_a_document_that_only_speaks_of_a_design_summary_is_an_ordinary_attachme
 
 
 def test_one_drop_given_twice_counts_once_and_two_summaries_are_both_read(world):
-    other = {**DROP, "finding": "F-2"}
-    files = [summary(world["inputs"], dropped_by_operator=d, n=n).rename(world["inputs"] / f"s{n}.json") for n, d in enumerate(([DROP], [DROP, other]))]
+    first, other = {**DROP, "finding": "F-0"}, {**DROP, "finding": "F-2"}
+    files = [summary(world["inputs"], dropped_by_operator=d, n=n).rename(world["inputs"] / f"s{n}.json") for n, d in enumerate(([first, DROP], [DROP, other]))]
     out = make(world, attachments=files)
-    assert [d["finding"] for d in json.loads((out / D.MODEL_FILE).read_text())["dropped"]] == [DROP["finding"], "F-2"]
-    assert "Findings the operator dropped: 2." in (out / D.DOC_FILE).read_text()
+    assert [d["finding"] for d in json.loads((out / D.MODEL_FILE).read_text())["dropped"]] == ["F-0", DROP["finding"], "F-2"]
+    assert "Findings the operator dropped: 3." in (out / D.DOC_FILE).read_text()
 
 
 def test_long_and_hostile_words_of_a_drop_are_bounded_and_stay_in_their_cell(world):
