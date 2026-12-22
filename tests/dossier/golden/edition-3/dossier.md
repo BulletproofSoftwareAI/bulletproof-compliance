@@ -113,3 +113,4 @@ Release candidate v1.0.0-rc.1: refused; missing: secret\_findings.
 ## Notes
 
 - evidence/runs/01-junit.xml: names no commit for 6 of its tests; that they ran on this build's commit is the word of whoever made this dossier
+- The recorded checks and design rules are held to the commit they name; changes that were not committed then do not show

@@ -81,7 +81,7 @@ def test_a_listed_javascript_file_is_matched_by_its_path(world):
 # ---------- dossiers of earlier editions ----------
 
 GOLDEN = Path(__file__).parent / "golden"  # each made by the bpc it is named after, with a key thrown away since
-MADE_BY = {"0.2.0": 1, "4f3f2e2": 1, "50491d7": 2, "edition-3": 3}
+MADE_BY = {"0.2.0": 1, "4f3f2e2": 1, "50491d7": 2, "edition-3": 3, "edition-3-more": 3}
 
 
 def golden(name, tmp):
@@ -99,8 +99,21 @@ def test_a_dossier_of_every_edition_verifies(tmp_path, name):
     assert D._edition(json.loads((out / D.MODEL_FILE).read_text())) == MADE_BY[name]
     assert {f.code for f in report.warnings} == ({"older_edition"} if MADE_BY[name] < 3 else set())
     edited = (out / D.DOC_FILE).read_text()
-    (out / D.DOC_FILE).write_text(edited.replace("Proven |", "Failing |", 1))
+    if name == "edition-3-more":  # it holds the sentences that only some dossiers have, so that a changed one is noticed
+        for words in ("The tracker lists `", "a design rule's test with no passing run", "Recorded checks and design rules count here",
+                      "ran on other code", "which no failed rule explains", "tests ran on another commit", "but not before the green run",
+                      "on the same code as the green run", "so a person must look at it", "already met before the code", "names no commit",
+                      "hook decision", "(not copied)", "which is not in the tracker", "cannot tell", "after their first run", "[U+202E"):
+            assert words in edited, words
+    assert "| SC-1 |" in edited
+    (out / D.DOC_FILE).write_text(edited.replace("| SC-1 |", "| SC-7 |", 1))
     assert codes(D.verify_dossier(out, anchor_public_key=key)) == {"hash_mismatch"}
+
+
+def test_the_stored_unsigned_dossier_is_consistent(tmp_path):
+    out, _ = golden("edition-3-unsigned", tmp_path)
+    report = D.verify_dossier(out, anchor_public_key=None, unsigned=True)
+    assert report.ok and not report.signed, [str(e) for e in report.errors]
 
 
 def test_every_edition_has_a_stored_dossier():
@@ -705,3 +718,184 @@ def test_a_listed_file_and_a_rule_s_file_match_with_or_without_a_leading_dot(wor
     tracker(world, {"id": "FR-1", "test_files": ["./tests/test_links.py"]})
     out = make(world, runs=[], designs=[design(world["inputs"], **{"SEC-1": rule(requirements=[])})])
     assert rows(out)["FR-1"]["verdict"] == "proven"
+
+
+# ---------- what the second Claude-only review round found ----------
+
+DIRTY = {"commit": COMMIT, "fingerprint": "sha256:" + "2" * 64}  # the build's commit, with changes not committed
+
+
+def test_records_of_one_commit_but_different_code_are_refused(world):
+    tracker(world, {"id": "FR-1"})
+    green = design(world["inputs"], **{"SEC-1": rule()})
+    with pytest.raises(D.DossierError, match="--fingerprint"):
+        make(world, runs=[], designs=[green], check_records=[record(world, code=DIRTY)])
+    out = make(world, runs=[], designs=[green], check_records=[record(world, code=DIRTY)], fingerprint=FP)
+    assert rows(out)["FR-1"]["verdict"] == "proven"
+    assert json.loads((out / D.MODEL_FILE).read_text())["checks"][0]["verdict"] == "refused"
+    out = make(world, "other", runs=[], designs=[green], check_records=[record(world, code=ELSEWHERE | {"fingerprint": "sha256:" + "3" * 64})])
+    assert rows(out)["FR-1"]["verdict"] == "proven"  # a record of another commit does not count and disputes nothing
+
+
+def test_records_held_to_the_commit_alone_say_so(world):
+    words = "changes that were not committed then do not show"
+    assert words in (make(world, check_records=[record(world)]) / D.DOC_FILE).read_text()
+    assert words not in (make(world, "two", check_records=[record(world)], fingerprint=FP) / D.DOC_FILE).read_text()
+    assert words not in (make(world, "three") / D.DOC_FILE).read_text()
+
+
+def test_a_newer_dossier_with_a_source_this_bpc_does_not_know_asks_for_a_newer_bpc(world):
+    out = make(world)
+    extra = out / "evidence/reviews/01-x.json"
+    extra.parent.mkdir()
+    extra.write_text("{}")
+    set_model(out, world["signer"], edition=4, reviews=[{"path": "evidence/reviews/01-x.json"}])
+    assert codes(verify(out, world["signer"])) == {"newer_edition"}
+
+
+def test_a_rule_that_only_sits_in_a_listed_file_is_not_said_to_be_for_the_requirement(world):
+    tracker(world, {"id": "FR-1", "test_files": ["tests/test_links.py"]}, {"id": "FR-2"})
+    out = make(world, runs=[], designs=[design(world["inputs"], **{"SEC-2": rule(requirements=["FR-2"])})])
+    assert [rows(out)[i]["tests"][0]["basis"] for i in ("FR-1", "FR-2")] == ["test_file", "rule"]
+
+
+def test_require_complete_refuses_a_rule_whose_runs_contradict_each_other(world):
+    tracker(world, {"id": "FR-1"})
+    both = {"SEC-2": rule(test="test_b", requirements=["FR-01"])}
+    red = design(world["inputs"], "red", **{"SEC-2": rule(test="test_b", requirements=["FR-01"], result="failed", exit_code=1)})
+    out = make(world, runs=[], designs=[red, design(world["inputs"], **{"SEC-1": rule(), **both})])
+    assert rows(out)["FR-1"]["verdict"] == "proven"
+    assert codes(verify(out, world["signer"], require_complete=True)) == {"incomplete"}
+
+
+@pytest.mark.parametrize("rid", ["FR 2", "REQ:12", "SEC/1"])
+def test_a_title_that_writes_the_id_as_the_tracker_does_names_it(world, rid):
+    tracker(world, {"id": rid})
+    out = make(world, runs=[junit(world, ("links", f"{rid}: rejects bad urls", "<failure/>"))])
+    assert rows(out)[rid]["verdict"] == "failing"
+
+
+def test_rules_revised_after_the_first_run_are_named(world):
+    tracker(world, {"id": "FR-1"})
+    red = design(world["inputs"], "red", **{"SEC-1": rule(result="failed", code=ELSEWHERE | {"fingerprint": "sha256:" + "1" * 64})})
+    data = json.loads(red.read_text())
+    red.write_text(json.dumps({**data, "revised": {"SEC-9#w": {"id": "SEC-9", "change": "removed"}, "x": 5}}))
+    out = make(world, runs=[], designs=[red, design(world["inputs"], **{"SEC-1": rule()})])
+    assert "rules changed or removed after their first run: SEC-9 (removed)" in (out / D.DOC_FILE).read_text()
+    assert verify(out, world["signer"]).ok
+
+
+def test_an_unsigned_dossier_s_errors_do_not_name_a_signature_file(world):
+    out = unsigned(world)
+    set_model(out, None, build={"id": 1.5})
+    report = D.verify_dossier(out, anchor_public_key=None, unsigned=True)
+    assert report.errors and all(f.path != D.SIG_FILE for f in report.errors)
+
+
+@pytest.mark.parametrize("text", ["!\u200b(https://e.example/p.png)", "\u200b(https://e.example)"])
+def test_a_hidden_character_cannot_make_a_link_or_an_image(world, text):
+    tracker(world, {"id": "FR-1", "description": text})
+    doc = (make(world) / D.DOC_FILE).read_text()
+    assert "\\[U+200B\\](https" in doc and "\u200b" not in doc
+
+
+def test_a_test_name_cannot_forge_cells_of_the_table(world):
+    tracker(world, {"id": "FR-1"})
+    out = make(world, runs=[], designs=[design(world["inputs"], **{"SEC-1": rule(test="t\\| green \\| passed \\| x", result="skipped")})])
+    row = next(line for line in (out / D.DOC_FILE).read_text().splitlines() if line.startswith("| SEC-1"))
+    assert "\\\\|" not in row and row.count(" | ") == 7 and "[U+005C]\\|" in row
+
+
+@pytest.mark.parametrize("attr,outcome", [("status='skipped'", "skipped"), ("status='NotRun'", "skipped"), ("result='skipped'", "skipped"),
+                                          ("status='failed'", "failed"), ("result='error'", "error"), ("status='run'", "passed")])
+def test_a_status_attribute_counts_as_what_it_says(world, attr, outcome):
+    tracker(world, {"id": "FR-2"})
+    p = world["inputs"] / "status.xml"
+    p.write_text(f"<testsuite><testcase classname='t' name='test_FR_2_a' {attr}/></testsuite>")
+    assert rows(make(world, runs=[p]))["FR-2"]["tests"][0]["outcome"] == outcome
+
+
+def test_a_test_case_in_an_xml_namespace_is_a_test_case(world):
+    tracker(world, {"id": "FR-2"}, {"id": "FR-3"})
+    p = world["inputs"] / "ns2.xml"
+    p.write_text("<testsuites><testsuite><testcase classname='t' name='test_FR_2_a'/></testsuite><testsuite xmlns='urn:x'>"
+                 f"<properties><property name='commit' value='{OTHER}'/></properties><testcase classname='t' name='test_FR_3'/>"
+                 "</testsuite><testsuite xmlns='urn:y'><testcase classname='t' name='test_FR_2_b'><failure/></testcase></testsuite></testsuites>")
+    got = rows(make(world, runs=[p]))
+    assert got["FR-2"]["verdict"] == "failing" and got["FR-3"]["verdict"] == "no_passing_run"
+
+
+def test_a_subtest_s_value_names_no_requirement(world):
+    tracker(world, {"id": "FR-2"})
+    out = make(world, runs=[junit(world, ("t", "test_escapes (value=&quot;FR-2&quot;)", ""))])
+    assert rows(out)["FR-2"]["verdict"] == "no_passing_run"
+
+
+def test_a_rule_whose_runs_contradict_each_other_says_so_in_both_rows(world):
+    tracker(world, {"id": "FR-1"})
+    red = design(world["inputs"], "red", **{"SEC-1": rule(result="failed", exit_code=1)})
+    doc = (make(world, runs=[], designs=[red, design(world["inputs"], **{"SEC-1": rule()})]) / D.DOC_FILE).read_text()
+    assert "passed; its test failed on the same code in the red run, so it does not count" in doc
+
+
+@pytest.mark.parametrize("change", [{"command_changed_after_red": "true"}, {"command_changed_after_red": 1}])
+def test_a_flag_of_another_type_is_refused(world, change):
+    with pytest.raises(D.DossierError, match="SEC-1"):
+        make(world, designs=[design(world["inputs"], **{"SEC-1": rule(**change)})])
+
+
+def test_an_exit_code_that_is_no_number_is_no_clean_exit(world):
+    tracker(world, {"id": "FR-1"})
+    out = make(world, runs=[], designs=[design(world["inputs"], **{"SEC-1": rule(exit_code=False)})])
+    assert rows(out)["FR-1"]["verdict"] == "no_passing_run"
+
+
+@pytest.mark.parametrize("missing,words", [("test_sha256", "the test changed after its first run"), ("started_at", "but not before the green run")])
+def test_a_red_run_that_cannot_be_compared_is_not_taken_as_fine(world, missing, words):
+    before = rule(result="failed", exit_code=1, code={"commit": OTHER, "fingerprint": "sha256:" + "1" * 64}, started_at="2026-12-22T00:00:00Z")
+    after = rule()
+    del before[missing]
+    after.pop(missing if missing == "test_sha256" else "", None)
+    out = make(world, runs=[], designs=[design(world["inputs"], "red", **{"SEC-1": before}), design(world["inputs"], **{"SEC-1": after})])
+    assert words in (out / D.DOC_FILE).read_text()
+
+
+def test_counts_that_would_take_hours_are_refused(world, monkeypatch):
+    monkeypatch.setattr(D, "MAX_ROWS", 2)
+    tracker(world, {"id": "FR-1"})
+    with pytest.raises(D.DossierError, match="more than 2 design rules"):
+        make(world, designs=[design(world["inputs"], **{f"S-{n}": rule() for n in range(3)})])
+    tracker(world, *({"id": f"FR-{n}"} for n in range(3)))
+    with pytest.raises(D.DossierError, match="more than 2 requirements"):
+        make(world)
+
+
+def test_one_message_stays_one_line_on_the_terminal(world, capsys):
+    out = unsigned(world)
+    (out / "x\nVERIFIED: dossier").write_text("x")
+    capsys.readouterr()
+    main(["dossier", "verify", str(out), "--unsigned"])
+    assert not any(line.startswith("VERIFIED") for line in capsys.readouterr().out.splitlines())
+    path = design(world["inputs"], **{"\x1b[2K": {"kind": 1}})
+    main(["dossier", "build", "--unsigned", "--path", str(world["build"]), "--out", str(world["tmp"] / "n"), "--design", str(path)])
+    err = capsys.readouterr().err
+    assert "\x1b" not in err and "[U+001B]" in err
+
+
+def test_a_rule_and_a_junit_test_of_the_same_name_are_two(world):
+    tracker(world, {"id": "FR-1"})
+    js = junit(world, ("src/a.test.ts", "FR-1: rejects", "<skipped/>"))
+    out = make(world, runs=[js], designs=[design(world["inputs"], **{"SEC-1": rule(file="src/a.test.ts", test="FR-1: rejects")})])
+    assert rows(out)["FR-1"]["verdict"] == "no_passing_run"
+
+
+@pytest.mark.parametrize("char", ["\u200c", "\u200d", "\u00ad", "\u180e", "\U000e0041"])
+def test_every_hidden_character_is_shown(world, char):
+    tracker(world, {"id": "FR-1", "description": f"a{char}b"})
+    assert f"a\\[U+{ord(char):04X}\\]b" in (make(world) / D.DOC_FILE).read_text()
+
+
+def test_two_tests_of_one_name_in_one_file_count_as_the_worse(world):
+    tracker(world, {"id": "FR-2"})
+    out = make(world, runs=[junit(world, ("t", "FR-2: works", ""), ("t", "FR-2: works", "<skipped/>"))])
+    assert rows(out)["FR-2"]["verdict"] == "no_passing_run"

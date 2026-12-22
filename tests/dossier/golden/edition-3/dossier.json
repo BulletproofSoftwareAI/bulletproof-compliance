@@ -55,6 +55,7 @@
     {
       "code_changed_during_run": false,
       "path": "evidence/design/01-design-red.json",
+      "revised": [],
       "rules": [
         {
           "already_met": null,
@@ -86,6 +87,7 @@
     {
       "code_changed_during_run": false,
       "path": "evidence/design/02-design-green.json",
+      "revised": [],
       "rules": [
         {
           "already_met": null,
@@ -128,7 +130,8 @@
   },
   "format": "bpc.proof-dossier.v1",
   "notes": [
-    "evidence/runs/01-junit.xml: names no commit for 6 of its tests; that they ran on this build's commit is the word of whoever made this dossier"
+    "evidence/runs/01-junit.xml: names no commit for 6 of its tests; that they ran on this build's commit is the word of whoever made this dossier",
+    "The recorded checks and design rules are held to the commit they name; changes that were not committed then do not show"
   ],
   "requirements": [
     {

@@ -285,16 +285,17 @@ command printed, stays with the project and the dossier gives its SHA-256.
 `--design RECORD.json` cites design rules and their tests' recorded red and green runs (format
 `bulletproof.design-run.v1`). A rule names its requirement and its test, so a green rule links requirement,
 test and run without JUnit. A rule proves nothing while its test or command changed after the red run, while it
-has only a red run or a red run on the same code as the green one, or when its process ended with an error that no
+has only a red run, when its test failed in the red run on the same code as the green one, or when its process ended with an error that no
 failed rule explains. The document gives the reason.
 
 Evidence of other code does not count. With `--commit`, a recorded check or green rule must name that commit;
 with `--fingerprint` it must have that fingerprint instead, which survives a commit of the build's own
 bookkeeping. Work the fingerprint out from the released code, as conductor-dev's `build-dossier.py` does with
-conductor-kernel's function; one copied from a record proves nothing. `verify` cannot check it: it is the word of whoever made the dossier. With neither, all records must be of one code. A test whose JUnit names
+conductor-kernel's function; one copied from a record proves nothing. `verify` cannot check it: it is the word of whoever made the dossier. Records that count must all be of one code: with changes that were not
+committed, two runs can name one commit and differ, and then only `--fingerprint` can tell which one counts. A test whose JUnit names
 another commit (`<property name="commit" value="..."/>` on the test or a suite around it) does not count and
 is shown apart; for a test that names none, the notes say that its commit is the word of whoever made the dossier. A test that
-passed in one place and was skipped in another counts as passed; a design rule's test and a JUnit test are never
+passed in one run and was skipped in another counts as passed, but two tests of one name in one run count as the worse; a design rule's test and a JUnit test are never
 taken for the same one.
 
 Each dossier carries the edition of the rules and the text it was made with, and `verify` checks it by that

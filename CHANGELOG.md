@@ -12,7 +12,7 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
   nothing, and a listed `.ts` or `.js` test file kept its requirement at "No passing test" whatever ran. Both
   now count (see below).
 - **`bpc dossier`: a requirement counted as proven when only one of its tests had passed.** Now every linked
-  test must pass; one that was skipped in every run keeps the requirement at "No passing test". A test whose
+  test must pass; one that was skipped in every run keeps the requirement at "Not proven". A test whose
   JUnit suite names another commit than the build's (a `commit` property) no longer counts, and the dossier's
   notes say so. A recorded check that names other code than the build's (`--commit`, or `--fingerprint`) no
   longer passes, also with `--check`. Dossiers made before keep the rule they were made with.

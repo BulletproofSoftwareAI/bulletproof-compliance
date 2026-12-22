@@ -106,7 +106,9 @@ DESIGN_FORMAT = "bulletproof.design-run.v1"
 # What a rule's recorded result counts as; None: its test did not run to an end, so it is evidence not seen.
 _RULE_OUTCOME = {"passed": "passed", "failed": "failed", "timeout": "error", "skipped": None, "missing": None,
                  "not_started": None, "crashed": None, "ambiguous": None}
-_NOT_RUN = {"notrun", "disabled", "suppressed"}  # how GoogleTest and others mark a test that did not run
+# what a test case's own `status` or `result` says, for runners that write it without a child element (GoogleTest: notrun)
+_STATUS = {"notrun": "skipped", "disabled": "skipped", "suppressed": "skipped", "skipped": "skipped", "failed": "failure",
+           "failure": "failure", "error": "error"}
 # The rules and the text a dossier was made with, signed in its model. `verify` works a dossier out again and renders
 # it again with ITS edition, so a later bpc still checks every word of an earlier dossier. Any change to a rule or to a
 # sentence below needs a new edition, with the old behaviour kept for the old one; tests/dossier/golden/ holds a
@@ -125,13 +127,15 @@ MAX_TOTAL_BYTES = 512 * 1024 * 1024
 MAX_SIG_BYTES = 4 * 1024 * 1024
 MAX_FILES = 1000
 MAX_TESTCASES = 200_000
+MAX_ROWS = 5000  # requirements, and design rules: each is compared with every other
 EPOCH = "1970-01-01T00:00:00.000000Z"
 
 VERDICTS = ("proven", "failing", "no_passing_run")
 VERDICT_LABEL = {"proven": "Proven", "failing": "Failing", "no_passing_run": "No passing test"}
 VERDICT_LABEL_3 = {**VERDICT_LABEL, "no_passing_run": "Not proven"}  # from edition 3: some of its tests may have passed
 OUTCOMES = ("failed", "error", "passed", "skipped")
-_OUTCOME_RANK = {"skipped": 0, "passed": 1, "failed": 2, "error": 3}  # a test seen twice keeps its worst outcome
+_OUTCOME_RANK = {"skipped": 0, "passed": 1, "failed": 2, "error": 3}  # a test seen twice in one file keeps the higher
+_OUTCOME_RANK_3 = {**_OUTCOME_RANK, "skipped": 1, "passed": 0}  # from edition 3 truly its worst: two tests can share a name
 
 _COMMIT_RE = re.compile(r"[0-9a-f]{7,64}")
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
@@ -202,8 +206,8 @@ def _name(value: str, limit: int, edition: int = EDITION) -> str:
 
 
 def _visible(text: str) -> str:
-    """Characters that steer a terminal, hide, or turn the reading direction around, as [U+001B]. Lines stay."""
-    return re.sub("[\x00-\x09\x0b-\x1f\x7f-\x9f\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]",
+    """Characters that steer a terminal, hide, or turn the reading direction around, as [U+001B], on one line."""
+    return re.sub("[\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\U000e0000-\U000e007f]",
                   lambda m: f"[U+{ord(m[0]):04X}]", text)
 
 
@@ -276,10 +280,13 @@ def parse_junit(raw: bytes, name: str, commit: str | None = None, edition: int =
         root = ET.fromstring(raw)
     except ET.ParseError as exc:
         raise DossierError(f"{name} is not a JUnit XML file: {exc}") from None
+    if edition > 2:
+        for el in root.iter():  # `{urn:x}testcase` is a test case
+            el.tag = el.tag.rsplit("}", 1)[-1]
     if root.tag not in ("testsuites", "testsuite"):
         raise DossierError(f"{name} is not a JUnit XML file: its root element is <{_text(root.tag, 40)}>")
     suite = root if root.tag == "testsuite" else root.find("testsuite")
-    unnamed = 0
+    unnamed, rank = 0, _OUTCOME_RANK if edition < 3 else _OUTCOME_RANK_3
     ours: dict[str, str] = {}
     other: dict[str, str] = {}
     for n, (case, named, elsewhere) in enumerate(_cases(root, commit)):
@@ -293,13 +300,11 @@ def parse_junit(raw: bytes, name: str, commit: str | None = None, edition: int =
         test = _name(case.get("name") or "", 500, edition)
         tags = {child.tag for child in case}
         if edition > 2:
-            tags = {tag.rsplit("}", 1)[-1] for tag in tags}
-            if _NOT_RUN & {case.get("status"), case.get("result")}:
-                tags.add("skipped")
+            tags |= {_STATUS.get((case.get(k) or "").lower()) for k in ("status", "result")}
         outcome = ("error" if "error" in tags else "failed" if "failure" in tags
                    else "skipped" if "skipped" in tags else "passed")
         tid = f"{cls}::{test}"
-        if tid not in tests or _OUTCOME_RANK[outcome] > _OUTCOME_RANK[tests[tid]]:
+        if tid not in tests or rank[outcome] > rank[tests[tid]]:
             tests[tid] = outcome
     return {"timestamp": _text(suite.get("timestamp"), 60) if suite is not None else None, "tests": ours,
             "other": other, "unnamed": unnamed}
@@ -427,13 +432,16 @@ def _token_re(req_id: str, edition: int = EDITION) -> re.Pattern[str] | None:
         return None
     if edition == 1:
         return re.compile(rf"(?:^|_){re.escape(token)}(?=_|\[|$)")
+    if edition > 2:  # as the tracker writes it, or with - _ . in place of its separators
+        body = "".join(c if re.match("[A-Za-z0-9]", c) else rf"[-_.{re.escape(c)}]" for c in req_id)
+        return re.compile(rf"(?<![A-Za-z0-9]){body}(?![A-Za-z0-9])")
     return re.compile(rf"(?<![A-Za-z0-9]){token.replace('_', '[-_.]')}(?![A-Za-z0-9])")
 
 
 def _title(test: str, edition: int) -> str:
     """The part of a test's name that can name a requirement: not a pytest parameter's value."""
-    if edition > 2:  # `check_x[value]`, and pytest-subtests' `test_x [value]`
-        return re.sub(r"^(\w+|test_\w* )\[.*", r"\1", test, flags=re.DOTALL)
+    if edition > 2:  # `check_x[value]`, and a subtest's `test_x [value]` or `test_x (key='value')`
+        return re.sub(r"^(?:(\w+)\[|(test_\w*) [\[(]).*", r"\1\2", test, flags=re.DOTALL)
     return re.sub(r"^(test\w*)\[.*", r"\1", test, flags=re.DOTALL) if edition > 1 else test
 
 
@@ -455,6 +463,13 @@ def _in_module(cls: str, module: str, edition: int = EDITION) -> bool:
     if edition > 2 and re.search(r"\.[cm]?[jt]sx?$", module):  # a path, not a dotted module
         return cls.removeprefix("./") == module
     return cls == module or cls.startswith(module + ".")
+
+
+def _rule_test(rule: dict[str, Any], edition: int = EDITION) -> str:
+    """The id of a design rule's test: file::test, or the test alone when it is a whole pytest node id."""
+    if edition > 2 and rule["test"].startswith(rule["file"] + "::"):
+        return rule["test"]
+    return f"{rule['file']}::{rule['test']}"
 
 
 def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]],
@@ -486,28 +501,25 @@ def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]]
     # evidence the dossier cannot see; the requirement is then never proven, whatever else passed.
     # A design rule for this requirement: its test's green run is a link, and its file counts as seen.
     # A rule whose test did not pass, or that has only its red run, keeps the requirement unproven.
-    rule_links, rule_files, rule_unseen, disputed = [], set(), [], set()
+    rule_links, rule_files, rule_unseen = [], set(), []
     names = {f.removeprefix("./") for f in listed}
     for path, run in designs:
         for rule in run["rules"] if run["run"] == "green" or edition > 2 else ():
             if rid not in rule["requirements"] and not (edition > 2 and run["run"] == "green" and rule["file"] in names):
                 continue
-            tid = f"{rule['file']}::{rule['test']}"
-            if edition > 2 and rule["test"].startswith(rule["file"] + "::"):  # a whole pytest node id
-                tid = rule["test"]
-            if rule.get("red_was") == "on the same code":
-                disputed.add(tid)
+            tid = _rule_test(rule, edition)
             if rule["outcome"] is None or run["run"] == "red":
                 rule_unseen.append(tid)
             else:
-                rule_links.append({"run": path, "test": tid, "outcome": rule["outcome"], "basis": "rule"})
+                rule_links.append({"run": path, "test": tid, "outcome": rule["outcome"],
+                                   "basis": "rule" if edition < 3 or rid in rule["requirements"] else "test_file"})
                 rule_files.add(rule["file"])
     unseen = [_text(f, 200) for f in listed if f.removeprefix("./") not in rule_files
               if not (m := _module(f, edition)) or not any(
                   _in_module(tid.split("::", 1)[0], m, edition) and outcome != "skipped"
                   for _, tests in runs for tid, outcome in tests.items())]
     ran = {link["test"] for link in rule_links if link["outcome"] == "passed"} if edition > 2 else set()
-    unsettled = sorted(set(rule_unseen) - ran | disputed)
+    unsettled = sorted(set(rule_unseen) - ran)
     if edition < 3:
         unseen, unsettled = unseen + unsettled, []
     links = rule_links
@@ -522,9 +534,11 @@ def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]]
                 links.append({"run": path, "test": tid, "outcome": outcome, "basis": "test_file"})
     links.sort(key=lambda link: (link["run"], link["test"]))
     outcomes = {link["outcome"] for link in links}
-    passed = {link["test"] for link in links if link["outcome"] == "passed"}
+    # A rule's test and a JUnit test are never taken for the same one, even under one name.
+    which = (lambda link: (edition > 2 and link["run"].startswith(DESIGN_DIR + "/"), link["test"]))
+    passed = {which(link) for link in links if link["outcome"] == "passed"}
     # every linked test passed in some run of this commit; before edition 3 one of them was enough
-    enough = passed and (edition < 3 or passed == {link["test"] for link in links})
+    enough = passed and (edition < 3 or passed == {which(link) for link in links})
     verdict = "failing" if outcomes & {"failed", "error"} else "proven" if enough and not unseen and not unsettled else "no_passing_run"
     return {
         "id": rid,
@@ -545,6 +559,8 @@ def parse_design(raw: bytes, path: str, commit: str | None = None, fingerprint: 
     if not isinstance(rec, dict) or rec.get("format") != DESIGN_FORMAT or rec.get("run") not in ("red", "green") \
             or not isinstance(rec.get("rules"), dict) or not isinstance(rec.get("code_changed_during_run"), bool):
         raise DossierError(f"{path}: not a {DESIGN_FORMAT} record")
+    if edition > 2 and len(rec["rules"]) > MAX_ROWS:
+        raise DossierError(f"{path} has more than {MAX_ROWS} design rules")
     rules = []
     results = {r.get("result") for r in rec["rules"].values() if isinstance(r, dict) and isinstance(r.get("result"), str)}
     explained = bool(results & {"failed", "timeout"})
@@ -553,7 +569,8 @@ def parse_design(raw: bytes, path: str, commit: str | None = None, fingerprint: 
                 and isinstance(r.get("requirements"), list) and all(isinstance(q, str) for q in r["requirements"])
                 and isinstance(r.get("result"), str) and r["result"] in _RULE_OUTCOME
                 and r.get("test_changed_after_red", False) in (True, False)
-                and isinstance(r.get("test_changed_after_red", False), bool)):
+                and isinstance(r.get("test_changed_after_red", False), bool)
+                and isinstance(r.get("command_changed_after_red", False), bool)):
             raise DossierError(f"{path}: rule {_text(rid, 80)} is not a recorded rule")
         code = r.get("code") if isinstance(r.get("code"), dict) else {}
         # Not counted as a pass: a run that changed the code it ran on, one of other code than the build's, and a test
@@ -561,8 +578,7 @@ def parse_design(raw: bytes, path: str, commit: str | None = None, fingerprint: 
         # exit code above 0 speaks against a passed rule unless a failed rule explains it; a killed one always does.
         other = edition > 2 and rec["run"] == "green" and not _of_build(code, commit, fingerprint)
         exit_code = r.get("exit_code")
-        ended_badly = edition > 2 and exit_code != 0 and not (
-            explained and isinstance(exit_code, int) and 0 < exit_code < 126)
+        ended_badly = edition > 2 and not (type(exit_code) is int and (exit_code == 0 or explained and 0 < exit_code < 126))
         command_changed = edition > 2 and r.get("command_changed_after_red") is True
         void = rec["code_changed_during_run"] or other or ended_badly or command_changed or (
             edition > 2 and r.get("test_changed_after_red") is True)
@@ -576,10 +592,13 @@ def parse_design(raw: bytes, path: str, commit: str | None = None, fingerprint: 
             "test_changed_after_red": r.get("test_changed_after_red") is True,
             "output_sha256": _text(r.get("output_sha256"), 64), "commit": _text(code.get("commit"), 64),
             "fingerprint": _text(code.get("fingerprint"), 80), **({"other_code": other,
-                "exit_code": exit_code if isinstance(exit_code, int) else None, "ended_badly": ended_badly,
+                "exit_code": exit_code if type(exit_code) is int else None, "ended_badly": ended_badly,
                 "command_changed_after_red": command_changed, "started_at": _text(r.get("started_at"), 40),
                 "test_sha256": _text(r.get("test_sha256"), 64)} if edition > 2 else {})})
-    return {"run": rec["run"], "code_changed_during_run": rec["code_changed_during_run"], "rules": rules}
+    revised = rec.get("revised") if edition > 2 and isinstance(rec.get("revised"), dict) else {}
+    return {"run": rec["run"], "code_changed_during_run": rec["code_changed_during_run"], "rules": rules,
+            **({"revised": [f"{_text(v.get('id'), 80)} ({_text(v.get('change'), 20)})" for _, v in sorted(revised.items())
+                            if isinstance(v, dict)]} if edition > 2 else {})}
 
 
 def _pair_runs(designs: list[tuple[str, dict[str, Any]]]) -> None:
@@ -593,20 +612,29 @@ def _pair_runs(designs: list[tuple[str, dict[str, Any]]]) -> None:
         for red in run["rules"] if run["run"] == "red" else ():
             same = greens.get((red["file"], red["test"]), [])
             for green in same:
-                if green["test_sha256"] != red["test_sha256"]:
+                contradicts = red["result"] == "failed" and green["fingerprint"] and green["fingerprint"] == red["fingerprint"]
+                if contradicts:
+                    red["red_was"], green["contradicted"] = "on the same code", True
+                if not green["test_sha256"] or green["test_sha256"] != red["test_sha256"]:
                     green["test_changed_after_red"] = True
-                    green["outcome"] = None if green["outcome"] == "passed" else green["outcome"]
-            if red["result"] == "failed" and any(g["fingerprint"] and g["fingerprint"] == red["fingerprint"] for g in same):
-                red["red_was"] = "on the same code"
-            elif same and all((g["started_at"] or "") <= (red["started_at"] or "") for g in same):
+                if (contradicts or green["test_changed_after_red"]) and green["outcome"] == "passed":
+                    green["outcome"] = None
+            if same and "red_was" not in red and not (red["started_at"] and any(
+                    red["started_at"] < (g["started_at"] or "") for g in same)):
                 red["red_was"] = "not before"
 
 
-def _one_code(codes: list[dict[str, Any]]) -> list[str]:
-    """Without the build's commit: a note on the one code that all records ran on. Refused when they differ."""
+def _one_code(codes: list[dict[str, Any]], commit: str | None) -> list[str]:
+    """Without the build's fingerprint: a note on what the records that count were held to. Refused when they ran on
+    different code: with changes that were not committed, two runs can name one commit and differ."""
     named = {c["fingerprint"] or c["commit"] for c in codes}
     if len(named) > 1:
-        raise DossierError("the recorded checks and design rules ran on different code; give the build's commit (--commit)")
+        raise DossierError("the recorded checks and design rules ran on different code" + (
+            f", although they name commit {commit}: give the released code's fingerprint (--fingerprint)" if commit else
+            "; give the build's commit (--commit)"))
+    if commit:
+        return ["The recorded checks and design rules are held to the commit they name; changes that were not committed then "
+                "do not show"]
     where = codes[0]["commit"] or codes[0]["fingerprint"] or "code they do not name"
     return [f"The build's commit was not given; the recorded checks and design rules ran on {where}"]
 
@@ -727,6 +755,8 @@ def assemble(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: li
     reqs = brd.get("requirements") if isinstance(brd, dict) else brd if isinstance(brd, list) else None
     if not isinstance(reqs, list):
         raise DossierError(f"{BRD_FILE} has no requirements list")
+    if edition > 2 and len(reqs) > MAX_ROWS:
+        raise DossierError(f"{BRD_FILE} has more than {MAX_ROWS} requirements")
     notes = []
     skipped = [n for n, r in enumerate(reqs) if not (isinstance(r, dict) and isinstance(r.get("id"), str) and r["id"])]
     if skipped:
@@ -746,6 +776,8 @@ def assemble(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: li
     if edition > 2:
         notes += [f"{path}: the rule {r['id']} names {q}, which is not in the tracker" for path, run in design_runs
                   for r in run["rules"] for q in r["requirements"] if q not in tracker_ids]
+        notes += [f"{path}: rules changed or removed after their first run: {', '.join(run['revised'])}"
+                  for path, run in design_runs if run["revised"]]
         alike: dict[str, list[str]] = {}
         for rid in dict.fromkeys(tracker_ids):
             alike.setdefault(re.sub(r"[^A-Za-z0-9]", "_", rid), []).append(rid)
@@ -777,8 +809,9 @@ def assemble(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: li
     of_build = (lambda code: _of_build(code, commit, fingerprint)) if edition > 2 else None
     check_rows = [check_entry(p, raw, op, oraw, of_build) for p, raw, op, oraw in checks]
     judged = [*check_rows, *(r for _, run in design_runs if run["run"] == "green" for r in run["rules"])]
-    if edition > 2 and commit is None and fingerprint is None and judged:
-        notes += _one_code(judged)
+    judged = [c for c in judged if not c.get("other_code")]
+    if edition > 2 and fingerprint is None and judged:
+        notes += _one_code(judged, commit)
     model = {
         "format": FORMAT,
         "created_at": created_at,
@@ -822,14 +855,20 @@ def _cell_1(value: Any) -> str:
 
 def _cell_3(value: Any) -> str:
     """The same, and no emphasis or strikethrough: a crossed-out demand reads as a demand that was dropped."""
-    return re.sub(r"[*_~]", lambda m: "\\" + m[0], _cell_1(value))
+    return re.sub(r"[*_~]", lambda m: "\\" + m[0], _cell_1(None if value is None else _visible(str(value))))
 
 
-def _code(value: Any) -> str:
+def _code_1(value: Any) -> str:
     """Untrusted text inside a code span, where Markdown and HTML are not interpreted: only the span's own
     delimiter and the table's cell separator need care."""
     text = "" if value is None else " ".join(str(value).split())
     return text.replace("`", "'").replace("|", "\\|")
+
+
+def _code_3(value: Any) -> str:
+    """The same, and no backslash before the one that keeps a pipe in its cell, which would free the pipe again."""
+    text = "" if value is None else _visible(" ".join(str(value).split()))
+    return _code_1(re.sub(r"\\(?=\\*\|)", "[U+005C]", text))
 
 
 def _run_result(tests: list[dict[str, Any]]) -> str:
@@ -849,7 +888,7 @@ def _checks_result(model: dict[str, Any], _cell: Callable[[Any], str]) -> list[s
             f"{' (' + names + ')' if refused else ''}.**", ""]
 
 
-def _design_table(model: dict[str, Any], _cell: Callable[[Any], str]) -> list[str]:
+def _design_table(model: dict[str, Any], _cell: Callable[[Any], str], _code: Callable[[Any], str]) -> list[str]:
     runs = model.get("design") or []
     if not runs:
         return []
@@ -883,9 +922,10 @@ def _design_table(model: dict[str, Any], _cell: Callable[[Any], str]) -> list[st
                 result += "; the test changed after its first run, so a person must look at it"
             if r.get("command_changed_after_red"):
                 result += "; the test's command changed after its first run, so a person must look at it"
-            test = r["test"] if three and r["test"].startswith(r["file"] + "::") else f"{r['file']}::{r['test']}"
+            if r.get("contradicted"):
+                result += "; its test failed on the same code in the red run, so it does not count"
             out.append(f"| {_cell(r['id'])} | {_cell(r['kind'])} | {_cell(r['rule'])} | "
-                       f"{_cell(', '.join(r['requirements']) or '-')} | `{_code(test)}` | "
+                       f"{_cell(', '.join(r['requirements']) or '-')} | `{_code(_rule_test(r, _edition(model)))}` | "
                        f"{run['run']} | {result} | `{_code(run['path'])}` |")
     return out
 
@@ -893,7 +933,7 @@ def _design_table(model: dict[str, Any], _cell: Callable[[Any], str]) -> list[st
 def render_markdown(model: dict[str, Any]) -> str:
     b, s = model["build"], model["summary"]
     signed, edition = model["signer"] is not None, _edition(model)
-    _cell = _cell_1 if edition < 3 else _cell_3
+    _cell, _code = (_cell_1, _code_1) if edition < 3 else (_cell_3, _code_3)
     label = VERDICT_LABEL if edition < 3 else VERDICT_LABEL_3
     out = [f"# {'Proof dossier' if signed else 'UNSIGNED proof dossier'}: {_cell(b['project'] or 'unnamed project')}", ""]
     facts = [f"Build `{_code(b['id'])}`", f"started {_cell(b['initiated_at'] or 'unknown')}",
@@ -955,7 +995,7 @@ def render_markdown(model: dict[str, Any]) -> str:
         out.append(f"| `{_code(run['path'])}` | {_cell(run['timestamp'] or 'not recorded')} | {c['passed']} | "
                    f"{c['failed']} | {c['error']} | {c['skipped']} | "
                    + (f"{c['other_commit']} | " if edition > 2 else "") + f"`{run['sha256']}` |")
-    out += _design_table(model, _cell)
+    out += _design_table(model, _cell, _code)
     if model.get("checks"):
         out += ["", "## Recorded checks", "",
                 "Each row is one recorded run: of a check the project declared (kind \"declared command\"), of "
@@ -1028,8 +1068,7 @@ def render_markdown(model: dict[str, Any]) -> str:
         out.append("")
     if model["notes"]:
         out += ["## Notes", ""] + [f"- {_cell(n)}" for n in model["notes"]] + [""]
-    text = "\n".join(out).rstrip("\n") + "\n"
-    return _visible(text) if edition > 2 else text
+    return "\n".join(out).rstrip("\n") + "\n"
 
 
 def model_json(model: dict[str, Any]) -> bytes:
@@ -1382,20 +1421,21 @@ def verify_dossier(root: Path | str, *, anchor_public_key: bytes | None, require
 
 def _verify_content(root: Path, manifest: Any, payload: bytes | None, anchor_public_key: bytes | None,
                     require_complete: bool, report: Report) -> Report:
-    # 2. the manifest, strictly
+    # 2. the manifest, strictly; of an unsigned folder it is made on the spot, from the model
+    source = SIG_FILE if payload is not None else MODEL_FILE
     problem = _check_manifest(manifest)
     if problem:
-        return report.fail("bad_manifest", problem, SIG_FILE)
+        return report.fail("bad_manifest", problem, source)
     try:
         canonical = canonical_bytes(manifest)
     except CanonicalError as exc:
-        return report.fail("bad_manifest", f"the manifest cannot be canonically encoded: {exc}", SIG_FILE)
+        return report.fail("bad_manifest", f"the manifest cannot be canonically encoded: {exc}", source)
     if payload is not None and payload != canonical:  # one signed form only: no duplicate keys, spacing or number spellings
-        return report.fail("bad_manifest", "the signed manifest is not in canonical JSON form", SIG_FILE)
+        return report.fail("bad_manifest", "the signed manifest is not in canonical JSON form", source)
     listed = [e["path"] for e in manifest["files"]]
     if listed != sorted(set(listed)):
         return report.fail("manifest_order", "the manifest's entries are not in canonical (sorted, unique) order",
-                           SIG_FILE)
+                           source)
     report.stats.update({"files": len(listed), "build": manifest["build_id"]})
 
     # 3. the folder holds exactly the listed files, byte for byte
@@ -1437,6 +1477,12 @@ def _verify_content(root: Path, manifest: Any, payload: bytes | None, anchor_pub
     model = _json_or_none(contents[MODEL_FILE])
     if not isinstance(model, dict) or model.get("format") != FORMAT or not isinstance(model.get("build"), dict):
         return report.fail("model_invalid", f"not a {FORMAT} model", MODEL_FILE)
+    edition = _edition(model)
+    if not isinstance(edition, int) or isinstance(edition, bool) or edition < 1:
+        return report.fail("model_mismatch", "the model's edition is not a number from 1", MODEL_FILE)
+    if edition > EDITION:  # before anything that only this edition's model has to look like
+        return report.fail("newer_edition", f"made by a newer bpc (edition {edition}, this one knows up to {EDITION}); "
+                           "nothing says it was changed, but update bpc to check it", MODEL_FILE)
 
     cited = _cited_paths(model)
     run_paths = _paths_under(model, "runs", RUNS_DIR)
@@ -1453,12 +1499,6 @@ def _verify_content(root: Path, manifest: Any, payload: bytes | None, anchor_pub
     if STATE_COPY not in contents or BRD_COPY not in contents:
         return report.fail("model_mismatch", "the build's state and requirements are not both in the dossier",
                            MODEL_FILE)
-    edition = _edition(model)
-    if not isinstance(edition, int) or isinstance(edition, bool) or edition < 1:
-        return report.fail("model_mismatch", "the model's edition is not a number from 1", MODEL_FILE)
-    if edition > EDITION:
-        return report.fail("newer_edition", f"made by a newer bpc (edition {edition}, this one knows up to {EDITION}); "
-                           "nothing says it was changed, but update bpc to check it", MODEL_FILE)
     if edition < 3:
         if anchor_public_key is None:
             return report.fail("model_mismatch", "no bpc of this edition made unsigned dossiers", MODEL_FILE)
@@ -1557,7 +1597,7 @@ def cmd_build(args: argparse.Namespace) -> int:
                               commit=args.commit, build=args.build, checks=args.check, check_records=args.check_record,
                               designs=args.design, fingerprint=args.fingerprint)
     except DossierError as exc:
-        print(f"bpc: {exc}", file=sys.stderr)
+        print(_visible(f"bpc: {exc}"), file=sys.stderr)
         return 1
     s = model["summary"]
     print(_visible(f"Wrote {args.out}: build {model['build']['id']}, {s['requirements']} requirements: {s['proven']} proven, "
