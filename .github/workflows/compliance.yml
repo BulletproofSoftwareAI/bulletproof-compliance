@@ -19,11 +19,11 @@ env:
   SYFT: anchore/syft@sha256:4cc92b64ca74ffca4c94d4c8fcc01f217731375300be14d0b6eeb2e82eaa110a   # 1.55.0
   GRYPE: anchore/grype@sha256:621d56d1d68106b787022c81546f7e0a36202a25d1239f0c20195fab8c16f7ea  # 0.121.0
 jobs:
-  # Docs-only fast path. Lists a pull request's files and outputs code=false only when every
-  # file is docs or media: docs/, media/, .gitignore, LICENSE, and README, CHANGELOG, CONTRIBUTING
-  # and SECURITY.md at the top. Any other .md (agents, commands, skills, hooks, prompts, templates,
-  # lib) is product and runs the jobs. Any other event, an API error or an empty list gives
-  # code=true, so the jobs below run as before. Never fails. Test: tests/test_docs_only_rule.py
+  # Docs-only fast path. Lists a pull request's files and outputs code=false only when every one of
+  # them is under docs/ or media/. Everything else runs the jobs, also README.md, CHANGELOG.md and the
+  # Markdown a plugin ships. So does any other event, an API error, or a list that is not complete
+  # (GitHub cuts it at a limit). The required job `tests` starts for documentation too: a test that
+  # reads docs/ goes there, in a step without an `if:`.
   changes:
     runs-on: ubuntu-latest
     permissions:
@@ -38,16 +38,18 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           EVENT: ${{ github.event_name }}
           REPO: ${{ github.repository }}
+          CHANGED: ${{ github.event.pull_request.changed_files }}
         run: |
           set +e
           code=true
           if [ "$EVENT" = "pull_request" ]; then
-            # A rename counts both its old and its new path.
-            files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)')
+            # One line per path: F for a file, P for the old path of a rename; names as JSON strings.
+            files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[] | "F \(.filename|@json)", (.previous_filename // empty | "P \(@json)")')
             rc=$?
             printf '%s\n' "$files"
-            if [ "$rc" -eq 0 ] && [ -n "$files" ]; then
-              printf '%s\n' "$files" | grep -Ev '^(docs|media)/|^(README|CHANGELOG|CONTRIBUTING|SECURITY)\.md$|^\.gitignore$|^LICENSE$' > /dev/null
+            listed=$(printf '%s\n' "$files" | grep -c '^F ')
+            if [ "$rc" -eq 0 ] && [ "$listed" -gt 0 ] && [ "$listed" = "$CHANGED" ]; then
+              printf '%s\n' "$files" | grep -Ev '^[FP] "(docs|media)/' > /dev/null
               [ "$?" -eq 1 ] && code=false
             fi
           fi
@@ -60,20 +62,25 @@ jobs:
     # the self-hosted runner's proxy refuses that host by design (the operator's own servers).
     runs-on: ${{ github.event_name == 'push' && 'ubuntu-latest' || vars.BP_RUNNER_LINUX_SUDO || 'ubuntu-latest' }}
     needs: changes
-    if: needs.changes.outputs.code != 'false'
+    if: ${{ !cancelled() }}  # required: it runs what checks docs/, also for documentation alone
     permissions:
       contents: read
       id-token: write  # for ./action/ingest, which runs on pushes to main only
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - name: The docs-only fast path skips jobs for documentation only
+        run: python3 tests/test_docs_only_rule.py
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+        if: needs.changes.outputs.code != 'false'
         with:
           python-version: "3.12"
       - name: Install
+        if: needs.changes.outputs.code != 'false'
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0
           pip install -c deploy/constraints.txt -e ".[server,mcp,dev]"
       - name: Test
+        if: needs.changes.outputs.code != 'false'
         id: test
         run: pytest -q -p no:cacheprovider --junitxml=junit.xml
       - uses: ./action/ingest
@@ -112,7 +119,7 @@ jobs:
   image:
     runs-on: ubuntu-latest
     needs: changes
-    if: ${{ needs.changes.outputs.code != 'false' && (github.event.pull_request.head.repo.fork != true) }}
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && (github.event.pull_request.head.repo.fork != true) }}
     permissions:
       contents: read
       id-token: write  # for ./action/ingest, which runs on pushes to main only
