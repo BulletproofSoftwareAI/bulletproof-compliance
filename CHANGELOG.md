@@ -5,6 +5,21 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 
 ## Unreleased
 
+## 0.3.0 — 2026-12-22 The GDPR as evidence, a stricter proof dossier, the amended EU AI Act
+
+A minor release that also fixes a fault in 0.2.0. What to know before upgrading:
+
+- **Fault in 0.2.0: a skipped test could still count as proven.** When a requirement had several tests, `bpc dossier`
+  called it "Proven" as soon as one had passed, even if the others were skipped in every run. Build dossiers made
+  with 0.2.0 again if you rely on them: 0.2.0's own `verify` does not show the fault, this one warns of it.
+- **A dossier built again can prove less than before.** Every test linked to a requirement must now pass, and a
+  test counts only for the id its name really carries. Dossiers made by 0.2.0 still verify, with a warning.
+- **`legal_refs` in `BRD-tracker.json` now has a meaning.** A value that names no entry of a law stops `bpc report`
+  and `bpc dossier build`.
+- **EU AI Act reports change their text.** Reports already issued stay as they are.
+
+Review: reviewed by Claude only, scan by other models to follow.
+
 ### Fixed
 
 - **`bpc dossier`: a JavaScript or TypeScript test could never prove a requirement.** Requirement ids were
@@ -22,6 +37,9 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
   test names that differ only after the length shown, or in spaces, also counted as one. Both are fixed.
 - **`bpc dossier`: control characters in a name could change what a terminal or the document shows.** They are
   now shown as `[U+001B]`.
+- **The plugin's lock file fits its release again.** On `main` since 0.2.0, `plugin/bpc.lock` named the tag `v0.2.0`
+  with the digest of newer source, which the plugin's launcher refuses. It now names `v0.3.0` and that tag's source.
+  Install the plugin from a release tag, not from `main`.
 
 ### Changed
 
