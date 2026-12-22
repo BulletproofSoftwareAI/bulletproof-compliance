@@ -245,6 +245,8 @@ def test_the_eu_ai_act_report_uses_the_amended_text_and_its_dates(ledger):
         assert said in reqs[art].text, art
     text = requirements("eu-ai-act-2024")["Art.4"].text
     assert text in md and "support" in text and "sufficient" not in text
+    # OSCAL: a changed document gets a new uuid; reports issued before cite this one, with the old text
+    assert catalog("eu-ai-act-2024")["uuid"] != "e18f1cd2-791d-56c1-b426-250d9aff892a"
 
 
 def test_failing_changes_are_listed_under_their_control(ledger, signer, seal, tmp_path):
