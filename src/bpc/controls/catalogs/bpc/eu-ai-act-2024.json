@@ -1,6 +1,6 @@
 {
  "catalog": {
-  "uuid": "e18f1cd2-791d-56c1-b426-250d9aff892a",
+  "uuid": "ed64abd0-883a-5a50-b522-ba9913a2c7a3",
   "metadata": {
    "title": "EU Artificial Intelligence Act, Regulation (EU) 2024/1689: selected obligations (summaries)",
    "last-modified": "2026-12-22T00:00:00.000000Z",
@@ -40,7 +40,7 @@
        {
         "id": "Art.5_smt",
         "name": "statement",
-        "prose": "AI practices the Act prohibits are not placed on the market, put into service or used."
+        "prose": "No one uses AI for the practices the Act prohibits; each point says whether it bans placing the system on the market, putting it into service or using it, and under which conditions."
        }
       ]
      }
@@ -83,7 +83,7 @@
        {
         "id": "Art.11_smt",
         "name": "statement",
-        "prose": "Technical documentation is drawn up before the system is placed on the market and kept current."
+        "prose": "Technical documentation is drawn up before the system is placed on the market or put into service, and kept current."
        }
       ]
      },
@@ -198,7 +198,7 @@
        {
         "id": "Art.20_smt",
         "name": "statement",
-        "prose": "Providers take corrective action, and inform others, when a system does not conform."
+        "prose": "Providers that consider or have reason to consider that a system does not conform correct it immediately, and inform others."
        }
       ]
      },
@@ -234,7 +234,7 @@
        {
         "id": "Art.49_smt",
         "name": "statement",
-        "prose": "Providers register high-risk systems in the EU database before placing them on the market."
+        "prose": "Providers register systems listed in Annex III in the EU database before placing them on the market or putting them into service, also those they judge not high-risk under Article 6(3); critical infrastructure systems are registered at national level."
        }
       ]
      },
@@ -246,7 +246,7 @@
        {
         "id": "Art.72_smt",
         "name": "statement",
-        "prose": "Providers run a post-market monitoring system proportionate to the risks."
+        "prose": "Providers run a post-market monitoring system proportionate to the nature of the AI technologies and the risks."
        }
       ]
      },
@@ -308,7 +308,7 @@
        {
         "id": "Art.50_smt",
         "name": "statement",
-        "prose": "People are told when they interact with an AI system, and synthetic content is marked as artificially generated."
+        "prose": "People are told when they interact with an AI system, unless that is obvious, and synthetic content is marked as artificially generated, except for assistive standard editing and other listed cases."
        }
       ]
      }
@@ -327,7 +327,7 @@
        {
         "id": "Art.53_smt",
         "name": "statement",
-        "prose": "Providers of general-purpose AI models keep technical documentation, inform downstream providers, respect copyright and publish a training-content summary."
+        "prose": "Providers of general-purpose AI models keep technical documentation and inform downstream providers (open-source models without systemic risk are exempt from these two), respect copyright and publish a training-content summary."
        }
       ]
      },

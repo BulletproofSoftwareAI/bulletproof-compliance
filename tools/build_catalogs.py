@@ -217,12 +217,15 @@ CATALOGS = {
             "general": ("General provisions and prohibited practices", {
                 "Art.4": "Providers and deployers take measures to support the AI literacy of their staff and others "
                          "who operate or use AI systems for them; no set level per person is required.",
-                "Art.5": "AI practices the Act prohibits are not placed on the market, put into service or used.",
+                "Art.5": "No one uses AI for the practices the Act prohibits; each point says whether it bans "
+                         "placing the system on the market, putting it into service or using it, and under which "
+                         "conditions.",
             }),
             "high-risk-requirements": ("Requirements for high-risk AI systems", {
                 "Art.9": "A risk management system runs throughout the life cycle of a high-risk AI system.",
                 "Art.10": "Training, validation and testing data meet data governance and quality criteria.",
-                "Art.11": "Technical documentation is drawn up before the system is placed on the market and kept current.",
+                "Art.11": "Technical documentation is drawn up before the system is placed on the market or put into"
+                          " service, and kept current.",
                 "Art.12": "The system technically allows automatic recording of events (logs) over its lifetime.",
                 "Art.13": "The system is transparent enough for deployers to interpret and use its output, with "
                           "instructions for use.",
@@ -234,11 +237,15 @@ CATALOGS = {
                 "Art.17": "Providers put a documented quality management system in place.",
                 "Art.18": "Providers keep the required documentation available to authorities for ten years.",
                 "Art.19": "Providers keep the logs their systems generate automatically, where under their control.",
-                "Art.20": "Providers take corrective action, and inform others, when a system does not conform.",
+                "Art.20": "Providers that consider or have reason to consider that a system does not conform correct"
+                          " it immediately, and inform others.",
                 "Art.43": "High-risk systems go through the applicable conformity assessment procedure.",
                 "Art.47": "Providers draw up an EU declaration of conformity for each high-risk system.",
-                "Art.49": "Providers register high-risk systems in the EU database before placing them on the market.",
-                "Art.72": "Providers run a post-market monitoring system proportionate to the risks.",
+                "Art.49": "Providers register systems listed in Annex III in the EU database before placing them on "
+                          "the market or putting them into service, also those they judge not high-risk under "
+                          "Article 6(3); critical infrastructure systems are registered at national level.",
+                "Art.72": "Providers run a post-market monitoring system proportionate to the nature of the AI "
+                          "technologies and the risks.",
                 "Art.73": "Providers report serious incidents to market surveillance authorities.",
             }),
             "deployer-obligations": ("Obligations of deployers of high-risk AI systems", {
@@ -247,12 +254,14 @@ CATALOGS = {
                 "Art.27": "Certain deployers assess the impact of high-risk systems on fundamental rights before use.",
             }),
             "transparency": ("Transparency obligations for certain AI systems", {
-                "Art.50": "People are told when they interact with an AI system, and synthetic content is marked "
-                          "as artificially generated.",
+                "Art.50": "People are told when they interact with an AI system, unless that is obvious, and "
+                          "synthetic content is marked as artificially generated, except for assistive standard "
+                          "editing and other listed cases.",
             }),
             "gpai": ("General-purpose AI models", {
-                "Art.53": "Providers of general-purpose AI models keep technical documentation, inform downstream "
-                          "providers, respect copyright and publish a training-content summary.",
+                "Art.53": "Providers of general-purpose AI models keep technical documentation and inform downstream"
+                          " providers (open-source models without systemic risk are exempt from these two), respect "
+                          "copyright and publish a training-content summary.",
                 "Art.55": "Providers of general-purpose AI models with systemic risk evaluate and mitigate that risk, "
                           "report serious incidents and ensure cybersecurity.",
             }),
@@ -368,9 +377,10 @@ def catalog(key: str, spec: dict) -> dict:
                          for rid, text in reqs.items()],
         })
     return {"catalog": {
-        "uuid": _uuid("catalog", key),
+        "uuid": _uuid("catalog", key + ("/" + spec["modified"] if "modified" in spec else "")),
         "metadata": {
-            "title": spec["title"], "last-modified": spec.get("modified", MODIFIED), "version": spec["version"], "oscal-version": "1.2.3",
+            "title": spec["title"], "last-modified": spec.get("modified", MODIFIED), "version": spec["version"],
+            "oscal-version": "1.2.3",
             "props": [{"name": "keywords", "value": key}],
             "remarks": f"Source: {spec['source']}.\n\n{spec['rights']}",
         },

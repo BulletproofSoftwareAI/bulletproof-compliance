@@ -219,9 +219,15 @@ def test_the_eu_ai_act_report_uses_the_amended_text_and_its_dates(ledger):
     md = conformance.render_markdown(model_of(ledger, "eu-ai-act-2024"))
     version = catalog("eu-ai-act-2024")["metadata"]["version"]
     assert "2026/1744" in version and version in md
-    for date in ("2 February 2025", "2 August 2025", "2 August 2026", "2 December 2026", "2 December 2027",
-                 "2 August 2028"):
-        assert date in md
+    for said in ("Articles 4 and 5 since 2 February 2025", "4 in its present wording since 27 July 2026",
+                 "(ba) and (bb), with paragraphs 1a and 1b, since 2 December 2026",
+                 "Articles 53 and 55 since 2 August 2025",
+                 "Articles 9 to 20 and 26 from 2 December 2027 for high-risk systems under Article 6(2) and Annex III",
+                 "from 2 August 2028 for those under Article 6(1) and Annex I, Section A",
+                 "Article 27 from 2 December 2027", "Articles 43, 47, 49, 50, 72 and 73 since 2 August 2026",
+                 "for public authorities must comply by 2 August 2030", "before 2 August 2027 have until 31 December 2030",
+                 "before 2 August 2025 have until 2 August 2027", "Article 50(2) was 2 December 2026"):
+        assert said in md, said
     text = requirements("eu-ai-act-2024")["Art.4"].text
     assert text in md and "support" in text and "sufficient" not in text
 
