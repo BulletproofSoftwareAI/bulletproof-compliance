@@ -228,11 +228,16 @@ def test_the_eu_ai_act_report_uses_the_amended_text_and_its_dates(ledger):
                  "Article 50 since 2 August 2026, high-risk or not",
                  "Articles 43, 47, 49, 72 and 73 since 2 August 2026",
                  "exceptions that this report does not work out: Article 111 for systems and models",
-                 "Article 2(2), under which none of the articles listed here applies to high-risk systems under Article "
+                 "Article 2(2), under which none of the 24 articles in this report applies to high-risk systems under Article "
                  "6(1) related to products under Annex I, Section B",
-                 "Article 2(13), under which the Commission may limit Articles 9 to 15 and 17 to 25",
-                 "Article 5(2), which asks for the assessment of Article 27 and the registration of Article 49 for "
-                 "real-time remote biometric identification since 2 February 2025",
+                 "Article 2(13), under which delegated acts, due by 2 August 2027, may limit specific requirements or obligations "
+                 "of Articles 9 to 15 and 17 to 25 for other systems under Article 6(1), where and as far as the product law "
+                 "in Annex I, Section A gives at least equivalent protection and the overall level of protection is not "
+                 "reduced",
+                 "Article 5, which since 2 February 2025 prohibits the use of real-time remote biometric identification in "
+                 "publicly accessible spaces for law enforcement, with narrow exceptions; among other conditions, an exception "
+                 "already requires the assessment of Article 27 and the registration of Article 49 (in duly justified urgent "
+                 "cases the registration, but not the assessment, may follow without undue delay)",
                  "but the rules that class a system as high-risk apply only from the two later dates",
                  "that were already on the market or in service"):
         assert said in md, said
@@ -245,7 +250,7 @@ def test_the_eu_ai_act_report_uses_the_amended_text_and_its_dates(ledger):
         assert said in reqs[art].text, art
     text = requirements("eu-ai-act-2024")["Art.4"].text
     assert text in md and "support" in text and "sufficient" not in text
-    # OSCAL: a changed document gets a new uuid; reports issued before cite this one, with the old text
+    # OSCAL: a changed document gets a new uuid; this is the one of the catalog up to v0.2.0
     assert catalog("eu-ai-act-2024")["uuid"] != "e18f1cd2-791d-56c1-b426-250d9aff892a"
 
 
