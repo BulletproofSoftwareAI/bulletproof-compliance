@@ -278,7 +278,16 @@ happened as recorded.
 
 `--check RECORD.json` cites a recorded run of a check or a guard hook (conductor-kernel's
 `scripts/record-run.py`, format `bulletproof.recorded-run.v1`) with its output, so a refusal is part of
-the signed evidence.
+the signed evidence. `--check-record` cites the record alone: its output, which can hold anything the
+command printed, stays with the project and the dossier gives its SHA-256.
+
+`--design RECORD.json` cites design rules and their tests' recorded red and green runs (format
+`bulletproof.design-run.v1`). A rule names its requirement and its test, so a green rule links requirement,
+test and run without JUnit.
+
+`--unsigned` instead of `--key` makes a dossier nobody signed, marked UNSIGNED in its first line.
+`bpc dossier verify DOSSIER --unsigned` then checks only that the document follows from the evidence in the
+folder; it never prints VERIFIED, and `--anchor` refuses such a folder.
 
 ```bash
 bpc dossier keygen dossier-key.pem                     # prints the public key to give readers
@@ -295,8 +304,10 @@ authors. A logged-in semgrep run writes each matched source line into its output
 before you share the folder.
 
 A requirement links to every test whose name carries its id in underscore form (`FR-2` in
-`test_FR_2_rejects_bad_urls`, not in `test_FR_2_1_...`) and to every test in the Python files
-the tracker lists for it. It is proven only when a linked test passed, none failed, and each
+`test_FR_2_rejects_bad_urls`, not in `test_FR_2_1_...`) or as a JavaScript test title writes it
+(`FR-2: rejects bad urls`), and to every test in the Python, JavaScript or TypeScript files the tracker
+lists for it (JavaScript files are matched when the runner writes the file's path as the JUnit `classname`,
+as vitest does). It is proven only when a linked test passed, none failed, and each
 listed file had a test that ran; a listed file the runs do not show is named in the dossier.
 Scan output from gitleaks, semgrep, trivy and SARIF tools is counted; other files are kept and
 hashed but not counted.

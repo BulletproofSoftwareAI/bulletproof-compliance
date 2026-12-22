@@ -7,6 +7,14 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 
 ### Added
 
+- **Proof dossier: more sources, and unsigned dossiers.** `bpc dossier build` takes design rules with their
+  recorded red and green runs (`--design`, format `bulletproof.design-run.v1`), and a check record without
+  its output (`--check-record`). JavaScript and TypeScript tests are matched to requirements by title
+  (`FR-2: rejects bad urls`) and by file path; before, no JavaScript test ever matched. `--unsigned` makes a
+  dossier marked UNSIGNED in its first line, and `verify --unsigned` checks it against its own evidence
+  without ever printing VERIFIED. A dossier can be built from recorded checks or a green design run without
+  JUnit. New dossiers record how tests were matched (`matcher: 2`), so older ones verify unchanged.
+
 - **Recorded checks in the proof dossier** (`bpc dossier build --check RECORD.json`, repeatable). A
   record is one run of a declared check command or of a guard hook, in conductor-kernel's
   `bulletproof.recorded-run.v1` format (program plan row W4-9): the command, its exit code, the SHA-256

@@ -1,9 +1,10 @@
 """`bpc dossier`: one signed proof dossier per build, and the offline verifier that checks it.
 
     bpc dossier keygen KEYFILE
-    bpc dossier build --path DIR --key KEYFILE --out DOSSIER --run JUNIT.xml [--run ...]
-                      [--check RECORD.json ...] [--scan FILE ...] [--attach FILE ...] [--commit SHA] [--build ID]
-    bpc dossier verify DOSSIER --anchor PUBLIC_KEY [--require-complete] [--json]
+    bpc dossier build --path DIR (--key KEYFILE | --unsigned) --out DOSSIER [--run JUNIT.xml ...]
+                      [--design DESIGN-RUN.json ...] [--check RECORD.json ...] [--check-record RECORD.json ...]
+                      [--scan FILE ...] [--attach FILE ...] [--commit SHA] [--build ID]
+    bpc dossier verify DOSSIER (--anchor PUBLIC_KEY | --unsigned) [--require-complete] [--json]
 
 A dossier is a folder that joins, for one conductor build, every requirement in
 `BRD-tracker.json` to the tests that check it, the recorded test run (JUnit XML)
@@ -17,6 +18,7 @@ a reader who is not an engineer (`dossier.md`), with the same content as data
     dossier.sig.json                 DSSE envelope, Ed25519, over the manifest of every other file
     evidence/build/conductor-state.json, evidence/build/BRD-tracker.json
     evidence/runs/NN-<name>          recorded test runs (JUnit XML)
+    evidence/design/NN-<name>        design rules and their tests' red and green runs (bulletproof.design-run.v1)
     evidence/checks/NN-<name>        recorded check runs (bulletproof.recorded-run.v1) and their output
     evidence/scans/NN-<name>         scan output (gitleaks, semgrep, trivy, SARIF; others kept, not counted)
     evidence/attachments/NN-<name>   anything else the build wants cited (threat model, reports)
@@ -95,6 +97,12 @@ STATE_COPY = "evidence/build/conductor-state.json"
 BRD_COPY = "evidence/build/BRD-tracker.json"
 RUNS_DIR, SCANS_DIR, ATTACH_DIR = "evidence/runs", "evidence/scans", "evidence/attachments"
 CHECKS_DIR = "evidence/checks"
+DESIGN_DIR = "evidence/design"
+DESIGN_FORMAT = "bulletproof.design-run.v1"
+# What a rule's recorded result counts as; None: its test did not run to an end, so it is evidence not seen.
+_RULE_OUTCOME = {"passed": "passed", "failed": "failed", "timeout": "error", "skipped": None, "missing": None,
+                 "not_started": None}
+MATCHER = 2  # how tests are matched to requirements; a dossier without the field was made with 1
 RUN_RECORD_FORMAT = "bulletproof.recorded-run.v1"
 _OUTPUT_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 _CHECK_NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")  # the recorder's rule for a check name
@@ -345,21 +353,34 @@ def scan_problems(raw: bytes, name: str) -> tuple[str | None, str | None]:
 
 # ---------- the matrix ----------
 
-def _token_re(req_id: str) -> re.Pattern[str] | None:
+def _token_re(req_id: str, matcher: int = MATCHER) -> re.Pattern[str] | None:
     """The pattern a test name must contain to name this requirement, or None when the id is too plain to
-    name anything (it needs a letter and a digit: `FR-1`, not `test` or `1`)."""
+    name anything (it needs a letter and a digit: `FR-1`, not `test` or `1`). Matcher 2 also reads the id as a
+    JavaScript test title writes it (`links > FR-1: rejects`)."""
     token = re.sub(r"[^A-Za-z0-9]", "_", req_id)
     if not (re.search(r"[A-Za-z]", token) and re.search(r"[0-9]", token)):
         return None
-    return re.compile(rf"(?:^|_){re.escape(token)}(?=_|\[|$)")
+    if matcher == 1:
+        return re.compile(rf"(?:^|_){re.escape(token)}(?=_|\[|$)")
+    return re.compile(rf"(?<![A-Za-z0-9]){token.replace('_', '[-_.]')}(?![A-Za-z0-9])")
 
 
-def _module(test_file: str) -> str | None:
-    """The JUnit classname prefix a listed Python test file's tests carry, or None when it has none."""
-    if not isinstance(test_file, str) or not test_file.endswith(".py"):
+def _title(test: str, matcher: int) -> str:
+    """The part of a test's name that can name a requirement: not a pytest parameter's value."""
+    return re.sub(r"^(test\w*)\[.*", r"\1", test, flags=re.DOTALL) if matcher > 1 else test
+
+
+def _module(test_file: str, matcher: int = MATCHER) -> str | None:
+    """The JUnit classname a listed test file's tests carry: the dotted module for Python, the file's own path
+    for JavaScript and TypeScript (as vitest writes it). None when it has none."""
+    if not isinstance(test_file, str):
         return None
     while test_file.startswith("./"):
         test_file = test_file[2:]
+    if matcher > 1 and re.search(r"\.[cm]?[jt]sx?$", test_file):
+        return test_file
+    if not test_file.endswith(".py"):
+        return None
     return test_file[:-3].strip("/").replace("/", ".") or None
 
 
@@ -368,29 +389,44 @@ def _in_module(cls: str, module: str) -> bool:
 
 
 def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]],
-                     tracker_ids: tuple[str, ...] = ()) -> dict[str, Any]:
+                     tracker_ids: tuple[str, ...] = (), matcher: int = MATCHER,
+                     designs: list[tuple[str, dict[str, Any]]] = ()) -> dict[str, Any]:
     rid = _text(req.get("id"), 80) or ""
-    pattern = _token_re(rid)
+    pattern = _token_re(rid, matcher)
     # A test named after a longer tracker id that extends this one (`test_FR_1_2_login` when FR-1.2 is in the
     # tracker) belongs to that requirement only. Without such an id, `test_FR_3_2fa_required` is FR-3's.
     token = re.sub(r"[^A-Za-z0-9]", "_", rid)
-    longer = [p for p in (_token_re(t) for t in tracker_ids
+    longer = [p for p in (_token_re(t, matcher) for t in tracker_ids
                           if re.sub(r"[^A-Za-z0-9]", "_", t).startswith(token + "_")) if p is not None]
     files = req.get("test_files") if isinstance(req.get("test_files"), list) else []
     listed = sorted({f for f in files if isinstance(f, str) and f})
-    modules = {m for m in (_module(f) for f in listed) if m}
+    modules = {m for m in (_module(f, matcher) for f in listed) if m}
     # A listed file none of whose tests ran in any recorded run (not found, not Python, or all skipped) is
     # evidence the dossier cannot see; the requirement is then never proven, whatever else passed.
-    unseen = [_text(f, 200) for f in listed
-              if not (m := _module(f)) or not any(_in_module(tid.split("::", 1)[0], m) and outcome != "skipped"
+    # A design rule for this requirement: its test's green run is a link, and its file counts as seen.
+    rule_links, rule_files, rule_unseen = [], set(), []
+    for path, run in designs:
+        for rule in run["rules"] if run["run"] == "green" else ():
+            if rid not in rule["requirements"]:
+                continue
+            tid = f"{rule['file']}::{rule['test']}"
+            if rule["outcome"] is None:
+                rule_unseen.append(tid)
+            else:
+                rule_links.append({"run": path, "test": tid, "outcome": rule["outcome"], "basis": "rule"})
+                rule_files.add(rule["file"])
+    unseen = [_text(f, 200) for f in listed if f.removeprefix("./") not in rule_files
+              if not (m := _module(f, matcher)) or not any(_in_module(tid.split("::", 1)[0], m) and outcome != "skipped"
                                                    for _, tests in runs for tid, outcome in tests.items())]
-    links = []
+    unseen += sorted(set(rule_unseen))
+    links = rule_links
     # Both sets count: a test that names the requirement, and every test in a file the tracker lists for it.
     # A failure in either makes the requirement failing; a passing named test cannot hide a failing listed one.
     for path, tests in runs:
         for tid, outcome in tests.items():
             cls, test = tid.split("::", 1)
-            if pattern is not None and pattern.search(test) and not any(p.search(test) for p in longer):
+            title = _title(test, matcher)
+            if pattern is not None and pattern.search(title) and not any(p.search(title) for p in longer):
                 links.append({"run": path, "test": tid, "outcome": outcome, "basis": "named"})
             elif any(_in_module(cls, m) for m in modules):
                 links.append({"run": path, "test": tid, "outcome": outcome, "basis": "test_file"})
@@ -407,6 +443,33 @@ def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]]
         "unseen_test_files": unseen,
         "verdict": verdict,
     }
+
+
+def parse_design(raw: bytes, path: str) -> dict[str, Any]:
+    """One recorded run of the design rules' tests (conductor-kernel `record-run.py design --red | --green`)."""
+    rec = _json_or_none(raw)
+    if not isinstance(rec, dict) or rec.get("format") != DESIGN_FORMAT or rec.get("run") not in ("red", "green") \
+            or not isinstance(rec.get("rules"), dict) or not isinstance(rec.get("code_changed_during_run"), bool):
+        raise DossierError(f"{path}: not a {DESIGN_FORMAT} record")
+    rules = []
+    for rid, r in sorted(rec["rules"].items()):
+        if not (isinstance(r, dict) and all(isinstance(r.get(k), str) and r[k] for k in ("kind", "rule", "file", "test"))
+                and isinstance(r.get("requirements"), list) and all(isinstance(q, str) for q in r["requirements"])
+                and isinstance(r.get("result"), str) and r["result"] in _RULE_OUTCOME
+                and r.get("test_changed_after_red", False) in (True, False)
+                and isinstance(r.get("test_changed_after_red", False), bool)):
+            raise DossierError(f"{path}: rule {_text(rid, 80)} is not a recorded rule")
+        code = r.get("code") if isinstance(r.get("code"), dict) else {}
+        rules.append({
+            "id": _text(rid, 80), "kind": _text(r["kind"], 40), "rule": _text(r["rule"], 300),
+            "requirements": [_text(q, 80) for q in r["requirements"]],
+            "file": _text(r["file"].removeprefix("./"), 200), "test": _text(r["test"], 300), "result": r["result"],
+            # a run that changed the code it ran on proves nothing about that code
+            "outcome": None if rec["code_changed_during_run"] and r["result"] == "passed" else _RULE_OUTCOME[r["result"]],
+            "already_met": r.get("already_met") is True, "test_changed_after_red": r.get("test_changed_after_red") is True,
+            "output_sha256": _text(r.get("output_sha256"), 64), "commit": _text(code.get("commit"), 64),
+            "fingerprint": _text(code.get("fingerprint"), 80)})
+    return {"run": rec["run"], "code_changed_during_run": rec["code_changed_during_run"], "rules": rules}
 
 
 def _signoff(state: dict[str, Any]) -> dict[str, Any]:
@@ -445,8 +508,9 @@ def _hook_decision_of(output_raw: bytes, exit_code: Any) -> str | None:
     return "block" if data.get("decision") == "block" else None
 
 
-def check_entry(path: str, raw: bytes, output_path: str, output_raw: bytes) -> dict[str, Any]:
-    """The dossier's row for one recorded check run. Raises DossierError when the record cannot be cited."""
+def check_entry(path: str, raw: bytes, output_path: str | None, output_raw: bytes | None) -> dict[str, Any]:
+    """The dossier's row for one recorded check run, with its output or (None) the record alone. Raises
+    DossierError when the record cannot be cited."""
     rec = _json_or_none(raw)
     if not isinstance(rec, dict) or rec.get("format") != RUN_RECORD_FORMAT:
         raise DossierError(f"{path}: not a {RUN_RECORD_FORMAT} record")
@@ -457,7 +521,7 @@ def check_entry(path: str, raw: bytes, output_path: str, output_raw: bytes) -> d
         raise DossierError(f"{path}: the record's kind is not command or hook")
     m = re.match(rf"^{re.escape(CHECKS_DIR)}/\d{{2,}}-", path)
     if not (m and isinstance(out_name, str) and _OUTPUT_NAME_RE.fullmatch(out_name)
-            and output_path == m.group(0) + _safe_name(out_name)):
+            and output_path in (None, m.group(0) + _safe_name(out_name))):
         raise DossierError(f"{path}: its output is not the file the record names (output_file)")
     argv, exit_code, timed_out = rec.get("argv"), rec.get("exit_code"), rec.get("timed_out")
     if not (isinstance(argv, list) and argv and all(isinstance(a, str) for a in argv)):
@@ -466,11 +530,16 @@ def check_entry(path: str, raw: bytes, output_path: str, output_raw: bytes) -> d
             not isinstance(timed_out, bool) or not isinstance(rec.get("code_changed_during_run"), bool):
         raise DossierError(f"{path}: the record's exit_code or timed_out is not a recorded value")
     size = rec.get("output_bytes")
-    if rec.get("output_sha256") != _sha(output_raw) or not isinstance(size, int) or isinstance(size, bool) \
+    if output_raw is None:
+        if kind == "hook":
+            raise DossierError(f"{path}: a hook record needs its output, which shows what the hook decided")
+        if not (isinstance(rec.get("output_sha256"), str) and _SHA256_RE.fullmatch(rec["output_sha256"])):
+            raise DossierError(f"{path}: the record gives no SHA-256 of its output")
+    elif rec.get("output_sha256") != _sha(output_raw) or not isinstance(size, int) or isinstance(size, bool) \
             or size != len(output_raw):
         raise DossierError(f"{path}: its output {output_path} does not have the SHA-256 and size the record gives")
     decision = rec.get("hook_decision")
-    truncated = output_raw.endswith(b"[record-run: output truncated at 64 MiB]\n")
+    truncated = output_raw is not None and output_raw.endswith(b"[record-run: output truncated at 64 MiB]\n")
     if kind == "hook":
         if "hook_decision" not in rec or decision not in (None, "deny", "block"):
             raise DossierError(f"{path}: a hook record without a hook_decision of null, deny or block")
@@ -487,7 +556,7 @@ def check_entry(path: str, raw: bytes, output_path: str, output_raw: bytes) -> d
         "path": path,
         "sha256": _sha(raw),
         "output_path": output_path,
-        "output_sha256": _sha(output_raw),
+        "output_sha256": rec["output_sha256"],
         "check": name,
         "kind": kind,
         "declared": rec.get("declared") is True,
@@ -504,8 +573,9 @@ def check_entry(path: str, raw: bytes, output_path: str, output_raw: bytes) -> d
 
 def assemble(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: list[tuple[str, bytes]],
              scans: list[tuple[str, bytes]], attachments: list[tuple[str, bytes]], created_at: str,
-             commit: str | None, public_key: bytes,
-             checks: list[tuple[str, bytes, str, bytes]] = ()) -> dict[str, Any]:
+             commit: str | None, public_key: bytes | None,
+             checks: list[tuple[str, bytes, str | None, bytes | None]] = (),
+             designs: list[tuple[str, bytes]] = (), matcher: int = MATCHER) -> dict[str, Any]:
     """The dossier model, a pure function of the evidence. The generator and the verifier both call it."""
     if not isinstance(state, dict):
         raise DossierError(f"{STATE_FILE} is not a JSON object")
@@ -518,8 +588,9 @@ def assemble(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: li
         notes.append(f"{BRD_FILE}: {len(skipped)} entries have no id and are not in the matrix")
     parsed = [(path, parse_junit(raw, path)) for path, raw in runs]
     tests_by_run = [(path, p["tests"]) for path, p in parsed]
+    design_runs = [(path, parse_design(raw, path)) for path, raw in designs]
     tracker_ids = tuple(_text(r["id"], 80) or "" for n, r in enumerate(reqs) if n not in skipped)
-    rows = [_requirement_row(r, tests_by_run, tracker_ids) for n, r in enumerate(reqs) if n not in skipped]
+    rows = [_requirement_row(r, tests_by_run, tracker_ids, matcher, design_runs) for n, r in enumerate(reqs) if n not in skipped]
     if not rows:
         raise DossierError(f"{BRD_FILE} lists no requirements")
     run_records = []
@@ -558,9 +629,13 @@ def assemble(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: li
         "attachments": [{"path": path, "sha256": _sha(raw)} for path, raw in attachments],
         "evidence": {"conductor_state": {"path": STATE_COPY, "sha256": _sha(state_raw)},
                      "brd_tracker": {"path": BRD_COPY, "sha256": _sha(brd_raw)}},
-        "signer": {"kid": kid_for(public_key), "public_key": b64url(public_key)},
+        "signer": None if public_key is None else {"kid": kid_for(public_key), "public_key": b64url(public_key)},
         "notes": notes,
     }
+    if matcher != 1:  # absent from a dossier made before the field existed
+        model["matcher"] = matcher
+    if designs:
+        model["design"] = [{"path": path, "sha256": _sha(raw), **run} for (path, raw), (_, run) in zip(designs, design_runs)]
     if checks:  # only when given: a dossier made before recorded checks existed has no such field
         model["checks"] = [check_entry(p, raw, op, oraw) for p, raw, op, oraw in checks]
     return model
@@ -600,9 +675,33 @@ def _checks_result(model: dict[str, Any]) -> list[str]:
             f"{' (' + names + ')' if refused else ''}.**", ""]
 
 
+def _design_table(model: dict[str, Any]) -> list[str]:
+    runs = model.get("design") or []
+    if not runs:
+        return []
+    out = ["", "## Design rules", "", "Rules set before the code was written, each with one test. The red run shows the "
+           "test failing before the code existed; the green run is the test on the finished code.", "",
+           "| Rule | Kind | What it demands | Requirements | Test | Run | Result | Record |", "|---|---|---|---|---|---|---|---|"]
+    for run in runs:
+        for r in run["rules"]:
+            result = _cell(r["result"].replace("_", " "))
+            if run["run"] == "red":
+                result = "already met before the code" if r["already_met"] else \
+                    f"{result}, as it must" if r["result"] == "failed" else result
+            elif run["code_changed_during_run"]:
+                result += ", not counted: the run changed the code"
+            if r["test_changed_after_red"]:
+                result += "; the test changed after its first run, so a person must look at it"
+            out.append(f"| {_cell(r['id'])} | {_cell(r['kind'])} | {_cell(r['rule'])} | "
+                       f"{_cell(', '.join(r['requirements']) or '-')} | `{_code(r['file'])}::{_code(r['test'])}` | "
+                       f"{run['run']} | {result} | `{_code(run['path'])}` |")
+    return out
+
+
 def render_markdown(model: dict[str, Any]) -> str:
     b, s = model["build"], model["summary"]
-    out = [f"# Proof dossier: {_cell(b['project'] or 'unnamed project')}", ""]
+    signed = model["signer"] is not None
+    out = [f"# {'Proof dossier' if signed else 'UNSIGNED proof dossier'}: {_cell(b['project'] or 'unnamed project')}", ""]
     facts = [f"Build `{_code(b['id'])}`", f"started {_cell(b['initiated_at'] or 'unknown')}",
              f"tier {_cell(b['tier'] or 'unknown')}", f"commit `{_code(b['commit'] or 'not given')}`",
              f"dossier made {_cell(model['created_at'])}"]
@@ -611,19 +710,24 @@ def render_markdown(model: dict[str, Any]) -> str:
         "## What this document is", "",
         "This dossier joins, for one build, every requirement the build was asked to meet to the tests that check "
         "it, the recorded test run those tests passed or failed in, the security scans, and the sign-offs. Every "
-        "file it cites is inside this folder, and the whole folder is signed. If one line of any file changes, the "
-        "check below fails.", "",
+        + ("file it cites is inside this folder, and the whole folder is signed. If one line of any file changes, "
+           "the check below fails." if signed else
+           "file it cites is inside this folder. NOBODY SIGNED IT: it does not show who made it, and anyone could "
+           "have changed it."), "",
         f"**Result: {s['proven']} of {s['requirements']} requirements are proven by a passing test in a recorded "
         f"run. {s['failing']} have a failing test. {s['no_passing_run']} have no passing test.**", "",
         *_checks_result(model),
         "## How to check it", "",
+        *(["Install `bpc` from bulletproof-compliance and run:", "",
+           "    bpc dossier verify <this folder> --unsigned", "",
+           "It checks only that the document follows from the evidence in the folder."] if not signed else [
         "Get the signer's public key from someone you trust, not from this folder. Install `bpc` from "
         "bulletproof-compliance and run:", "",
         "    bpc dossier verify <this folder> --anchor <public key>", "",
         f"It prints VERIFIED or FAILED and needs no network. This dossier was signed by key "
         f"`{_code(model['signer']['kid'])}`. A signature shows who made the dossier and that nothing changed since; "
         "it does not show that the recorded run happened as recorded. The run's own file is in `evidence/runs/` "
-        "to compare with your CI's copy.", "",
+        "to compare with your CI's copy."]), "",
         "## The matrix", "",
         "One row per requirement: the tests that check it and what the recorded run says about them. The scans "
         "and the sign-off cover the whole build; they follow the matrix.", "",
@@ -642,13 +746,15 @@ def render_markdown(model: dict[str, Any]) -> str:
         c = run["counts"]
         out.append(f"| `{_code(run['path'])}` | {_cell(run['timestamp'] or 'not recorded')} | {c['passed']} | "
                    f"{c['failed']} | {c['error']} | {c['skipped']} | `{run['sha256']}` |")
+    out += _design_table(model)
     if model.get("checks"):
         out += ["", "## Recorded checks", "",
                 "Each row is one recorded run: of a check the project declared (kind \"declared command\"), of "
                 "another command (\"command\"), or of a guard hook given the change it was asked to allow "
                 "(\"hook\"). Refused means it did not pass: it exited non-zero, timed out, changed the code while "
                 "it ran, or the guard denied or blocked the change. The record and its own output are in "
-                "`evidence/checks/`.", "",
+                "`evidence/checks/`." + (" An output marked \"not copied\" stayed with the project; the record gives "
+                                         "its hash." if any(c["output_path"] is None for c in model["checks"]) else ""), "",
                 "| Check | Command | Kind | Exit code | Verdict | Record | Output SHA-256 |",
                 "|---|---|---|---|---|---|---|"]
         for c in model["checks"]:
@@ -658,7 +764,8 @@ def render_markdown(model: dict[str, Any]) -> str:
             if c["hook_decision"]:
                 exit_text = f"{exit_text}, hook decision {_cell(c['hook_decision'])}"
             out.append(f"| {_cell(c['check'])} | `{_code(c['command'])}` | {_cell(kind_text)} | {exit_text} | "
-                       f"{c['verdict'].capitalize()} | `{_code(c['path'])}` | `{c['output_sha256']}` |")
+                       f"{c['verdict'].capitalize()} | `{_code(c['path'])}` | `{c['output_sha256']}`"
+                       f"{' (not copied)' if c['output_path'] is None else ''} |")
     out += ["", "## Scans", ""]
     if model["scans"]:
         out += ["| Scan file | Tool | Findings | SHA-256 |", "|---|---|---|---|"]
@@ -696,13 +803,14 @@ def render_markdown(model: dict[str, Any]) -> str:
         out += [f"### {_cell(r['id'])}: {VERDICT_LABEL[r['verdict']]}", ""]
         if r["unseen_test_files"]:
             out += [f"- The tracker lists `{_code(f)}` for it, but the recorded runs show no test from that file "
-                    "that ran (only Python test files are matched to runs), so this requirement is not counted "
-                    "as proven." for f in r["unseen_test_files"]]
+                    f"that ran (only Python {'and JavaScript ' if model.get('matcher') else ''}test files are matched "
+                    "to runs), so this requirement is not counted as proven." for f in r["unseen_test_files"]]
             out.append("")
         if not r["tests"]:
             out += ["No test in a recorded run checks this requirement.", ""]
             continue
-        basis = {"named": "names it", "test_file": "is in a file the tracker lists for it"}
+        basis = {"named": "names it", "test_file": "is in a file the tracker lists for it",
+                 "rule": "checks a design rule for it"}
         out += [f"- `{_code(t['test'])}`: {t['outcome']} (the test {basis[t['basis']]}), in `{_code(t['run'])}`"
                 for t in r["tests"]]
         out.append("")
@@ -774,20 +882,24 @@ def write_signature(root: Path | str, manifest: dict[str, Any], signer: Signer) 
 
 # ---------- build ----------
 
-def build_dossier(build_dir: Path | str, out: Path | str, signer: Signer, *, runs: list[Path | str],
+def build_dossier(build_dir: Path | str, out: Path | str, signer: Signer | None, *, runs: list[Path | str],
                   scans: list[Path | str] = (), attachments: list[Path | str] = (), created_at: str | None = None,
                   commit: str | None = None, build: str | None = None,
-                  checks: list[Path | str] = ()) -> dict[str, Any]:
-    """Write a signed dossier for the conductor build in build_dir to the new directory out. Returns the model."""
+                  checks: list[Path | str] = (), check_records: list[Path | str] = (),
+                  designs: list[Path | str] = ()) -> dict[str, Any]:
+    """Write a dossier for the conductor build in build_dir to the new directory out, signed unless signer is
+    None. Returns the model."""
     build_dir, out = Path(build_dir), Path(out)
     created_at = check_ts(created_at or utc_now(), "created_at")
     if commit is not None and not _COMMIT_RE.fullmatch(commit):
         raise DossierError(f"commit {commit!r} is not a lower-case hex git commit id (7 to 64 characters)")
-    if not runs:
-        raise DossierError("a dossier needs at least one recorded test run (--run JUNIT.xml)")
+    design_files = [(f"{DESIGN_DIR}/{n:02d}-{_safe_name(Path(p).name)}", _read_input(Path(p), "design run"))
+                    for n, p in enumerate(designs, 1)]
+    if not (runs or checks or check_records or any(parse_design(raw, p)["run"] == "green" for p, raw in design_files)):
+        raise DossierError("a dossier needs at least one recorded test run (--run JUNIT.xml, --design or --check)")
     if os.path.lexists(out):
         raise DossierError(f"{out} already exists; give a new directory for the dossier")
-    if len(runs) + len(scans) + len(attachments) + 2 * len(checks) + 4 > MAX_FILES:
+    if len(runs) + len(scans) + len(attachments) + 2 * len(checks) + len(check_records) + len(designs) + 4 > MAX_FILES:
         raise DossierError(f"a dossier holds at most {MAX_FILES} files")
     try:
         load_evidence(build_dir, build)  # the same checks and messages as `bpc report`
@@ -828,6 +940,9 @@ def build_dossier(build_dir: Path | str, out: Path | str, signer: Signer, *, run
         check_files.append((rel, raw, out_rel, output_raw))
         if sum(len(r) + len(o) for _, r, _, o in check_files) > MAX_TOTAL_BYTES:  # before reading any more
             raise DossierError(f"the evidence is over {MAX_TOTAL_BYTES // 1024 // 1024} MiB")
+    for n, p in enumerate(check_records, len(checks) + 1):
+        check_files.append((f"{CHECKS_DIR}/{n:02d}-{_safe_name(Path(p).name)}", _read_input(Path(p), "check record"),
+                            None, None))
     for path, raw in run_files:
         refusal = run_problem(raw, path)
         if refusal:
@@ -836,13 +951,13 @@ def build_dossier(build_dir: Path | str, out: Path | str, signer: Signer, *, run
         refusal, _ = scan_problems(raw, path)
         if refusal:
             raise DossierError(refusal)
-    total = len(state_raw) + len(brd_raw) + sum(len(r) for _, r in run_files + scan_files + attach_files) + \
-        sum(len(r) + len(o) for _, r, _, o in check_files)
+    total = len(state_raw) + len(brd_raw) + sum(len(r) for _, r in run_files + scan_files + attach_files + design_files) + \
+        sum(len(r) + len(o or b"") for _, r, _, o in check_files)
     if total > MAX_TOTAL_BYTES:
         raise DossierError(f"the evidence is over {MAX_TOTAL_BYTES // 1024 // 1024} MiB")
     model = assemble(state=state, brd=brd, state_raw=state_raw, brd_raw=brd_raw, runs=run_files, scans=scan_files,
-                     attachments=attach_files, created_at=created_at, commit=commit, public_key=signer.public_key,
-                     checks=check_files)
+                     attachments=attach_files, created_at=created_at, commit=commit,
+                     public_key=signer.public_key if signer else None, checks=check_files, designs=design_files)
     try:
         canonical_bytes(model)
     except CanonicalError as exc:
@@ -854,16 +969,17 @@ def build_dossier(build_dir: Path | str, out: Path | str, signer: Signer, *, run
     except FileExistsError:
         raise DossierError(f"{out} already exists; give a new directory for the dossier") from None
     try:
-        files = [(STATE_COPY, state_raw), (BRD_COPY, brd_raw), *run_files, *scan_files, *attach_files,
-                 *[(r, raw) for r, raw, _, _ in check_files], *[(o, oraw) for _, _, o, oraw in check_files],
+        files = [(STATE_COPY, state_raw), (BRD_COPY, brd_raw), *run_files, *scan_files, *attach_files, *design_files,
+                 *[(r, raw) for r, raw, _, _ in check_files], *[(o, oraw) for _, _, o, oraw in check_files if o],
                  (MODEL_FILE, model_json(model)), (DOC_FILE, render_markdown(model).encode("utf-8"))]
         for rel, raw in files:
             target = out / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(raw)
             target.chmod(0o644)
-        write_signature(out, manifest_of(out, created_at=created_at, build_id=model["build"]["id"]), signer)
-        (out / SIG_FILE).chmod(0o644)
+        if signer:
+            write_signature(out, manifest_of(out, created_at=created_at, build_id=model["build"]["id"]), signer)
+            (out / SIG_FILE).chmod(0o644)
         for dirpath, _, _ in os.walk(out):
             Path(dirpath).chmod(0o755)
     except BaseException:
@@ -930,7 +1046,7 @@ def _check_manifest(manifest: Any) -> str | None:
 def _cited_paths(model: dict[str, Any]) -> list[str]:
     ev = model.get("evidence") if isinstance(model.get("evidence"), dict) else {}
     out = [v.get("path") for v in ev.values() if isinstance(v, dict)]
-    for key in ("runs", "scans", "attachments", "checks"):
+    for key in ("runs", "scans", "attachments", "checks", "design"):
         items = model.get(key) if isinstance(model.get(key), list) else []
         out += [i.get("path") for i in items if isinstance(i, dict)]
     checks = model.get("checks") if isinstance(model.get("checks"), list) else []
@@ -959,8 +1075,9 @@ def _check_paths(model: dict[str, Any]) -> list[tuple[str, str]] | None:
     for n, i in enumerate(items, 1):
         p, op = (i.get("path"), i.get("output_path")) if isinstance(i, dict) else (None, None)
         prefix = f"{CHECKS_DIR}/{n:02d}-"
-        if not (isinstance(p, str) and isinstance(op, str) and p.startswith(prefix) and op.startswith(prefix)
-                and p != op and all(x[len(prefix):] and "/" not in x[len(prefix):] for x in (p, op))):
+        named = [p] if op is None else [p, op]
+        if not (p != op and all(isinstance(x, str) and x.startswith(prefix) and x[len(prefix):]
+                                and "/" not in x[len(prefix):] for x in named)):
             return None
         out.append((p, op))
     return out
@@ -989,12 +1106,32 @@ def _first_difference(claimed: dict[str, Any], expected: dict[str, Any]) -> list
     return diffs
 
 
-def verify_dossier(root: Path | str, *, anchor_public_key: bytes, require_complete: bool = False) -> Report:
-    """Check a dossier folder offline against a pinned Ed25519 public key. See the module docstring."""
+def _unsigned_manifest(root: Path) -> tuple[dict[str, Any] | None, str]:
+    """(what a signed manifest would say of the folder as it is now, "") for an unsigned dossier, or (None, why)."""
+    if os.path.lexists(root / SIG_FILE):
+        return None, f"it has a {SIG_FILE}: check it with the signer's public key (--anchor)"
+    try:
+        model = _json_or_none(_read_input(root / MODEL_FILE, "dossier file"))
+        build = model.get("build") if isinstance(model, dict) else None
+        if not isinstance(build, dict) or model.get("signer") is not None:
+            return None, f"{MODEL_FILE} is not the model of an unsigned dossier"
+        return manifest_of(root, created_at=model.get("created_at"), build_id=build.get("id")), ""
+    except DossierError as exc:
+        return None, str(exc)
+
+
+def verify_dossier(root: Path | str, *, anchor_public_key: bytes | None, require_complete: bool = False) -> Report:
+    """Check a dossier folder offline against a pinned Ed25519 public key. See the module docstring. With no key
+    (None) the folder must be an unsigned dossier, and only its consistency is checked."""
     root = Path(root)
     report = Report()
     if root.is_symlink() or not root.is_dir():
         return report.fail("not_a_dossier", f"{root} is not a directory")
+    if anchor_public_key is None:
+        manifest, why = _unsigned_manifest(root)
+        if manifest is None:
+            return report.fail("not_unsigned", why)
+        return _verify_content(root, manifest, canonical_bytes(manifest), None, require_complete, report)
     sig_path = root / SIG_FILE
     if not sig_path.is_file() or sig_path.is_symlink():
         return report.fail("no_signature", f"{SIG_FILE} is missing", SIG_FILE)
@@ -1014,8 +1151,12 @@ def verify_dossier(root: Path | str, *, anchor_public_key: bytes, require_comple
         return report.fail("bad_signature", f"the signed payload is {_text(payload_type, 80)}, not a proof dossier",
                            SIG_FILE)
 
+    return _verify_content(root, _json_or_none(payload), payload, anchor_public_key, require_complete, report)
+
+
+def _verify_content(root: Path, manifest: Any, payload: bytes, anchor_public_key: bytes | None,
+                    require_complete: bool, report: Report) -> Report:
     # 2. the manifest, strictly
-    manifest = _json_or_none(payload)
     problem = _check_manifest(manifest)
     if problem:
         return report.fail("bad_manifest", problem, SIG_FILE)
@@ -1076,7 +1217,8 @@ def verify_dossier(root: Path | str, *, anchor_public_key: bytes, require_comple
     scan_paths = _paths_under(model, "scans", SCANS_DIR)
     attach_paths = _paths_under(model, "attachments", ATTACH_DIR)
     check_paths = _check_paths(model)
-    if None in (run_paths, scan_paths, attach_paths, check_paths) or not all(p in contents for p in cited):
+    design_paths = _paths_under(model, "design", DESIGN_DIR) if "design" in model else []
+    if None in (run_paths, scan_paths, attach_paths, check_paths, design_paths) or not all(p in contents for p in cited):
         return report.fail("model_mismatch", "the model cites evidence that is not in the dossier", MODEL_FILE)
     uncited = sorted(set(contents) - set(cited) - {MODEL_FILE, DOC_FILE})
     if uncited:
@@ -1085,6 +1227,9 @@ def verify_dossier(root: Path | str, *, anchor_public_key: bytes, require_comple
     if STATE_COPY not in contents or BRD_COPY not in contents:
         return report.fail("model_mismatch", "the build's state and requirements are not both in the dossier",
                            MODEL_FILE)
+    matcher = model.get("matcher", 1)
+    if isinstance(matcher, bool) or matcher not in (1, MATCHER):
+        return report.fail("model_mismatch", "the model's matcher is not one this version of bpc knows", MODEL_FILE)
     commit = model["build"].get("commit")
     if commit is not None and not (isinstance(commit, str) and _COMMIT_RE.fullmatch(commit)):
         return report.fail("model_mismatch", "the model's commit is not a git commit id", MODEL_FILE)
@@ -1095,7 +1240,8 @@ def verify_dossier(root: Path | str, *, anchor_public_key: bytes, require_comple
             runs=[(p, contents[p]) for p in run_paths], scans=[(p, contents[p]) for p in scan_paths],
             attachments=[(p, contents[p]) for p in attach_paths],
             created_at=manifest["created_at"], commit=commit, public_key=anchor_public_key,
-            checks=[(p, contents[p], op, contents[op]) for p, op in check_paths])
+            checks=[(p, contents[p], op, contents[op] if op else None) for p, op in check_paths],
+            designs=[(p, contents[p]) for p in design_paths], matcher=matcher)
     except DossierError as exc:
         return report.fail("model_mismatch", f"the evidence cannot be read again: {exc}", MODEL_FILE)
     # Compared as bytes, not as parsed values: JSON equality would let true stand for 1 and a duplicate key
@@ -1157,13 +1303,14 @@ def cmd_keygen(args: argparse.Namespace) -> int:
 
 def cmd_build(args: argparse.Namespace) -> int:
     try:
-        signer = FileSigner.load(args.key)
+        signer = None if args.unsigned else FileSigner.load(args.key)
     except KeyringError as exc:
         print(f"bpc: cannot use the signing key: {exc}", file=sys.stderr)
         return 1
     try:
         model = build_dossier(args.path, args.out, signer, runs=args.run, scans=args.scan, attachments=args.attach,
-                              commit=args.commit, build=args.build, checks=args.check)
+                              commit=args.commit, build=args.build, checks=args.check, check_records=args.check_record,
+                              designs=args.design)
     except DossierError as exc:
         print(f"bpc: {exc}", file=sys.stderr)
         return 1
@@ -1171,13 +1318,13 @@ def cmd_build(args: argparse.Namespace) -> int:
     print(f"Wrote {args.out}: build {model['build']['id']}, {s['requirements']} requirements: {s['proven']} proven, "
           f"{s['failing']} failing, {s['no_passing_run']} with no passing run"
           + (f"; {len(model['checks'])} recorded checks, {sum(c['verdict'] == 'refused' for c in model['checks'])} "
-             f"refused" if model.get("checks") else "") + f"; signed by key {signer.kid}", file=sys.stderr)
+             f"refused" if model.get("checks") else "") + (f"; signed by key {signer.kid}" if signer else "; UNSIGNED"), file=sys.stderr)
     return 0
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
-    key = _anchor(args.anchor)
-    if key is None:
+    key = None if args.unsigned else _anchor(args.anchor)
+    if key is None and not args.unsigned:
         print("bpc: --anchor must be a base64url Ed25519 public key or a file holding one", file=sys.stderr)
         return 2
     report = verify_dossier(args.dossier, anchor_public_key=key, require_complete=args.require_complete)
@@ -1198,7 +1345,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
             detail += f"; {s['checks']} recorded checks, {s['checks_refused']} refused"
     else:
         detail = f"{len(report.errors)} errors"
-    print(f"{'VERIFIED' if report.ok else 'FAILED'}: {detail}")
+    good = "UNSIGNED, but consistent with its own evidence" if args.unsigned else "VERIFIED"
+    print(f"{good if report.ok else 'FAILED'}: {detail}")
     return 0 if report.ok else 1
 
 
@@ -1212,13 +1360,20 @@ def add_dossier_command(sub: argparse._SubParsersAction) -> None:
     b = dsub.add_parser("build", help="write a signed dossier for the conductor build in --path")
     b.add_argument("--path", default=".", help="project directory holding conductor-state.json (default: here)")
     b.add_argument("--build", help="build id to insist on (the conductor's audit session id)")
-    b.add_argument("--key", required=True, help="Ed25519 private key (PEM, readable by its owner only)")
+    how = b.add_mutually_exclusive_group(required=True)
+    how.add_argument("--key", help="Ed25519 private key (PEM, readable by its owner only)")
+    how.add_argument("--unsigned", action="store_true", help="make a dossier nobody signed, marked UNSIGNED")
     b.add_argument("--out", required=True, help="new directory to write the dossier to")
     b.add_argument("--run", action="append", default=[], metavar="JUNIT", help="recorded test run, JUnit XML "
-                   "(repeatable; at least one)")
+                   "(repeatable; at least one, or a green --design run, or a check)")
+    b.add_argument("--design", action="append", default=[], metavar="RECORD",
+                   help="design rules with their tests' red or green run, a bulletproof.design-run.v1 record from "
+                        "conductor-kernel's record-run.py (repeatable)")
     b.add_argument("--check", action="append", default=[], metavar="RECORD",
                    help="recorded check run, a bulletproof.recorded-run.v1 record from conductor-kernel's "
                         "scripts/record-run.py; its output file is read from beside it (repeatable)")
+    b.add_argument("--check-record", action="append", default=[], metavar="RECORD",
+                   help="like --check, but only the record: its output stays out of the dossier (repeatable)")
     b.add_argument("--scan", action="append", default=[], metavar="FILE", help="scan output (repeatable)")
     b.add_argument("--attach", action="append", default=[], metavar="FILE",
                    help="other evidence to cite, e.g. the threat model (repeatable)")
@@ -1226,7 +1381,10 @@ def add_dossier_command(sub: argparse._SubParsersAction) -> None:
     b.set_defaults(func=cmd_build)
     v = dsub.add_parser("verify", help="verify a dossier offline against a pinned public key")
     v.add_argument("dossier", help="dossier directory")
-    v.add_argument("--anchor", required=True, help="the signer's public key (base64url), or a file holding it")
+    trust = v.add_mutually_exclusive_group(required=True)
+    trust.add_argument("--anchor", help="the signer's public key (base64url), or a file holding it")
+    trust.add_argument("--unsigned", action="store_true",
+                       help="check an unsigned dossier against its own evidence only; shows nothing about who made it")
     v.add_argument("--require-complete", action="store_true", help="also fail unless every requirement is proven")
     v.add_argument("--json", action="store_true", help="machine-readable output")
     v.set_defaults(func=cmd_verify)
