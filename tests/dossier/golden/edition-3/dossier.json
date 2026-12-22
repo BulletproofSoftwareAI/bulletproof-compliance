@@ -117,7 +117,9 @@
     }
   },
   "format": "bpc.proof-dossier.v1",
-  "notes": [],
+  "notes": [
+    "evidence/runs/01-junit.xml: names no commit for 6 of its tests; that they ran on this build's commit is the signer's word"
+  ],
   "requirements": [
     {
       "description": "Shorten a URL.",
@@ -139,6 +141,7 @@
       ],
       "tracker_status": "complete",
       "unseen_test_files": [],
+      "unsettled_rule_tests": [],
       "verdict": "proven"
     },
     {
@@ -161,6 +164,7 @@
       ],
       "tracker_status": "complete",
       "unseen_test_files": [],
+      "unsettled_rule_tests": [],
       "verdict": "proven"
     },
     {
@@ -177,6 +181,7 @@
       ],
       "tracker_status": "complete",
       "unseen_test_files": [],
+      "unsettled_rule_tests": [],
       "verdict": "failing"
     },
     {
@@ -199,6 +204,7 @@
       ],
       "tracker_status": "implemented",
       "unseen_test_files": [],
+      "unsettled_rule_tests": [],
       "verdict": "no_passing_run"
     },
     {
@@ -215,6 +221,7 @@
       ],
       "tracker_status": "implemented",
       "unseen_test_files": [],
+      "unsettled_rule_tests": [],
       "verdict": "proven"
     }
   ],

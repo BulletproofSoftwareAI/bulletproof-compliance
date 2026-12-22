@@ -4,7 +4,7 @@ Build `build-0001` · started 2026-12-14T12:00:00Z · tier STANDARD · commit `7
 
 ## What this document is
 
-This dossier joins, for one build, every requirement the build was asked to meet to the tests that check it, the recorded test run those tests passed or failed in, the security scans, and the sign-offs. Every file it cites is inside this folder, and the whole folder is signed. If one line of any file changes, the check below fails.
+This dossier joins, for one build, every requirement the build was asked to meet to the tests that check it, the recorded test run those tests passed or failed in, the security scans, and the sign-offs. Every file it cites is inside this folder, and the whole folder is signed. If one line of any file changes, the check below fails. The one exception is an output that stayed with the project: its record here gives the output's hash.
 
 **Result: 3 of 5 requirements are proven by a passing test in a recorded run. 1 have a failing test. 1 are not proven.**
 
@@ -32,7 +32,7 @@ One row per requirement: the tests that check it and what the recorded run says 
 | NFR-1 | Fast enough. | implemented | 2 | 1 passed, 1 skipped | Not proven |
 | SC-1 | Scan for secrets. | implemented | 1 | 1 passed | Proven |
 
-Proven: every test for it passed on this build's commit, and every test file the tracker lists for it shows in the recorded runs. Failing: a test for it failed or errored. Not proven: otherwise.
+Proven: every test for it passed in a recorded run, and none of those runs names another commit than this build's, and every test file the tracker lists for it shows in the recorded runs. Failing: a test for it failed or errored. Not proven: otherwise.
 
 ## Recorded runs
 
@@ -109,3 +109,7 @@ Release candidate v1.0.0-rc.1: refused; missing: secret\_findings.
 ### SC-1: Proven
 
 - `tests/test_names.py::test_refuses_empty`: passed (the test checks a design rule for it), in `evidence/design/02-design-green.json`
+
+## Notes
+
+- evidence/runs/01-junit.xml: names no commit for 6 of its tests; that they ran on this build's commit is the signer's word

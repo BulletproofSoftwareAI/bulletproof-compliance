@@ -1,0 +1,1 @@
+{"project_name": "demo", "initiated_at": "2026-12-14T12:00:00Z", "tier": "STANDARD", "governance": {"audit_session_id": "build-0001"}, "verification_status": {"post_implementation": "pass", "pre_release": "pass", "post_qa": "advisory_pass_with_findings"}, "release_candidate": {"status": "refused", "candidate_tag": "v1.0.0-rc.1", "missing": ["secret_findings"]}}

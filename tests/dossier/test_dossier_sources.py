@@ -232,6 +232,47 @@ def test_a_demand_cannot_be_shown_crossed_out(world):
     assert "| \\~\\~Require a login\\~\\~ \\*now\\* \\_please\\_ |" in (make(world) / D.DOC_FILE).read_text()
 
 
+@pytest.mark.parametrize("ids,cases,verdicts", [
+    (("FR-2", "FR-2.1"), (("FR-2: ok", ""), ("FR-2, FR-2.1: both", "<failure/>")), ("failing", "failing")),
+    (("FR-2", "FR-2.1"), (("FR-2.1: ok", ""),), ("no_passing_run", "proven")),
+    (("FR-1", "API-FR-1"), (("API-FR-1: ok", ""),), ("no_passing_run", "proven")),
+    (("FR-1", "API-FR-1"), (("test_API_FR_1_ok", ""),), ("no_passing_run", "proven")),
+    (("FR-1", "API-FR-1"), (("test_FR_1_and_API_FR_1", ""),), ("proven", "proven")),
+])
+def test_an_id_inside_another_id_of_the_tracker_names_only_that_one(world, ids, cases, verdicts):
+    tracker(world, *({"id": i} for i in ids))
+    out = make(world, runs=[junit(world, *(("t", n, body) for n, body in cases))])
+    assert tuple(rows(out)[i]["verdict"] for i in ids) == verdicts
+
+
+def test_a_test_inside_a_test_counts(world):
+    tracker(world, {"id": "FR-2"})
+    inner = "<testcase classname='t' name='test_FR_2_in'><failure/></testcase>"
+    assert rows(make(world, runs=[suites(world, (None, "test_FR_2_out", inner))]))["FR-2"]["verdict"] == "failing"
+
+
+def test_a_run_that_names_no_commit_rests_on_the_signer_s_word_and_says_so(world):
+    words = "names no commit for 1 of its tests"
+    assert words in (make(world, runs=[suites(world, (None, "test_a", ""))]) / D.DOC_FILE).read_text()
+    assert words not in (make(world, "two", runs=[suites(world, (COMMIT, "test_a", ""))]) / D.DOC_FILE).read_text()
+
+
+def test_a_green_rule_that_did_not_pass_is_never_overlooked(world):
+    tracker(world, {"id": "FR-1"})
+    both = {"SEC-1": rule(), "SEC-2": rule(test="test_b", requirements=["FR-01"], result="failed")}
+    out = make(world, runs=[], designs=[design(world["inputs"], **both)])
+    assert "SEC-2 names FR-01, which is not in the tracker" in (out / D.DOC_FILE).read_text()
+    assert codes(verify(out, world["signer"], require_complete=True)) == {"incomplete"}
+
+
+def test_a_rule_without_a_passing_run_is_named_as_a_rule(world):
+    tracker(world, {"id": "FR-1"})
+    out = make(world, runs=[], designs=[design(world["inputs"], **{"SEC-1": rule(result="skipped")})])
+    doc = (out / D.DOC_FILE).read_text()
+    assert "`tests/test_links.py::test_refuses_empty`: a design rule's test with no passing run that counts" in doc
+    assert "The tracker lists" not in doc
+
+
 def test_deeply_nested_suites_are_read(world):
     tracker(world, {"id": "FR-2"})
     p = world["inputs"] / "deep.xml"

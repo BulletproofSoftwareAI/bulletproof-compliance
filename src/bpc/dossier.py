@@ -239,8 +239,7 @@ def _cases(root: ET.Element, commit: str | None) -> Iterator[tuple[ET.Element, b
                 other = other or not _same_commit((p.get("value") or "").strip().lower(), commit or "")
         if node.tag == "testcase":
             yield node, named, other
-        else:
-            todo += [(child, named, other) for child in reversed(node)]
+        todo += [(child, named, other) for child in reversed(node)]
 
 
 def _same_commit(a: str, b: str) -> bool:
@@ -267,11 +266,13 @@ def parse_junit(raw: bytes, name: str, commit: str | None = None, edition: int =
     if root.tag not in ("testsuites", "testsuite"):
         raise DossierError(f"{name} is not a JUnit XML file: its root element is <{_text(root.tag, 40)}>")
     suite = root if root.tag == "testsuite" else root.find("testsuite")
+    unnamed = 0
     ours: dict[str, str] = {}
     other: dict[str, str] = {}
     for n, (case, named, elsewhere) in enumerate(_cases(root, commit)):
         if named and commit is None and edition > 2:
             raise DossierError(f"{name} names the commit it ran on; give the build's commit too (--commit)")
+        unnamed += not named
         tests = other if edition > 2 and elsewhere else ours
         if n >= MAX_TESTCASES:
             raise DossierError(f"{name} has more than {MAX_TESTCASES} test cases")
@@ -286,7 +287,7 @@ def parse_junit(raw: bytes, name: str, commit: str | None = None, edition: int =
         if tid not in tests or _OUTCOME_RANK[outcome] > _OUTCOME_RANK[tests[tid]]:
             tests[tid] = outcome
     return {"timestamp": _text(suite.get("timestamp"), 60) if suite is not None else None, "tests": ours,
-            "other": other}
+            "other": other, "unnamed": unnamed}
 
 
 # ---------- scans ----------
@@ -449,7 +450,16 @@ def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]]
     # tracker) belongs to that requirement only. Without such an id, `test_FR_3_2fa_required` is FR-3's.
     token = re.sub(r"[^A-Za-z0-9]", "_", rid)
     longer = [p for p in (_token_re(t, edition) for t in tracker_ids
-                          if re.sub(r"[^A-Za-z0-9]", "_", t).startswith(token + "_")) if p is not None]
+                          if (re.sub(r"[^A-Za-z0-9]", "_", t).startswith(token + "_") if edition < 3 else
+                              t != rid and f"_{token}_" in "_" + re.sub(r"[^A-Za-z0-9]", "_", t) + "_")) if p is not None]
+
+    def names_it(title: str) -> bool:
+        if edition > 2:  # what is left without the longer ids; a title can name both
+            for p in longer:
+                title = p.sub(" ", title)
+            return bool(pattern.search(title))
+        return bool(pattern.search(title)) and not any(p.search(title) for p in longer)
+
     files = req.get("test_files") if isinstance(req.get("test_files"), list) else []
     listed = sorted({f for f in files if isinstance(f, str) and f})
     modules = {m for m in (_module(f, edition) for f in listed) if m}
@@ -474,15 +484,16 @@ def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]]
                   _in_module(tid.split("::", 1)[0], m, edition) and outcome != "skipped"
                   for _, tests in runs for tid, outcome in tests.items())]
     ran = {link["test"] for link in rule_links if link["outcome"] == "passed"} if edition > 2 else set()
-    unseen += sorted(set(rule_unseen) - ran)
+    unsettled = sorted(set(rule_unseen) - ran)
+    if edition < 3:
+        unseen, unsettled = unseen + unsettled, []
     links = rule_links
     # Both sets count: a test that names the requirement, and every test in a file the tracker lists for it.
     # A failure in either makes the requirement failing; a passing named test cannot hide a failing listed one.
     for path, tests in [*runs, *others]:
         for tid, outcome in tests.items():
             cls, test = tid.split("::", 1)
-            title = _title(test, edition)
-            if pattern is not None and pattern.search(title) and not any(p.search(title) for p in longer):
+            if pattern is not None and names_it(_title(test, edition)):
                 links.append({"run": path, "test": tid, "outcome": outcome, "basis": "named"})
             elif any(_in_module(cls, m, edition) for m in modules):
                 links.append({"run": path, "test": tid, "outcome": outcome, "basis": "test_file"})
@@ -491,7 +502,7 @@ def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]]
     passed = {link["test"] for link in links if link["outcome"] == "passed"}
     # every linked test passed in some run of this commit; before edition 3 one of them was enough
     enough = passed and (edition < 3 or passed == {link["test"] for link in links})
-    verdict = "failing" if outcomes & {"failed", "error"} else "proven" if enough and not unseen else "no_passing_run"
+    verdict = "failing" if outcomes & {"failed", "error"} else "proven" if enough and not unseen and not unsettled else "no_passing_run"
     return {
         "id": rid,
         "description": _text(req.get("description"), 300) or "",
@@ -499,6 +510,7 @@ def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]]
         "priority": _text(req.get("priority"), 40),
         "tests": links,
         "unseen_test_files": unseen,
+        **({"unsettled_rule_tests": unsettled} if edition > 2 else {}),
         "verdict": verdict,
     }
 
@@ -664,6 +676,12 @@ def assemble(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: li
               for path, tests in others]
     design_runs = [(path, parse_design(raw, path, commit, fingerprint, edition)) for path, raw in designs]
     tracker_ids = tuple(_text(r["id"], 80) or "" for n, r in enumerate(reqs) if n not in skipped)
+    if edition > 2 and commit:
+        notes += [f"{path}: names no commit for {p['unnamed']} of its tests; that they ran on this build's commit is the "
+                  "signer's word" for path, p in parsed if p["unnamed"]]
+    if edition > 2:
+        notes += [f"{path}: the rule {r['id']} names {q}, which is not in the tracker" for path, run in design_runs
+                  for r in run["rules"] for q in r["requirements"] if q not in tracker_ids]
     rows = [_requirement_row(r, tests_by_run, tracker_ids, edition, design_runs, others) for n, r in enumerate(reqs) if n not in skipped]
     if not rows:
         raise DossierError(f"{BRD_FILE} lists no requirements")
@@ -798,7 +816,8 @@ def render_markdown(model: dict[str, Any]) -> str:
         "This dossier joins, for one build, every requirement the build was asked to meet to the tests that check "
         "it, the recorded test run those tests passed or failed in, the security scans, and the sign-offs. Every "
         + ("file it cites is inside this folder, and the whole folder is signed. If one line of any file changes, "
-           "the check below fails." if signed else
+           "the check below fails." + (" The one exception is an output that stayed with the project: its record here "
+                                        "gives the output's hash." if edition > 2 else "") if signed else
            "file it cites is inside this folder. NOBODY SIGNED IT: it does not show who made it, and anyone could "
            "have changed it."), "",
         f"**Result: {s['proven']} of {s['requirements']} requirements are proven by a passing test in a recorded "
@@ -828,7 +847,7 @@ def render_markdown(model: dict[str, Any]) -> str:
     for r in model["requirements"]:
         out.append(f"| {_cell(r['id'])} | {_cell(r['description'])} | {_cell(r['tracker_status'] or '-')} | "
                    f"{len(r['tests'])} | {_run_result(r['tests'])} | {label[r['verdict']]} |")
-    passed = "every test for it passed on this build's commit" if edition > 2 else \
+    passed = "every test for it passed in a recorded run, and none of those runs names another commit than this build's" if edition > 2 else \
         "at least one test for it passed, none failed"
     out += ["", f"Proven: {passed}, and every test file the tracker lists "
             "for it shows in the recorded runs. Failing: a test for it failed or errored. "
@@ -900,6 +919,9 @@ def render_markdown(model: dict[str, Any]) -> str:
                     f"that ran (only Python {'and JavaScript ' if edition > 1 else ''}test files are matched "
                     "to runs), so this requirement is not counted as proven." for f in r["unseen_test_files"]]
             out.append("")
+        if r.get("unsettled_rule_tests"):
+            out += [f"- `{_code(t)}`: a design rule's test with no passing run that counts, so this requirement is not "
+                    "proven." for t in r["unsettled_rule_tests"]] + [""]
         if not r["tests"]:
             out += ["No test in a recorded run checks this requirement.", ""]
             continue
@@ -1378,6 +1400,12 @@ def _verify_content(root: Path, manifest: Any, payload: bytes | None, anchor_pub
         for row in expected["requirements"]:
             if row["verdict"] != "proven":
                 report.fail("incomplete", f"verdict {row['verdict']}", row["id"])
+        for run in expected.get("design", []) if edition > 2 else []:
+            for r in run["rules"]:
+                if run["run"] == "green" and r["outcome"] != "passed" and not any(
+                        o["outcome"] == "passed" and (o["file"], o["test"]) == (r["file"], r["test"])
+                        for other in expected["design"] if other["run"] == "green" for o in other["rules"]):
+                    report.fail("incomplete", f"design rule {r['id']} has no passing run that counts", run["path"])
         for c in expected.get("checks", []):
             if c["verdict"] != "passed":
                 report.fail("incomplete", f"recorded check {c['check']} refused", c["path"])
@@ -1471,7 +1499,7 @@ def add_dossier_command(sub: argparse._SubParsersAction) -> None:
     k = dsub.add_parser("keygen", help="create an Ed25519 signing key (PEM, 0600) and print its public key")
     k.add_argument("keyfile")
     k.set_defaults(func=cmd_keygen)
-    b = dsub.add_parser("build", help="write a signed dossier for the conductor build in --path")
+    b = dsub.add_parser("build", help="write a dossier, signed or --unsigned, for the conductor build in --path")
     b.add_argument("--path", default=".", help="project directory holding conductor-state.json (default: here)")
     b.add_argument("--build", help="build id to insist on (the conductor's audit session id)")
     how = b.add_mutually_exclusive_group(required=True)

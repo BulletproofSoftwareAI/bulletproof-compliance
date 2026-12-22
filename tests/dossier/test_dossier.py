@@ -514,7 +514,7 @@ def test_redacted_gitleaks_output_is_kept_with_a_note_about_authors(world):
     (world["inputs"] / "gitleaks.json").write_text(json.dumps(
         [{"RuleID": "r", "File": "x", "Secret": "REDACTED", "Match": "k=REDACTED", "Author": "A", "Email": "a@x"}]))
     model = json.loads((make(world) / D.MODEL_FILE).read_text())
-    assert model["notes"] == ["evidence/scans/01-gitleaks.json: 1 gitleaks findings name the commit's author and email"]
+    assert [n for n in model["notes"] if "names no commit" not in n] == ["evidence/scans/01-gitleaks.json: 1 gitleaks findings name the commit's author and email"]
 
 
 def test_a_passing_named_test_cannot_hide_failing_tests_in_the_listed_files(world):
@@ -668,7 +668,7 @@ def test_redacted_gitleaks_sarif_is_kept_with_a_note_about_authors(world):
     (world["inputs"] / "gl.sarif").write_text(_gitleaks_sarif("REDACTED"))
     model = json.loads((make(world, scans=[world["inputs"] / "gl.sarif"]) / D.MODEL_FILE).read_text())
     assert model["scans"][0]["tool"] == "gitleaks"
-    assert model["notes"] == ["evidence/scans/01-gl.sarif: 1 gitleaks findings name the commit's author and email"]
+    assert [n for n in model["notes"] if "names no commit" not in n] == ["evidence/scans/01-gl.sarif: 1 gitleaks findings name the commit's author and email"]
 
 
 def test_gitleaks_output_with_secrets_is_refused_as_an_attachment_too(world):
@@ -750,7 +750,7 @@ def test_gitleaks_csv_with_secrets_is_refused_as_a_scan_or_an_attachment(world):
             make(world, **kw)
     (world["inputs"] / "gl.csv").write_text(header + "\naws,abc,x,,REDACTED,k=REDACTED,1,1,1,9,Dev,m,d,dev@example.org,f,\n")
     model = json.loads((make(world, scans=[world["inputs"] / "gl.csv"]) / D.MODEL_FILE).read_text())
-    assert model["notes"] == ["evidence/scans/01-gl.csv: 1 gitleaks findings name the commit's author and email"]
+    assert [n for n in model["notes"] if "names no commit" not in n] == ["evidence/scans/01-gl.csv: 1 gitleaks findings name the commit's author and email"]
 
 
 def test_gitleaks_junit_is_refused_as_a_recorded_run(world):

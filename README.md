@@ -289,8 +289,10 @@ nothing until that is settled.
 
 Evidence of other code does not count. With `--commit`, a recorded check or green rule must name that commit;
 with `--fingerprint` (the released code's fingerprint, as `record-run.py` works it out) it must have that
-fingerprint instead, which survives a commit of the build's own bookkeeping. A test whose JUnit suite names
-another commit is counted apart.
+fingerprint instead, which survives a commit of the build's own bookkeeping. A test whose JUnit names
+another commit (`<property name="commit" value="..."/>` on the test or a suite around it) does not count and
+is shown apart; for a test that names none, the notes say that its commit is the signer's word. A test that
+passed in one place and was skipped in another counts as passed.
 
 Each dossier carries the edition of the rules and the text it was made with, and `verify` checks it by that
 edition, so a dossier stays verifiable when a later bpc changes a rule or a sentence. For an older edition it
