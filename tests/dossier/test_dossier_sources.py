@@ -810,7 +810,8 @@ def test_a_test_name_cannot_forge_cells_of_the_table(world):
                                           ("status='failed'", "failed"), ("result='error'", "error"), ("status='run'", "passed"),
                                           ("status='fail'", "failed"), ("status='not_run'", "skipped"), ("status='pending'", "skipped"),
                                           ("status='Not-Executed'", "skipped"), ("result='timeout'", "failed"),
-                                          ("status='completed'", "passed")])
+                                          ("status='completed'", "passed"), ("result='Pass'", "passed"), ("status=''", "passed"),
+                                          ("result='inconclusive'", "skipped"), ("status='not run'", "skipped")])
 def test_a_status_attribute_counts_as_what_it_says(world, attr, outcome):
     tracker(world, {"id": "FR-2"})
     p = world["inputs"] / "status.xml"

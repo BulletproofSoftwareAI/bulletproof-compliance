@@ -110,7 +110,8 @@ _RULE_OUTCOME = {"passed": "passed", "failed": "failed", "timeout": "error", "sk
 _STATUS = {**dict.fromkeys(("notrun", "notexecuted", "disabled", "suppressed", "skipped", "skip", "ignored", "pending", "todo"),
                            "skipped"),
            **dict.fromkeys(("failed", "fail", "failure", "timeout", "timedout"), "failure"),
-           **dict.fromkeys(("error", "errored", "crashed"), "error")}
+           **dict.fromkeys(("error", "errored", "crashed"), "error"),
+           **dict.fromkeys(("", "passed", "pass", "success", "successful", "succeeded", "ok", "run", "completed", "executed"), None)}
 # The rules and the text a dossier was made with, signed in its model. `verify` works a dossier out again and renders
 # it again with ITS edition, so a later bpc still checks every word of an earlier dossier. Any change to a rule or to a
 # sentence below needs a new edition, with the old behaviour kept for the old one; tests/dossier/golden/ holds a
@@ -302,7 +303,8 @@ def parse_junit(raw: bytes, name: str, commit: str | None = None, edition: int =
         test = _name(case.get("name") or "", 500, edition)
         tags = {child.tag for child in case}
         if edition > 2:
-            tags |= {_STATUS.get(re.sub("[ _-]", "", case.get(k) or "").lower()) for k in ("status", "result")}
+            # a word nobody knows is no pass
+            tags |= {_STATUS.get(re.sub("[ _-]", "", case.get(k) or "").lower(), "skipped") for k in ("status", "result")}
         outcome = ("error" if "error" in tags else "failed" if "failure" in tags
                    else "skipped" if "skipped" in tags else "passed")
         tid = f"{cls}::{test}"
