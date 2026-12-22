@@ -23,6 +23,18 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 - **`bpc dossier`: control characters in a name could change what a terminal or the document shows.** They are
   now shown as `[U+001B]`.
 
+### Changed
+
+- **EU AI Act catalog brought up to Regulation (EU) 2026/1744** (OJ L, 2026/1744, 24.7.2026). Article 4 now asks
+  for measures that support AI literacy, without a set level per person; its summary said staff must have
+  sufficient literacy. The conformance report names the text used and the new dates of application (the
+  high-risk requirements from 2 December 2027 or 2 August 2028) and the articles that hold exceptions to them.
+  The summaries of Articles 5, 11, 20, 49, 50, 53, 72 and 73 left out a condition and now name it. The 24 requirement ids
+  and their mappings are unchanged. Reports already issued keep the old text and stay valid as issued; issue
+  the EU AI Act report again to get the new one. An old report can be rebuilt byte for byte only with a version
+  that carries the same catalog and notes. The OSCAL export carries the new catalog hash, not
+  the dates.
+
 ### Added
 
 - **Proof dossier: more sources, and unsigned dossiers.** `bpc dossier build` takes design rules with their
