@@ -99,4 +99,6 @@ def test_this_repositorys_workflow_grants_the_oidc_token_per_job_and_sends_only_
     top = text.split("\njobs:\n")[0]
     assert "id-token" not in top and "contents: read" in top
     sends = [ln for ln in text.splitlines() if ln.strip().startswith("if:") and "vars.BPC_SERVER" in ln]
+    # Three steps that send (tests, SBOM, scan) and the job that sends kept records again. A new one belongs in
+    # this count, so that nobody adds a sender without the push-only condition checked here.
     assert len(sends) == 4 and all("github.event_name == 'push'" in ln for ln in sends)

@@ -19,7 +19,9 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 import urllib.error
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -34,6 +36,13 @@ def closed_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+def load_send():
+    spec = importlib.util.spec_from_file_location("send_under_test", SEND)
+    send = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(send)
+    return send
 
 
 def step(tmp_path: Path, server_url: str, oidc_url: str, *args: str, **env_extra: str):
@@ -141,11 +150,45 @@ def test_a_missing_result_file_is_a_wrong_setting(servers, tmp_path):  # noqa: F
 @pytest.mark.parametrize("name", ["EAI_NONAME", "EAI_AGAIN"])
 def test_a_failed_name_lookup_is_named_by_its_own_kind(name):
     """Lookup errors have numbers of their own; read as system errors they get a wrong name or none."""
-    spec = importlib.util.spec_from_file_location("send_under_test", SEND)
-    send = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(send)
     error = socket.gaierror(getattr(socket, name), "lookup of secret.example failed")
-    assert send._cause(urllib.error.URLError(error)) == f"gaierror ({name})"
+    assert load_send()._cause(urllib.error.URLError(error)) == f"gaierror ({name})"
+
+
+def test_each_try_has_thirty_seconds(monkeypatch):
+    send, limits = load_send(), []
+
+    def no_answer(req, timeout):
+        limits.append(timeout)
+        raise TimeoutError
+
+    monkeypatch.setattr(send._opener, "open", no_answer)
+    monkeypatch.setenv("BPC_RETRY_WAITS", "0,0")
+    with pytest.raises(send.Unreachable):
+        send.request(urllib.request.Request("http://127.0.0.1:1/"), "bpcd")
+    assert limits == [30, 30, 30]
+
+
+def test_a_refusal_whose_body_stalls_is_still_a_refusal(monkeypatch):
+    """The status came, the text did not: not an outage, so no second try and nothing kept."""
+    send = load_send()
+    monkeypatch.setattr(send, "TRY_TIMEOUT", 0.3)
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        listener.settimeout(10)
+        calls = []
+
+        def answer_and_stall():
+            conn, _ = listener.accept()
+            calls.append(conn)
+            conn.recv(65536)
+            conn.sendall(b"HTTP/1.1 422 Unprocessable\r\nContent-Length: 50\r\n\r\n{")
+
+        thread = threading.Thread(target=answer_and_stall)
+        thread.start()
+        with pytest.raises(send.Refused, match="^HTTP 422$") as refused:
+            send.request(urllib.request.Request(f"http://127.0.0.1:{listener.getsockname()[1]}/"), "bpcd")
+        thread.join()
+        assert refused.value.code == 422 and len(calls) == 1
+        calls[0].close()
 
 
 @pytest.mark.parametrize("status", [503, None])
