@@ -95,6 +95,65 @@ def test_a_dossier_made_before_the_wider_matching_still_verifies(world):
     assert "model_mismatch" in codes(verify(out, world["signer"]))
 
 
+# ---------- every linked test, on this commit ----------
+
+def suites(world, *parts):
+    """One JUnit file with one suite per (commit it names or None, test name, body)."""
+    p = world["inputs"] / "suites.xml"
+    p.write_text("<testsuites>" + "".join(
+        "<testsuite>" + (f"<properties><property name='commit' value='{c}'/></properties>" if c else "")
+        + f"<testcase classname='t' name='{n}'>{body}</testcase></testsuite>" for c, n, body in parts) + "</testsuites>")
+    return p
+
+
+OTHER = "0" * 40
+
+
+@pytest.mark.parametrize("parts,verdict", [
+    ([(None, "test_FR_2_a", ""), (None, "test_FR_2_b", "")], "proven"),
+    ([(None, "test_FR_2_a", ""), (None, "test_FR_2_b", "<skipped/>")], "no_passing_run"),
+    ([(COMMIT, "test_FR_2_a", ""), (COMMIT[:12], "test_FR_2_b", "")], "proven"),
+    ([(OTHER, "test_FR_2_a", "")], "no_passing_run"),
+    ([(COMMIT, "test_FR_2_a", ""), (OTHER, "test_FR_2_b", "")], "no_passing_run"),
+    ([(OTHER, "test_FR_2_a", ""), (None, "test_FR_2_b", "")], "no_passing_run"),
+    ([(OTHER, "test_FR_2_a", "<failure/>"), (COMMIT, "test_FR_2_a", "")], "proven"),
+    ([(OTHER, "test_FR_2_a", ""), (COMMIT, "test_FR_2_a", "<failure/>")], "failing"),
+])
+def test_every_linked_test_must_pass_on_the_build_s_commit(world, parts, verdict):
+    tracker(world, {"id": "FR-2"})
+    out = make(world, runs=[suites(world, *parts)])
+    assert rows(out)["FR-2"]["verdict"] == verdict
+    assert verify(out, world["signer"]).ok
+    doc = (out / D.DOC_FILE).read_text()
+    assert ("on another commit than this build's" in doc) == any(c == OTHER for c, *_ in parts)
+
+
+def test_a_test_skipped_in_one_run_and_passed_in_another_is_proven(world):
+    tracker(world, {"id": "FR-2"})
+    first = junit(world, ("t", "test_FR_2_a", "<skipped/>"))
+    out = make(world, runs=[first, suites(world, (None, "test_FR_2_a", ""))])
+    assert rows(out)["FR-2"]["verdict"] == "proven"
+
+
+@pytest.mark.parametrize("xml", [
+    "<testsuites><properties><property name='commit' value='{o}'/></properties><testsuite>{c}</testsuite></testsuites>",
+    "<testsuite><testsuite><properties><property name='commit' value='{o}'/></properties>{c}</testsuite></testsuite>",
+    "<testsuite><testcase classname='t' name='test_FR_2_a'><properties><property name='commit' value='{o}'/></properties>"
+    "</testcase></testsuite>"])
+def test_a_commit_named_above_or_on_a_test_counts_for_it(world, xml):
+    tracker(world, {"id": "FR-2"})
+    p = world["inputs"] / "nested.xml"
+    p.write_text(xml.format(o=OTHER, c="<testcase classname='t' name='test_FR_2_a'/>"))
+    assert rows(make(world, runs=[p]))["FR-2"]["verdict"] == "no_passing_run"
+
+
+def test_deeply_nested_suites_are_read(world):
+    tracker(world, {"id": "FR-2"})
+    p = world["inputs"] / "deep.xml"
+    p.write_text("<testsuite>" * 3000 + "<testcase classname='t' name='test_FR_2_a'/>" + "</testsuite>" * 3000)
+    assert rows(make(world, runs=[p]))["FR-2"]["verdict"] == "proven"
+
+
 # ---------- design rules ----------
 
 def test_a_green_rule_proves_its_requirement_without_junit_and_red_is_shown(world):

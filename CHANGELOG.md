@@ -5,6 +5,17 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 
 ## Unreleased
 
+### Fixed
+
+- **`bpc dossier`: a JavaScript or TypeScript test could never prove a requirement.** Requirement ids were
+  only recognised as Python writes them (`test_FR_2_...`), so a title such as `FR-2: rejects bad urls` matched
+  nothing, and a listed `.ts` or `.js` test file kept its requirement at "No passing test" whatever ran. Both
+  now count (see below).
+- **`bpc dossier`: a requirement counted as proven when only one of its tests had passed.** Now every linked
+  test must pass; one that was skipped in every run keeps the requirement at "No passing test". A test whose
+  JUnit suite names another commit than the build's (a `commit` property) no longer counts, and the dossier's
+  notes say so. Dossiers made before keep the rule they were made with.
+
 ### Added
 
 - **Proof dossier: more sources, and unsigned dossiers.** `bpc dossier build` takes design rules with their

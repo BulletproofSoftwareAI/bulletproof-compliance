@@ -132,9 +132,9 @@ def test_a_built_dossier_verifies(world):
     assert report.ok, [str(e) for e in report.errors]
     assert report.errors == []
     assert report.stats["requirements"] == 5
-    assert report.stats["proven"] == 3  # FR-1, FR-2, NFR-1
+    assert report.stats["proven"] == 2  # FR-1, FR-2
     assert report.stats["failing"] == 1  # FR-10
-    assert report.stats["no_passing_run"] == 1  # SC-1
+    assert report.stats["no_passing_run"] == 2  # SC-1, and NFR-1: one of its tests was skipped
     assert report.stats["files"] == len(json.loads(base64.b64decode(
         json.loads((out / D.SIG_FILE).read_text())["payload"]))["files"])
 
@@ -192,7 +192,7 @@ def test_a_row_without_named_tests_falls_back_to_its_test_files(world):
         ("tests.test_perf::test_latency_budget", "passed", "test_file"),
         ("tests.test_perf::test_latency_cold", "skipped", "test_file"),
     ]
-    assert nfr["verdict"] == "proven"
+    assert nfr["verdict"] == "no_passing_run"  # one of its tests was skipped
 
 
 def test_a_row_with_no_test_has_no_passing_run(world):
@@ -395,7 +395,7 @@ def test_require_complete_fails_a_dossier_with_unproven_rows(world):
     out = make(world)
     report = verify(out, world["signer"], require_complete=True)
     assert codes(report) == {"incomplete"}
-    assert {e.path for e in report.errors} == {"FR-10", "SC-1"}
+    assert {e.path for e in report.errors} == {"FR-10", "NFR-1", "SC-1"}
 
 
 # ---------- what the generator refuses ----------
@@ -465,7 +465,7 @@ def test_cli_keygen_build_verify_and_a_tampered_copy(world, capsys):
     assert f"Wrote {out}" in capsys.readouterr().err
     assert main(["dossier", "verify", str(out), "--anchor", pub]) == 0
     text = capsys.readouterr().out
-    assert "VERIFIED" in text and "5 requirements: 3 proven, 1 failing, 1 with no passing run" in text
+    assert "VERIFIED" in text and "5 requirements: 2 proven, 1 failing, 2 with no passing run" in text
     assert main(["dossier", "verify", str(out), "--anchor", pub, "--require-complete"]) == 1
     capsys.readouterr()
     tampered = tmp / "cli-tampered"
@@ -562,8 +562,8 @@ def _resign_model_text(out, world, text):
 def test_a_model_that_only_parses_equal_is_rejected_even_when_signed(world):
     out = make(world)
     text = (out / D.MODEL_FILE).read_text()
-    assert '"proven": 3' in text
-    report = _resign_model_text(out, world, text.replace('"proven": 3', '"proven": 3.0'))
+    assert '"proven": 2' in text
+    report = _resign_model_text(out, world, text.replace('"proven": 2', '"proven": 2.0'))
     assert codes(report) == {"model_mismatch"}
 
 

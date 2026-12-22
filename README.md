@@ -307,7 +307,7 @@ A requirement links to every test whose name carries its id in underscore form (
 `test_FR_2_rejects_bad_urls`, not in `test_FR_2_1_...`) or as a JavaScript test title writes it
 (`FR-2: rejects bad urls`), and to every test in the Python, JavaScript or TypeScript files the tracker
 lists for it (JavaScript files are matched when the runner writes the file's path as the JUnit `classname`,
-as vitest does). It is proven only when a linked test passed, none failed, and each
+as vitest does). It is proven only when every linked test passed (a skipped one did not), and each
 listed file had a test that ran; a listed file the runs do not show is named in the dossier.
 Scan output from gitleaks, semgrep, trivy and SARIF tools is counted; other files are kept and
 hashed but not counted.

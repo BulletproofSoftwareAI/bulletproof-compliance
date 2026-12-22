@@ -55,10 +55,11 @@ dossier with a refused check.
 
 A requirement links to every test whose name carries the requirement id in
 underscore form (`FR-2` -> `test_FR_2_...`, the conductor's convention; not
-`test_FR_2_1_...`, which is FR-2.1's), and to every test in the Python files the
-tracker lists for it. Its verdict is `proven` (at least one linked test passed,
-none failed, and every listed file had a test that ran), `failing` (a linked
-test failed or errored) or `no_passing_run`.
+`test_FR_2_1_...`, which is FR-2.1's) or as a JavaScript title writes it, and to every
+test in the Python, JavaScript or TypeScript files the tracker lists for it. Its verdict
+is `proven` (every linked test passed on the build's commit, and every listed file had a
+test that ran), `failing` (a linked test failed or errored) or `no_passing_run`. A test
+whose JUnit suite names another commit (a `commit` property) does not count.
 """
 
 from __future__ import annotations
@@ -76,6 +77,8 @@ import shutil
 import stat
 import sys
 import xml.etree.ElementTree as ET
+from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from xml.parsers import expat
 from pathlib import Path
@@ -218,8 +221,27 @@ def _has_doctype(raw: bytes) -> bool:
     return False
 
 
-def parse_junit(raw: bytes, name: str) -> dict[str, Any]:
-    """{"timestamp": str|None, "tests": {test id: outcome}} from a JUnit XML file. Test id: classname::name."""
+def _cases(root: ET.Element) -> Iterator[tuple[ET.Element, tuple[str, ...]]]:
+    """Every test case with the commits named for it: a `commit` property of its own or of a suite around it.
+    What one suite names says nothing about the suite beside it."""
+    todo: list[tuple[ET.Element, tuple[str, ...]]] = [(root, ())]
+    while todo:
+        node, said = todo.pop()
+        said += tuple((p.get("value") or "").strip().lower() for p in node.findall("properties/property")
+                      if p.get("name") == "commit")
+        if node.tag == "testcase":
+            yield node, said
+        else:
+            todo += [(child, said) for child in reversed(node)]
+
+
+def _same_commit(a: str, b: str) -> bool:
+    return bool(_COMMIT_RE.fullmatch(a) and _COMMIT_RE.fullmatch(b)) and (a.startswith(b) or b.startswith(a))
+
+
+def parse_junit(raw: bytes, name: str, commit: str | None = None) -> dict[str, Any]:
+    """{"timestamp": str|None, "tests": {test id: outcome}, "other": {test id: outcome}} from a JUnit XML file.
+    Test id: classname::name. "other" holds the tests that name another commit than the one given."""
     if _has_doctype(raw):
         raise DossierError(f"{name}: a JUnit file with a DOCTYPE or ENTITY declaration is refused")
     try:
@@ -229,8 +251,10 @@ def parse_junit(raw: bytes, name: str) -> dict[str, Any]:
     if root.tag not in ("testsuites", "testsuite"):
         raise DossierError(f"{name} is not a JUnit XML file: its root element is <{_text(root.tag, 40)}>")
     suite = root if root.tag == "testsuite" else root.find("testsuite")
-    tests: dict[str, str] = {}
-    for n, case in enumerate(root.iter("testcase")):
+    ours: dict[str, str] = {}
+    other: dict[str, str] = {}
+    for n, (case, said) in enumerate(_cases(root)):
+        tests = other if commit and any(not _same_commit(c, commit) for c in said) else ours
         if n >= MAX_TESTCASES:
             raise DossierError(f"{name} has more than {MAX_TESTCASES} test cases")
         cls = _text(case.get("classname") or "", 300) or ""
@@ -241,7 +265,8 @@ def parse_junit(raw: bytes, name: str) -> dict[str, Any]:
         tid = f"{cls}::{test}"
         if tid not in tests or _OUTCOME_RANK[outcome] > _OUTCOME_RANK[tests[tid]]:
             tests[tid] = outcome
-    return {"timestamp": _text(suite.get("timestamp"), 60) if suite is not None else None, "tests": tests}
+    return {"timestamp": _text(suite.get("timestamp"), 60) if suite is not None else None, "tests": ours,
+            "other": other}
 
 
 # ---------- scans ----------
@@ -390,7 +415,8 @@ def _in_module(cls: str, module: str) -> bool:
 
 def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]],
                      tracker_ids: tuple[str, ...] = (), matcher: int = MATCHER,
-                     designs: list[tuple[str, dict[str, Any]]] = ()) -> dict[str, Any]:
+                     designs: list[tuple[str, dict[str, Any]]] = (),
+                     others: list[tuple[str, dict[str, str]]] = ()) -> dict[str, Any]:
     rid = _text(req.get("id"), 80) or ""
     pattern = _token_re(rid, matcher)
     # A test named after a longer tracker id that extends this one (`test_FR_1_2_login` when FR-1.2 is in the
@@ -422,7 +448,7 @@ def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]]
     links = rule_links
     # Both sets count: a test that names the requirement, and every test in a file the tracker lists for it.
     # A failure in either makes the requirement failing; a passing named test cannot hide a failing listed one.
-    for path, tests in runs:
+    for path, tests in [*runs, *others]:
         for tid, outcome in tests.items():
             cls, test = tid.split("::", 1)
             title = _title(test, matcher)
@@ -432,8 +458,10 @@ def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]]
                 links.append({"run": path, "test": tid, "outcome": outcome, "basis": "test_file"})
     links.sort(key=lambda link: (link["run"], link["test"]))
     outcomes = {link["outcome"] for link in links}
-    verdict = ("failing" if outcomes & {"failed", "error"} else "proven" if "passed" in outcomes and not unseen
-               else "no_passing_run")
+    passed = {link["test"] for link in links if link["outcome"] == "passed"}
+    # matcher 2: every linked test passed in some run of this commit; 1 was content with one of them
+    enough = passed and (matcher == 1 or passed == {link["test"] for link in links})
+    verdict = "failing" if outcomes & {"failed", "error"} else "proven" if enough and not unseen else "no_passing_run"
     return {
         "id": rid,
         "description": _text(req.get("description"), 300) or "",
@@ -586,17 +614,20 @@ def assemble(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: li
     skipped = [n for n, r in enumerate(reqs) if not (isinstance(r, dict) and isinstance(r.get("id"), str) and r["id"])]
     if skipped:
         notes.append(f"{BRD_FILE}: {len(skipped)} entries have no id and are not in the matrix")
-    parsed = [(path, parse_junit(raw, path)) for path, raw in runs]
+    parsed = [(path, parse_junit(raw, path, commit if matcher > 1 else None)) for path, raw in runs]
     tests_by_run = [(path, p["tests"]) for path, p in parsed]
+    others = [(path, dict.fromkeys(p["other"], "other_commit")) for path, p in parsed if p["other"]]
+    notes += [f"{path}: {len(tests)} tests ran on another commit than this build's, so their results do not count"
+              for path, tests in others]
     design_runs = [(path, parse_design(raw, path)) for path, raw in designs]
     tracker_ids = tuple(_text(r["id"], 80) or "" for n, r in enumerate(reqs) if n not in skipped)
-    rows = [_requirement_row(r, tests_by_run, tracker_ids, matcher, design_runs) for n, r in enumerate(reqs) if n not in skipped]
+    rows = [_requirement_row(r, tests_by_run, tracker_ids, matcher, design_runs, others) for n, r in enumerate(reqs) if n not in skipped]
     if not rows:
         raise DossierError(f"{BRD_FILE} lists no requirements")
     run_records = []
     for (path, raw), (_, p) in zip(runs, parsed):
         counts = {o: 0 for o in ("passed", "failed", "error", "skipped")}
-        for outcome in p["tests"].values():
+        for outcome in [*p["tests"].values(), *p["other"].values()]:
             counts[outcome] += 1
         run_records.append({"path": path, "sha256": _sha(raw), "timestamp": p["timestamp"], "counts": counts})
     scan_records = []
@@ -661,8 +692,8 @@ def _code(value: Any) -> str:
 def _run_result(tests: list[dict[str, Any]]) -> str:
     if not tests:
         return "no test"
-    counts = {o: sum(t["outcome"] == o for t in tests) for o in OUTCOMES}
-    return ", ".join(f"{counts[o]} {o}" for o in OUTCOMES if counts[o])
+    counts = Counter(t["outcome"] for t in tests)
+    return ", ".join(f"{counts[o]} {o.replace('_', ' ')}" for o in (*OUTCOMES, "other_commit") if counts[o])
 
 
 def _checks_result(model: dict[str, Any]) -> list[str]:
@@ -737,7 +768,9 @@ def render_markdown(model: dict[str, Any]) -> str:
     for r in model["requirements"]:
         out.append(f"| {_cell(r['id'])} | {_cell(r['description'])} | {_cell(r['tracker_status'] or '-')} | "
                    f"{len(r['tests'])} | {_run_result(r['tests'])} | {VERDICT_LABEL[r['verdict']]} |")
-    out += ["", "Proven: at least one test for it passed, none failed, and every test file the tracker lists "
+    passed = "every test for it passed on this build's commit" if model.get("matcher") else \
+        "at least one test for it passed, none failed"
+    out += ["", f"Proven: {passed}, and every test file the tracker lists "
             "for it shows in the recorded runs. Failing: a test for it failed or errored. No passing test: "
             "otherwise.", ""]
     out += ["## Recorded runs", "", "| Run file | When | Passed | Failed | Errors | Skipped | SHA-256 |",
@@ -811,7 +844,7 @@ def render_markdown(model: dict[str, Any]) -> str:
             continue
         basis = {"named": "names it", "test_file": "is in a file the tracker lists for it",
                  "rule": "checks a design rule for it"}
-        out += [f"- `{_code(t['test'])}`: {t['outcome']} (the test {basis[t['basis']]}), in `{_code(t['run'])}`"
+        out += [f"- `{_code(t['test'])}`: {t['outcome'].replace('_', ' ')} (the test {basis[t['basis']]}), in `{_code(t['run'])}`"
                 for t in r["tests"]]
         out.append("")
     if model["notes"]:
