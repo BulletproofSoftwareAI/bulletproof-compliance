@@ -272,13 +272,49 @@ any file, a different key, a missing or added file, a link, reordered manifest e
 `dossier.md` that is not what `dossier.json` renders to, and a `dossier.json` whose rows do not
 follow from the evidence in the folder (it works the matrix out again from the tracker and the
 recorded runs), so a re-signed but doctored dossier fails too. `--require-complete` also fails
-unless every requirement is proven and no recorded check was refused. Exit 0 verified, 1 failed, 2 usage error. A signature shows
+unless every requirement is proven, every design rule has a passing run that counts and no recorded check was refused. Exit 0 verified, 1 failed, 2 usage error, 3 an
+unsigned dossier that is consistent (never 0). A signature shows
 who made the dossier and that nothing changed since; it cannot show that the recorded run
 happened as recorded.
 
 `--check RECORD.json` cites a recorded run of a check or a guard hook (conductor-kernel's
 `scripts/record-run.py`, format `bulletproof.recorded-run.v1`) with its output, so a refusal is part of
-the signed evidence.
+the signed evidence. `--check-record` cites a command's record alone (a hook's record needs its output): its output, which can hold anything the
+command printed, stays with the project and the dossier gives its SHA-256.
+
+`--design RECORD.json` cites design rules and their tests' recorded red and green runs (format
+`bulletproof.design-run.v1`). A rule names its requirement and its test, so a green rule links requirement,
+test and run without JUnit. A rule whose test passed but changed after its red run, in any of the runs given, does not
+prove its requirement: no record says reliably that somebody looked at the change. Such a requirement is shown as "Passed, test
+changed, review not recorded" and counted apart. A rule proves nothing while its command changed after the red run, while it
+has only a red run, when its test failed in the red run on the same code as the green one, or when its process ended with an error that no
+failed rule explains. The document gives the reason.
+
+`--attach design-summary.json` cites what conductor-kernel's design gate judged (format `bulletproof.design-summary.v1`). The
+document then lists, above the matrix, every finding the operator dropped: what they were asked, their words and the time. A
+file named `design-summary.json`, or one whose content says it is such a summary, is refused when its dropped findings cannot be read.
+
+Evidence of other code does not count. With `--commit`, a recorded check or green rule must name that commit;
+with `--fingerprint` it must have that fingerprint instead, which survives a commit of the build's own
+bookkeeping. Work the fingerprint out from the released code, as conductor-dev's `build-dossier.py` does with
+conductor-kernel's function; one copied from a record proves nothing. `verify` cannot check it: it is the word of whoever made the dossier. Records that count must all be of one code: with changes that were not
+committed, two runs can name one commit and differ, and then only `--fingerprint` can tell which one counts. A test whose JUnit names
+another commit (`<property name="commit" value="..."/>` on the test or a suite around it) does not count and
+is shown apart; for a test that names none, the notes say that its commit is the word of whoever made the dossier. A test that
+passed in one run and was skipped in another counts as passed, but two tests of one name in one run count as the worse; a design rule's test and a JUnit test are never
+taken for the same one, except that a changed test of a rule proves no requirement through JUnit either. It is
+known there by the end of its title, and by its file or class where JUnit names one; where JUnit names none, the title alone decides. A script
+counts as a file there only when its path has no space and it ends like a test (`.test.ts`, `.spec.js`) or lies in a folder for tests. A rule has to
+give the title to its end: one that names only the beginning is not found in JUnit, nor is a title of more than 300
+characters or with two spaces in a row.
+
+Each dossier carries the edition of the rules and the text it was made with, and `verify` checks it by that
+edition, so a dossier stays verifiable when a later bpc changes a rule or a sentence. For an older edition it
+adds a warning that says what was looser; for a newer one it asks for a newer bpc.
+
+`--unsigned` instead of `--key` makes a dossier nobody signed, marked UNSIGNED in its first line.
+`bpc dossier verify DOSSIER --unsigned` then checks only that the document follows from the evidence in the
+folder; it never prints VERIFIED, exits 3 instead of 0, and `--anchor` refuses such a folder.
 
 ```bash
 bpc dossier keygen dossier-key.pem                     # prints the public key to give readers
@@ -295,8 +331,10 @@ authors. A logged-in semgrep run writes each matched source line into its output
 before you share the folder.
 
 A requirement links to every test whose name carries its id in underscore form (`FR-2` in
-`test_FR_2_rejects_bad_urls`, not in `test_FR_2_1_...`) and to every test in the Python files
-the tracker lists for it. It is proven only when a linked test passed, none failed, and each
+`test_FR_2_rejects_bad_urls`, not in `test_FR_2_1_...`) or as a JavaScript test title writes it
+(`FR-2: rejects bad urls`), and to every test in the Python, JavaScript or TypeScript files the tracker
+lists for it (JavaScript files are matched when the runner writes the file's path as the JUnit `classname`,
+as vitest does). It is proven only when every linked test passed (a skipped one did not), and each
 listed file had a test that ran; a listed file the runs do not show is named in the dossier.
 Scan output from gitleaks, semgrep, trivy and SARIF tools is counted; other files are kept and
 hashed but not counted.

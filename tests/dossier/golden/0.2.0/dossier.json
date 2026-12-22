@@ -1,0 +1,197 @@
+{
+  "attachments": [
+    {
+      "path": "evidence/attachments/01-threat-model.md",
+      "sha256": "1e24355686a4999b01d1b49ffc1351beea211039b6f335cc3d873ce44e0aa0d6"
+    }
+  ],
+  "build": {
+    "commit": "7897df7bc685f74f129043423e6fef759513f966",
+    "id": "build-0001",
+    "initiated_at": "2026-12-14T12:00:00Z",
+    "project": "demo",
+    "tier": "STANDARD"
+  },
+  "created_at": "2026-12-22T12:00:00.000000Z",
+  "evidence": {
+    "brd_tracker": {
+      "path": "evidence/build/BRD-tracker.json",
+      "sha256": "2ced560125d96cb17ecccea5d1345aa62c37b8d11672ad9e03e92a5bd5bcce55"
+    },
+    "conductor_state": {
+      "path": "evidence/build/conductor-state.json",
+      "sha256": "432d6d6180eccdaaaa55422276d295c5fad232a05a0b664c91547293ae26e46b"
+    }
+  },
+  "format": "bpc.proof-dossier.v1",
+  "notes": [],
+  "requirements": [
+    {
+      "description": "Shorten a URL.",
+      "id": "FR-1",
+      "priority": "critical",
+      "tests": [
+        {
+          "basis": "named",
+          "outcome": "passed",
+          "run": "evidence/runs/01-junit.xml",
+          "test": "tests.test_links::test_FR_1_FR_2_round_trip"
+        },
+        {
+          "basis": "named",
+          "outcome": "passed",
+          "run": "evidence/runs/01-junit.xml",
+          "test": "tests.test_links::test_FR_1_create_returns_201"
+        }
+      ],
+      "tracker_status": "complete",
+      "unseen_test_files": [],
+      "verdict": "proven"
+    },
+    {
+      "description": "Reject bad URLs | with a pipe and a newline.",
+      "id": "FR-2",
+      "priority": null,
+      "tests": [
+        {
+          "basis": "named",
+          "outcome": "passed",
+          "run": "evidence/runs/01-junit.xml",
+          "test": "tests.test_links::test_FR_1_FR_2_round_trip"
+        },
+        {
+          "basis": "named",
+          "outcome": "passed",
+          "run": "evidence/runs/01-junit.xml",
+          "test": "tests.test_urls::test_FR_2_rejects_javascript[javascript:x]"
+        }
+      ],
+      "tracker_status": "complete",
+      "unseen_test_files": [],
+      "verdict": "proven"
+    },
+    {
+      "description": "Count clicks.",
+      "id": "FR-10",
+      "priority": null,
+      "tests": [
+        {
+          "basis": "named",
+          "outcome": "failed",
+          "run": "evidence/runs/01-junit.xml",
+          "test": "tests.test_clicks::test_FR_10_counts"
+        }
+      ],
+      "tracker_status": "complete",
+      "unseen_test_files": [],
+      "verdict": "failing"
+    },
+    {
+      "description": "Fast enough.",
+      "id": "NFR-1",
+      "priority": null,
+      "tests": [
+        {
+          "basis": "test_file",
+          "outcome": "passed",
+          "run": "evidence/runs/01-junit.xml",
+          "test": "tests.test_perf::test_latency_budget"
+        },
+        {
+          "basis": "test_file",
+          "outcome": "skipped",
+          "run": "evidence/runs/01-junit.xml",
+          "test": "tests.test_perf::test_latency_cold"
+        }
+      ],
+      "tracker_status": "implemented",
+      "unseen_test_files": [],
+      "verdict": "proven"
+    },
+    {
+      "description": "Scan for secrets.",
+      "id": "SC-1",
+      "priority": null,
+      "tests": [],
+      "tracker_status": "implemented",
+      "unseen_test_files": [],
+      "verdict": "no_passing_run"
+    }
+  ],
+  "runs": [
+    {
+      "counts": {
+        "error": 0,
+        "failed": 1,
+        "passed": 4,
+        "skipped": 1
+      },
+      "path": "evidence/runs/01-junit.xml",
+      "sha256": "4b6b3f3532076a58985841415062a6c55ad3403489a684440d07a1b72262ddfd",
+      "timestamp": "2026-12-19T08:14:11.131715-05:00"
+    }
+  ],
+  "scans": [
+    {
+      "completed": true,
+      "findings": 2,
+      "path": "evidence/scans/01-gitleaks.json",
+      "sha256": "8835b50feef2f484f3281d4c1b3f6d9813d9b9ff0b9efea4b9820f6caf2d0e44",
+      "tool": "gitleaks"
+    },
+    {
+      "completed": true,
+      "findings": 0,
+      "path": "evidence/scans/02-semgrep.json",
+      "sha256": "c05f24b6468cb71c21a9d183d0c65a303274dc7fa9902c2921136d15d0778e6e",
+      "tool": "semgrep"
+    },
+    {
+      "completed": true,
+      "findings": 1,
+      "path": "evidence/scans/03-trivy.json",
+      "sha256": "59bcce131d466b4d1ebdf315d719b4ea1d203f0fd1788dc9371c3f36ad9624ea",
+      "tool": "trivy"
+    },
+    {
+      "completed": true,
+      "findings": 3,
+      "path": "evidence/scans/04-grype.sarif",
+      "sha256": "dec2575ff3366007b5bc25debc3e3e0effc45df069e45cee8329768247e6e915",
+      "tool": "grype"
+    }
+  ],
+  "signer": {
+    "kid": "jIPMUmvgV8jQz-8efULNtF_eCE5YnZHJRN4ujKEGPhg",
+    "public_key": "DnaFd8XDevZX3FbJDEHO_yMBSUP5BKIPqtlmnxpwo5Q"
+  },
+  "signoff": {
+    "gates": [
+      {
+        "gate": "post_implementation",
+        "verdict": "pass"
+      },
+      {
+        "gate": "post_qa",
+        "verdict": "advisory_pass_with_findings"
+      },
+      {
+        "gate": "pre_release",
+        "verdict": "pass"
+      }
+    ],
+    "release_candidate": {
+      "candidate_tag": "v1.0.0-rc.1",
+      "missing": [
+        "secret_findings"
+      ],
+      "status": "refused"
+    }
+  },
+  "summary": {
+    "failing": 1,
+    "no_passing_run": 1,
+    "proven": 3,
+    "requirements": 5
+  }
+}

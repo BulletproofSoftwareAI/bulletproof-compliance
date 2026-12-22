@@ -5,6 +5,24 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 
 ## Unreleased
 
+### Fixed
+
+- **`bpc dossier`: a JavaScript or TypeScript test could never prove a requirement.** Requirement ids were
+  only recognised as Python writes them (`test_FR_2_...`), so a title such as `FR-2: rejects bad urls` matched
+  nothing, and a listed `.ts` or `.js` test file kept its requirement at "No passing test" whatever ran. Both
+  now count (see below).
+- **`bpc dossier`: a requirement counted as proven when only one of its tests had passed.** Now every linked
+  test must pass; one that was skipped in every run keeps the requirement at "Not proven". A test whose
+  JUnit suite names another commit than the build's (a `commit` property) no longer counts, and the dossier's
+  notes say so. A test counts only for the id its name really carries, so a requirement whose id is the end of a longer one can
+  lose its "proven" when a dossier is built again. A recorded check that names other code than the build's (`--commit`, or `--fingerprint`) no
+  longer passes, also with `--check`. Dossiers made before keep the rule they were made with.
+
+- **`bpc dossier`: tests that JUnit marks as not run, and failures in an XML namespace, counted as passed.** Two
+  test names that differ only after the length shown, or in spaces, also counted as one. Both are fixed.
+- **`bpc dossier`: control characters in a name could change what a terminal or the document shows.** They are
+  now shown as `[U+001B]`.
+
 ### Changed
 
 - **EU AI Act catalog brought up to Regulation (EU) 2026/1744** (OJ L, 2026/1744, 24.7.2026). Article 4 now asks
@@ -18,6 +36,20 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
   the dates.
 
 ### Added
+
+- **Proof dossier: more sources, and unsigned dossiers.** `bpc dossier build` takes design rules with their
+  recorded red and green runs (`--design`, format `bulletproof.design-run.v1`), and a check record without
+  its output (`--check-record`, commands only). JavaScript and TypeScript tests are matched to requirements by
+  title (`FR-2: rejects bad urls`) and by file path. `--unsigned` makes a dossier marked UNSIGNED in its first
+  line, and `verify --unsigned` (in Python: `verify_dossier(..., unsigned=True)`) checks it against its own evidence without ever printing VERIFIED or exiting 0. A dossier can be built from recorded checks or a green design run without
+  JUnit. The document now says that the link between a test and a requirement is the builder's claim.
+- **Proof dossier: dropped findings and changed tests are shown.** With the design gate's summary attached, the document lists
+  every finding the operator dropped, with the question, the operator's words and the time. A requirement whose design rule
+  passed with a test that changed after its first run is "Passed, test changed, review not recorded": counted apart
+  (`unreviewed` in the summary, only when there is one) and not as proven.
+- **Dossiers stay verifiable when bpc changes.** Each carries the edition of its rules and text (now 3), and
+  `verify` works it out and renders it by that edition. A dossier made by 0.2.0 verifies, with a warning that
+  its rules were looser; one of a newer edition asks for a newer bpc and is not called changed.
 
 - **Recorded checks in the proof dossier** (`bpc dossier build --check RECORD.json`, repeatable). A
   record is one run of a declared check command or of a guard hook, in conductor-kernel's

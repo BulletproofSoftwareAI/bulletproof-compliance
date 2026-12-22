@@ -1,0 +1,318 @@
+{
+  "attachments": [
+    {
+      "path": "evidence/attachments/01-threat-model.md",
+      "sha256": "1e24355686a4999b01d1b49ffc1351beea211039b6f335cc3d873ce44e0aa0d6"
+    }
+  ],
+  "build": {
+    "commit": "7897df7bc685f74f129043423e6fef759513f966",
+    "id": "build-0001",
+    "initiated_at": "2026-12-14T12:00:00Z",
+    "project": "demo",
+    "tier": "STANDARD"
+  },
+  "checks": [
+    {
+      "check": "lint",
+      "command": "ruff check .",
+      "commit": "7897df7bc685f74f129043423e6fef759513f966",
+      "declared": true,
+      "exit_code": 0,
+      "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "finished_at": "2026-12-22T01:00:00Z",
+      "hook_decision": null,
+      "kind": "command",
+      "other_code": false,
+      "output_path": "evidence/checks/01-lint.out",
+      "output_sha256": "6c976049d1ffbb4ac87f3bda9a1487335c5d3abd3585241c3785acd32b315840",
+      "path": "evidence/checks/01-lint.json",
+      "sha256": "574e694f74f9b43d90c70bfa46228d4994f04373f0259165c05d531549414526",
+      "timed_out": false,
+      "verdict": "passed"
+    },
+    {
+      "check": "type",
+      "command": "mypy src",
+      "commit": "7897df7bc685f74f129043423e6fef759513f966",
+      "declared": true,
+      "exit_code": 0,
+      "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "finished_at": "2026-12-22T01:00:00Z",
+      "hook_decision": null,
+      "kind": "command",
+      "other_code": false,
+      "output_path": null,
+      "output_sha256": "6c976049d1ffbb4ac87f3bda9a1487335c5d3abd3585241c3785acd32b315840",
+      "path": "evidence/checks/02-type.json",
+      "sha256": "bbb42a1c3185e20d2bf4f8997397845cf1333015c1bcadb630571a67c3ea51fe",
+      "timed_out": false,
+      "verdict": "passed"
+    }
+  ],
+  "created_at": "2026-12-22T12:00:00.000000Z",
+  "design": [
+    {
+      "code_changed_during_run": false,
+      "path": "evidence/design/01-design-red.json",
+      "revised": [],
+      "rules": [
+        {
+          "already_met": null,
+          "command_changed_after_red": false,
+          "commit": "1111111111111111111111111111111111111111",
+          "ended_badly": false,
+          "exit_code": 1,
+          "file": "tests/test_names.py",
+          "fingerprint": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "id": "SEC-1",
+          "kind": "security",
+          "other_code": false,
+          "outcome": "failed",
+          "output_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "requirements": [
+            "SC-1"
+          ],
+          "result": "failed",
+          "rule": "an empty name is refused",
+          "started_at": "2026-12-21T23:00:00.000000Z",
+          "test": "test_refuses_empty",
+          "test_changed_after_red": false,
+          "test_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "run": "red",
+      "sha256": "ff1ace37afd76e7e2e8c77037cdbcf34c674df0a5e440d2ed96da8d2e6e3dd34"
+    },
+    {
+      "code_changed_during_run": false,
+      "path": "evidence/design/02-design-green.json",
+      "revised": [],
+      "rules": [
+        {
+          "already_met": null,
+          "command_changed_after_red": false,
+          "commit": "7897df7bc685f74f129043423e6fef759513f966",
+          "ended_badly": false,
+          "exit_code": 0,
+          "file": "tests/test_names.py",
+          "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": "SEC-1",
+          "kind": "security",
+          "other_code": false,
+          "outcome": "passed",
+          "output_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "requirements": [
+            "SC-1"
+          ],
+          "result": "passed",
+          "rule": "an empty name is refused",
+          "started_at": "2026-12-22T01:02:03.000004Z",
+          "test": "test_refuses_empty",
+          "test_changed_after_red": false,
+          "test_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "run": "green",
+      "sha256": "91e6ab4419c926967d96557e43a7d195d6eebf683759231a71b1c29990439a7b"
+    }
+  ],
+  "edition": 3,
+  "evidence": {
+    "brd_tracker": {
+      "path": "evidence/build/BRD-tracker.json",
+      "sha256": "2ced560125d96cb17ecccea5d1345aa62c37b8d11672ad9e03e92a5bd5bcce55"
+    },
+    "conductor_state": {
+      "path": "evidence/build/conductor-state.json",
+      "sha256": "432d6d6180eccdaaaa55422276d295c5fad232a05a0b664c91547293ae26e46b"
+    }
+  },
+  "format": "bpc.proof-dossier.v1",
+  "notes": [
+    "evidence/runs/01-junit.xml: names no commit for 6 of its tests; that they ran on this build's commit is the word of whoever made this dossier",
+    "The recorded checks and design rules are held to the commit they name; changes that were not committed then do not show"
+  ],
+  "requirements": [
+    {
+      "description": "Shorten a URL.",
+      "id": "FR-1",
+      "priority": "critical",
+      "tests": [
+        {
+          "basis": "named",
+          "outcome": "passed",
+          "run": "evidence/runs/01-junit.xml",
+          "test": "tests.test_links::test_FR_1_FR_2_round_trip"
+        },
+        {
+          "basis": "named",
+          "outcome": "passed",
+          "run": "evidence/runs/01-junit.xml",
+          "test": "tests.test_links::test_FR_1_create_returns_201"
+        }
+      ],
+      "tracker_status": "complete",
+      "unseen_test_files": [],
+      "unsettled_rule_tests": [],
+      "verdict": "proven"
+    },
+    {
+      "description": "Reject bad URLs | with a pipe and a newline.",
+      "id": "FR-2",
+      "priority": null,
+      "tests": [
+        {
+          "basis": "named",
+          "outcome": "passed",
+          "run": "evidence/runs/01-junit.xml",
+          "test": "tests.test_links::test_FR_1_FR_2_round_trip"
+        },
+        {
+          "basis": "named",
+          "outcome": "passed",
+          "run": "evidence/runs/01-junit.xml",
+          "test": "tests.test_urls::test_FR_2_rejects_javascript[javascript:x]"
+        }
+      ],
+      "tracker_status": "complete",
+      "unseen_test_files": [],
+      "unsettled_rule_tests": [],
+      "verdict": "proven"
+    },
+    {
+      "description": "Count clicks.",
+      "id": "FR-10",
+      "priority": null,
+      "tests": [
+        {
+          "basis": "named",
+          "outcome": "failed",
+          "run": "evidence/runs/01-junit.xml",
+          "test": "tests.test_clicks::test_FR_10_counts"
+        }
+      ],
+      "tracker_status": "complete",
+      "unseen_test_files": [],
+      "unsettled_rule_tests": [],
+      "verdict": "failing"
+    },
+    {
+      "description": "Fast enough.",
+      "id": "NFR-1",
+      "priority": null,
+      "tests": [
+        {
+          "basis": "test_file",
+          "outcome": "passed",
+          "run": "evidence/runs/01-junit.xml",
+          "test": "tests.test_perf::test_latency_budget"
+        },
+        {
+          "basis": "test_file",
+          "outcome": "skipped",
+          "run": "evidence/runs/01-junit.xml",
+          "test": "tests.test_perf::test_latency_cold"
+        }
+      ],
+      "tracker_status": "implemented",
+      "unseen_test_files": [],
+      "unsettled_rule_tests": [],
+      "verdict": "no_passing_run"
+    },
+    {
+      "description": "Scan for secrets.",
+      "id": "SC-1",
+      "priority": null,
+      "tests": [
+        {
+          "basis": "rule",
+          "outcome": "passed",
+          "run": "evidence/design/02-design-green.json",
+          "test": "tests/test_names.py::test_refuses_empty"
+        }
+      ],
+      "tracker_status": "implemented",
+      "unseen_test_files": [],
+      "unsettled_rule_tests": [],
+      "verdict": "proven"
+    }
+  ],
+  "runs": [
+    {
+      "counts": {
+        "error": 0,
+        "failed": 1,
+        "other_commit": 0,
+        "passed": 4,
+        "skipped": 1
+      },
+      "path": "evidence/runs/01-junit.xml",
+      "sha256": "4b6b3f3532076a58985841415062a6c55ad3403489a684440d07a1b72262ddfd",
+      "timestamp": "2026-12-19T08:14:11.131715-05:00"
+    }
+  ],
+  "scans": [
+    {
+      "completed": true,
+      "findings": 2,
+      "path": "evidence/scans/01-gitleaks.json",
+      "sha256": "8835b50feef2f484f3281d4c1b3f6d9813d9b9ff0b9efea4b9820f6caf2d0e44",
+      "tool": "gitleaks"
+    },
+    {
+      "completed": true,
+      "findings": 0,
+      "path": "evidence/scans/02-semgrep.json",
+      "sha256": "c05f24b6468cb71c21a9d183d0c65a303274dc7fa9902c2921136d15d0778e6e",
+      "tool": "semgrep"
+    },
+    {
+      "completed": true,
+      "findings": 1,
+      "path": "evidence/scans/03-trivy.json",
+      "sha256": "59bcce131d466b4d1ebdf315d719b4ea1d203f0fd1788dc9371c3f36ad9624ea",
+      "tool": "trivy"
+    },
+    {
+      "completed": true,
+      "findings": 3,
+      "path": "evidence/scans/04-grype.sarif",
+      "sha256": "dec2575ff3366007b5bc25debc3e3e0effc45df069e45cee8329768247e6e915",
+      "tool": "grype"
+    }
+  ],
+  "signer": {
+    "kid": "jIPMUmvgV8jQz-8efULNtF_eCE5YnZHJRN4ujKEGPhg",
+    "public_key": "DnaFd8XDevZX3FbJDEHO_yMBSUP5BKIPqtlmnxpwo5Q"
+  },
+  "signoff": {
+    "gates": [
+      {
+        "gate": "post_implementation",
+        "verdict": "pass"
+      },
+      {
+        "gate": "post_qa",
+        "verdict": "advisory_pass_with_findings"
+      },
+      {
+        "gate": "pre_release",
+        "verdict": "pass"
+      }
+    ],
+    "release_candidate": {
+      "candidate_tag": "v1.0.0-rc.1",
+      "missing": [
+        "secret_findings"
+      ],
+      "status": "refused"
+    }
+  },
+  "summary": {
+    "failing": 1,
+    "no_passing_run": 1,
+    "proven": 3,
+    "requirements": 5
+  }
+}

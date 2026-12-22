@@ -1,0 +1,716 @@
+{
+  "attachments": [
+    {
+      "path": "evidence/attachments/01-threat-model.md",
+      "sha256": "1e24355686a4999b01d1b49ffc1351beea211039b6f335cc3d873ce44e0aa0d6"
+    },
+    {
+      "path": "evidence/attachments/02-design-summary.json",
+      "sha256": "37cda6965972b72e2b35a121d5be016755a4288728e5fa879c98b1b5dd9ce74e"
+    }
+  ],
+  "build": {
+    "commit": "7897df7bc685f74f129043423e6fef759513f966",
+    "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "id": "build-0001",
+    "initiated_at": "2026-12-14T12:00:00Z",
+    "project": "demo",
+    "tier": "STANDARD"
+  },
+  "checks": [
+    {
+      "check": "guard",
+      "command": "guard.sh",
+      "commit": "7897df7bc685f74f129043423e6fef759513f966",
+      "declared": false,
+      "exit_code": 0,
+      "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "finished_at": "2026-12-22T01:00:00Z",
+      "hook_decision": "block",
+      "kind": "hook",
+      "other_code": false,
+      "output_path": "evidence/checks/01-guard.out",
+      "output_sha256": "bf0f53649772913c97a2cb3347a76f97c0bd3468e903f598a5eb72542a084902",
+      "path": "evidence/checks/01-guard.json",
+      "sha256": "4c2a3ecc6e4552dd0822081ff5e775a175bcb63fea3647168d389e6975662222",
+      "timed_out": false,
+      "verdict": "refused"
+    },
+    {
+      "check": "old",
+      "command": "ruff check .",
+      "commit": "1111111111111111111111111111111111111111",
+      "declared": true,
+      "exit_code": 0,
+      "fingerprint": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+      "finished_at": "2026-12-22T01:00:00Z",
+      "hook_decision": null,
+      "kind": "command",
+      "other_code": true,
+      "output_path": null,
+      "output_sha256": "6c976049d1ffbb4ac87f3bda9a1487335c5d3abd3585241c3785acd32b315840",
+      "path": "evidence/checks/02-old.json",
+      "sha256": "2db1a7178a86bfac558af2061110459036ec1b1cf4cbafce9d8ae92e7c6d5f30",
+      "timed_out": false,
+      "verdict": "refused"
+    },
+    {
+      "check": "type",
+      "command": "mypy src",
+      "commit": "7897df7bc685f74f129043423e6fef759513f966",
+      "declared": true,
+      "exit_code": 0,
+      "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "finished_at": "2026-12-22T01:00:00Z",
+      "hook_decision": null,
+      "kind": "command",
+      "other_code": false,
+      "output_path": null,
+      "output_sha256": "6c976049d1ffbb4ac87f3bda9a1487335c5d3abd3585241c3785acd32b315840",
+      "path": "evidence/checks/03-type.json",
+      "sha256": "bbb42a1c3185e20d2bf4f8997397845cf1333015c1bcadb630571a67c3ea51fe",
+      "timed_out": false,
+      "verdict": "passed"
+    }
+  ],
+  "created_at": "2026-12-22T12:00:00.000000Z",
+  "design": [
+    {
+      "code_changed_during_run": false,
+      "path": "evidence/design/01-more-red.json",
+      "revised": [
+        "GONE (removed)"
+      ],
+      "rules": [
+        {
+          "already_met": null,
+          "command_changed_after_red": false,
+          "commit": "1111111111111111111111111111111111111111",
+          "ended_badly": false,
+          "exit_code": 1,
+          "file": "tests/test_names.py",
+          "fingerprint": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "id": "FIRST",
+          "kind": "security",
+          "other_code": false,
+          "outcome": "failed",
+          "output_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "requirements": [
+            "SC-1"
+          ],
+          "result": "failed",
+          "rule": "an empty name is refused",
+          "started_at": "2026-12-21T23:00:00.000000Z",
+          "test": "FIRST",
+          "test_changed_after_red": false,
+          "test_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "already_met": null,
+          "command_changed_after_red": false,
+          "commit": "1111111111111111111111111111111111111111",
+          "ended_badly": false,
+          "exit_code": 1,
+          "file": "tests/test_names.py",
+          "fingerprint": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "id": "LATE",
+          "kind": "security",
+          "other_code": false,
+          "outcome": "failed",
+          "output_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "red_was": "not before",
+          "requirements": [
+            "SC-1"
+          ],
+          "result": "failed",
+          "rule": "an empty name is refused",
+          "started_at": "2026-12-23T00:00:00Z",
+          "test": "LATE",
+          "test_changed_after_red": false,
+          "test_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "already_met": "src/a.py",
+          "command_changed_after_red": false,
+          "commit": "1111111111111111111111111111111111111111",
+          "ended_badly": false,
+          "exit_code": 1,
+          "file": "tests/test_names.py",
+          "fingerprint": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "id": "MET",
+          "kind": "security",
+          "other_code": false,
+          "outcome": "passed",
+          "output_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "requirements": [
+            "SC-1"
+          ],
+          "result": "passed",
+          "rule": "an empty name is refused",
+          "started_at": "2026-12-21T23:00:00.000000Z",
+          "test": "MET",
+          "test_changed_after_red": false,
+          "test_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "already_met": null,
+          "command_changed_after_red": false,
+          "commit": "1111111111111111111111111111111111111111",
+          "ended_badly": false,
+          "exit_code": 1,
+          "file": "tests/test_names.py",
+          "fingerprint": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "id": "ONLYRED",
+          "kind": "security",
+          "other_code": false,
+          "outcome": "failed",
+          "output_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "requirements": [
+            "SC-1"
+          ],
+          "result": "failed",
+          "rule": "an empty name is refused",
+          "started_at": "2026-12-21T23:00:00.000000Z",
+          "test": "ONLYRED",
+          "test_changed_after_red": false,
+          "test_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "already_met": null,
+          "command_changed_after_red": false,
+          "commit": "7897df7bc685f74f129043423e6fef759513f966",
+          "ended_badly": false,
+          "exit_code": 1,
+          "file": "tests/test_names.py",
+          "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": "SAME",
+          "kind": "security",
+          "other_code": false,
+          "outcome": "failed",
+          "output_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "red_was": "on the same code",
+          "requirements": [
+            "SC-1"
+          ],
+          "result": "failed",
+          "rule": "an empty name is refused",
+          "started_at": "2026-12-21T23:00:00.000000Z",
+          "test": "SAME",
+          "test_changed_after_red": false,
+          "test_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "run": "red",
+      "sha256": "06d4ab2e6813113a14874c9fd329bf4a39b0140eba60073c9de9f3504d58d47e"
+    },
+    {
+      "code_changed_during_run": false,
+      "path": "evidence/design/02-more-green.json",
+      "revised": [],
+      "rules": [
+        {
+          "already_met": null,
+          "command_changed_after_red": false,
+          "commit": "7897df7bc685f74f129043423e6fef759513f966",
+          "ended_badly": false,
+          "exit_code": 0,
+          "file": "tests/test_names.py",
+          "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": "CHANGED",
+          "kind": "security",
+          "other_code": false,
+          "outcome": null,
+          "output_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "requirements": [
+            "SC-1"
+          ],
+          "result": "passed",
+          "rule": "an empty name is refused",
+          "started_at": "2026-12-22T01:02:03.000004Z",
+          "test": "CHANGED",
+          "test_changed_after_red": true,
+          "test_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "unreviewed": true
+        },
+        {
+          "already_met": null,
+          "command_changed_after_red": true,
+          "commit": "7897df7bc685f74f129043423e6fef759513f966",
+          "ended_badly": false,
+          "exit_code": 0,
+          "file": "tests/test_names.py",
+          "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": "COMMAND",
+          "kind": "security",
+          "other_code": false,
+          "outcome": null,
+          "output_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "requirements": [
+            "SC-1"
+          ],
+          "result": "passed",
+          "rule": "an empty name is refused",
+          "started_at": "2026-12-22T01:02:03.000004Z",
+          "test": "COMMAND",
+          "test_changed_after_red": false,
+          "test_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "already_met": null,
+          "command_changed_after_red": false,
+          "commit": "7897df7bc685f74f129043423e6fef759513f966",
+          "ended_badly": true,
+          "exit_code": -9,
+          "file": "tests/test_names.py",
+          "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": "ENDED",
+          "kind": "security",
+          "other_code": false,
+          "outcome": null,
+          "output_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "requirements": [
+            "SC-1"
+          ],
+          "result": "passed",
+          "rule": "an empty name is refused",
+          "started_at": "2026-12-22T01:02:03.000004Z",
+          "test": "ENDED",
+          "test_changed_after_red": false,
+          "test_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "already_met": null,
+          "command_changed_after_red": false,
+          "commit": "7897df7bc685f74f129043423e6fef759513f966",
+          "ended_badly": false,
+          "exit_code": 0,
+          "file": "tests/test_names.py",
+          "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": "FIRST",
+          "kind": "security",
+          "other_code": false,
+          "outcome": "passed",
+          "output_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "requirements": [
+            "SC-1"
+          ],
+          "result": "passed",
+          "rule": "an empty name is refused",
+          "started_at": "2026-12-22T01:02:03.000004Z",
+          "test": "FIRST",
+          "test_changed_after_red": false,
+          "test_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "already_met": null,
+          "command_changed_after_red": false,
+          "commit": "7897df7bc685f74f129043423e6fef759513f966",
+          "ended_badly": false,
+          "exit_code": 0,
+          "file": "tests/test_names.py",
+          "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": "LATE",
+          "kind": "security",
+          "other_code": false,
+          "outcome": "passed",
+          "output_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "requirements": [
+            "SC-1"
+          ],
+          "result": "passed",
+          "rule": "an empty name is refused",
+          "started_at": "2026-12-22T01:02:03.000004Z",
+          "test": "LATE",
+          "test_changed_after_red": false,
+          "test_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "already_met": "src/a.py",
+          "command_changed_after_red": false,
+          "commit": "7897df7bc685f74f129043423e6fef759513f966",
+          "ended_badly": false,
+          "exit_code": 0,
+          "file": "tests/test_names.py",
+          "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": "MET",
+          "kind": "security",
+          "other_code": false,
+          "outcome": "passed",
+          "output_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "requirements": [
+            "SC-1"
+          ],
+          "result": "passed",
+          "rule": "an empty name is refused",
+          "started_at": "2026-12-22T01:02:03.000004Z",
+          "test": "MET",
+          "test_changed_after_red": false,
+          "test_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "already_met": null,
+          "command_changed_after_red": false,
+          "commit": "7897df7bc685f74f129043423e6fef759513f966",
+          "ended_badly": false,
+          "exit_code": 0,
+          "file": "tests/test_names.py",
+          "fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "id": "OTHER",
+          "kind": "security",
+          "other_code": true,
+          "outcome": null,
+          "output_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "requirements": [
+            "SC-1"
+          ],
+          "result": "passed",
+          "rule": "an empty name is refused",
+          "started_at": "2026-12-22T01:02:03.000004Z",
+          "test": "OTHER",
+          "test_changed_after_red": false,
+          "test_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "already_met": null,
+          "command_changed_after_red": false,
+          "commit": "7897df7bc685f74f129043423e6fef759513f966",
+          "ended_badly": false,
+          "exit_code": 0,
+          "file": "tests/test_names.py",
+          "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": "REVIEW",
+          "kind": "security",
+          "other_code": false,
+          "outcome": null,
+          "output_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "requirements": [
+            "SC-3"
+          ],
+          "result": "passed",
+          "rule": "an empty name is refused",
+          "started_at": "2026-12-22T01:02:03.000004Z",
+          "test": "REVIEW",
+          "test_changed_after_red": true,
+          "test_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "unreviewed": true
+        },
+        {
+          "already_met": null,
+          "command_changed_after_red": false,
+          "commit": "7897df7bc685f74f129043423e6fef759513f966",
+          "contradicted": true,
+          "ended_badly": false,
+          "exit_code": 0,
+          "file": "tests/test_names.py",
+          "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": "SAME",
+          "kind": "security",
+          "other_code": false,
+          "outcome": null,
+          "output_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "requirements": [
+            "SC-1"
+          ],
+          "result": "passed",
+          "rule": "an empty name is refused",
+          "started_at": "2026-12-22T01:02:03.000004Z",
+          "test": "SAME",
+          "test_changed_after_red": false,
+          "test_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "already_met": null,
+          "command_changed_after_red": false,
+          "commit": "7897df7bc685f74f129043423e6fef759513f966",
+          "ended_badly": false,
+          "exit_code": 0,
+          "file": "tests/test_names.py",
+          "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": "SKIP",
+          "kind": "security",
+          "other_code": false,
+          "outcome": null,
+          "output_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "requirements": [
+            "SC-1"
+          ],
+          "result": "skipped",
+          "rule": "an empty name is refused",
+          "started_at": "2026-12-22T01:02:03.000004Z",
+          "test": "SKIP",
+          "test_changed_after_red": false,
+          "test_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "already_met": null,
+          "command_changed_after_red": false,
+          "commit": "7897df7bc685f74f129043423e6fef759513f966",
+          "ended_badly": false,
+          "exit_code": 0,
+          "file": "tests/test_names.py",
+          "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": "UNKNOWN",
+          "kind": "security",
+          "other_code": false,
+          "outcome": "passed",
+          "output_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "requirements": [
+            "SC-9"
+          ],
+          "result": "passed",
+          "rule": "an empty name is refused",
+          "started_at": "2026-12-22T01:02:03.000004Z",
+          "test": "UNKNOWN",
+          "test_changed_after_red": false,
+          "test_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "run": "green",
+      "sha256": "2933ee3b4157cc8c40c0b248b7e7f750f1e96bc671d7aa7c0e9722c791124b20"
+    }
+  ],
+  "dropped": [
+    {
+      "at": "2026-12-22T11:44:24.257773Z",
+      "finding": "3:security_impl:HIGH-1",
+      "path": "evidence/attachments/02-design-summary.json",
+      "question": "HIGH-1 was wrong. Drop it?",
+      "severity": "HIGH",
+      "words": "Drop it"
+    }
+  ],
+  "edition": 3,
+  "evidence": {
+    "brd_tracker": {
+      "path": "evidence/build/BRD-tracker.json",
+      "sha256": "fc48a80503308f25e09b6fd202ae89843ec794deab224db55bcde829addd2278"
+    },
+    "conductor_state": {
+      "path": "evidence/build/conductor-state.json",
+      "sha256": "432d6d6180eccdaaaa55422276d295c5fad232a05a0b664c91547293ae26e46b"
+    }
+  },
+  "format": "bpc.proof-dossier.v1",
+  "notes": [
+    "evidence/runs/01-other.xml: 1 tests ran on another commit than this build's, so their results do not count",
+    "evidence/runs/02-junit.xml: names no commit for 6 of its tests; that they ran on this build's commit is the word of whoever made this dossier",
+    "evidence/design/02-more-green.json: the rule UNKNOWN names SC-9, which is not in the tracker",
+    "evidence/design/01-more-red.json: rules changed or removed after their first run: GONE (removed)",
+    "BRD-tracker.json: a test name cannot tell FR-2 and FR_2 apart, so it names none of them"
+  ],
+  "requirements": [
+    {
+      "description": "Shorten a URL.",
+      "id": "FR-1",
+      "priority": null,
+      "tests": [
+        {
+          "basis": "named",
+          "outcome": "passed",
+          "run": "evidence/runs/02-junit.xml",
+          "test": "tests.test_links::test_FR_1_FR_2_round_trip"
+        },
+        {
+          "basis": "named",
+          "outcome": "passed",
+          "run": "evidence/runs/02-junit.xml",
+          "test": "tests.test_links::test_FR_1_create_returns_201"
+        }
+      ],
+      "tracker_status": null,
+      "unseen_test_files": [
+        "tests/never_ran.py"
+      ],
+      "unsettled_rule_tests": [],
+      "verdict": "no_passing_run"
+    },
+    {
+      "description": "x‮y",
+      "id": "FR-2",
+      "priority": null,
+      "tests": [],
+      "tracker_status": null,
+      "unseen_test_files": [],
+      "unsettled_rule_tests": [],
+      "verdict": "no_passing_run"
+    },
+    {
+      "description": "",
+      "id": "FR_2",
+      "priority": null,
+      "tests": [],
+      "tracker_status": null,
+      "unseen_test_files": [],
+      "unsettled_rule_tests": [],
+      "verdict": "no_passing_run"
+    },
+    {
+      "description": "",
+      "id": "SC-1",
+      "priority": null,
+      "tests": [
+        {
+          "basis": "rule",
+          "outcome": "passed_but_test_changed",
+          "run": "evidence/design/02-more-green.json",
+          "test": "tests/test_names.py::CHANGED"
+        },
+        {
+          "basis": "rule",
+          "outcome": "passed",
+          "run": "evidence/design/02-more-green.json",
+          "test": "tests/test_names.py::FIRST"
+        },
+        {
+          "basis": "rule",
+          "outcome": "passed",
+          "run": "evidence/design/02-more-green.json",
+          "test": "tests/test_names.py::LATE"
+        },
+        {
+          "basis": "rule",
+          "outcome": "passed",
+          "run": "evidence/design/02-more-green.json",
+          "test": "tests/test_names.py::MET"
+        },
+        {
+          "basis": "named",
+          "outcome": "other_commit",
+          "run": "evidence/runs/01-other.xml",
+          "test": "t::test_SC_1"
+        }
+      ],
+      "tracker_status": null,
+      "unseen_test_files": [],
+      "unsettled_rule_tests": [
+        "tests/test_names.py::CHANGED",
+        "tests/test_names.py::COMMAND",
+        "tests/test_names.py::ENDED",
+        "tests/test_names.py::ONLYRED",
+        "tests/test_names.py::OTHER",
+        "tests/test_names.py::SAME",
+        "tests/test_names.py::SKIP"
+      ],
+      "verdict": "no_passing_run"
+    },
+    {
+      "description": "",
+      "id": "SC-2",
+      "priority": null,
+      "tests": [],
+      "tracker_status": null,
+      "unseen_test_files": [],
+      "unsettled_rule_tests": [],
+      "verdict": "no_passing_run"
+    },
+    {
+      "description": "",
+      "id": "SC-3",
+      "priority": null,
+      "tests": [
+        {
+          "basis": "rule",
+          "outcome": "passed_but_test_changed",
+          "run": "evidence/design/02-more-green.json",
+          "test": "tests/test_names.py::REVIEW"
+        }
+      ],
+      "tracker_status": null,
+      "unseen_test_files": [],
+      "unsettled_rule_tests": [
+        "tests/test_names.py::REVIEW"
+      ],
+      "verdict": "unreviewed"
+    }
+  ],
+  "runs": [
+    {
+      "counts": {
+        "error": 0,
+        "failed": 0,
+        "other_commit": 1,
+        "passed": 0,
+        "skipped": 0
+      },
+      "path": "evidence/runs/01-other.xml",
+      "sha256": "c67980e787e64bb5e04c35fef589a7204780112978bebae109deaaac63a690ac",
+      "timestamp": null
+    },
+    {
+      "counts": {
+        "error": 0,
+        "failed": 1,
+        "other_commit": 0,
+        "passed": 4,
+        "skipped": 1
+      },
+      "path": "evidence/runs/02-junit.xml",
+      "sha256": "4b6b3f3532076a58985841415062a6c55ad3403489a684440d07a1b72262ddfd",
+      "timestamp": "2026-12-19T08:14:11.131715-05:00"
+    }
+  ],
+  "scans": [
+    {
+      "completed": true,
+      "findings": 2,
+      "path": "evidence/scans/01-gitleaks.json",
+      "sha256": "8835b50feef2f484f3281d4c1b3f6d9813d9b9ff0b9efea4b9820f6caf2d0e44",
+      "tool": "gitleaks"
+    },
+    {
+      "completed": true,
+      "findings": 0,
+      "path": "evidence/scans/02-semgrep.json",
+      "sha256": "c05f24b6468cb71c21a9d183d0c65a303274dc7fa9902c2921136d15d0778e6e",
+      "tool": "semgrep"
+    },
+    {
+      "completed": true,
+      "findings": 1,
+      "path": "evidence/scans/03-trivy.json",
+      "sha256": "59bcce131d466b4d1ebdf315d719b4ea1d203f0fd1788dc9371c3f36ad9624ea",
+      "tool": "trivy"
+    },
+    {
+      "completed": true,
+      "findings": 3,
+      "path": "evidence/scans/04-grype.sarif",
+      "sha256": "dec2575ff3366007b5bc25debc3e3e0effc45df069e45cee8329768247e6e915",
+      "tool": "grype"
+    }
+  ],
+  "signer": {
+    "kid": "jIPMUmvgV8jQz-8efULNtF_eCE5YnZHJRN4ujKEGPhg",
+    "public_key": "DnaFd8XDevZX3FbJDEHO_yMBSUP5BKIPqtlmnxpwo5Q"
+  },
+  "signoff": {
+    "gates": [
+      {
+        "gate": "post_implementation",
+        "verdict": "pass"
+      },
+      {
+        "gate": "post_qa",
+        "verdict": "advisory_pass_with_findings"
+      },
+      {
+        "gate": "pre_release",
+        "verdict": "pass"
+      }
+    ],
+    "release_candidate": {
+      "candidate_tag": "v1.0.0-rc.1",
+      "missing": [
+        "secret_findings"
+      ],
+      "status": "refused"
+    }
+  },
+  "summary": {
+    "failing": 0,
+    "no_passing_run": 5,
+    "proven": 0,
+    "requirements": 6,
+    "unreviewed": 1
+  }
+}
