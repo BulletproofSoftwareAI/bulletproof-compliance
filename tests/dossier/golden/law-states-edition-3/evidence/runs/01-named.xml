@@ -1,0 +1,1 @@
+<testsuite name="a"><properties><property name="commit" value="7897df7bc685f74f129043423e6fef759513f966"/></properties><testcase classname="tests.test_a" name="test_FR_1_a"></testcase><testcase classname="tests.test_a" name="test_FR_4_a"><failure/></testcase></testsuite>

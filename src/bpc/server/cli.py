@@ -42,6 +42,13 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from ..controls.laws import LawError
+
+try:  # a broken law file stops this command, by name; a law never silently goes missing
+    from ..controls import frameworks  # noqa: F401
+except LawError as exc:
+    raise SystemExit(f"bpcd: {exc}") from None
+
 from ..core.ledger import LedgerError
 from ..docs.base import DocumentError
 from ..docs.agents import issue_agent_inventory

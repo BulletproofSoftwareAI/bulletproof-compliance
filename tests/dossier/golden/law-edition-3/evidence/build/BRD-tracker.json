@@ -1,0 +1,18 @@
+{
+ "requirements": [
+  {
+   "id": "FR-1",
+   "description": "Erase an account",
+   "status": "complete",
+   "legal_refs": [
+    "gdpr-2016-679:Art.17.1",
+    "gdpr-2016-679:Art.32.1.d"
+   ]
+  },
+  {
+   "id": "FR-2",
+   "description": "Refuse bad links",
+   "status": "complete"
+  }
+ ]
+}

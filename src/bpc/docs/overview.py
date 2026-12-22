@@ -26,11 +26,12 @@ from typing import Any
 
 from ..controls.engine import ORG_PROJECT, ControlResult, ControlSet, default_controls, evaluate, requirement_status
 from ..controls.frameworks import FRAMEWORKS
+from ..controls.laws import STATES as LAW_STATES
 from ..core.ledger import Ledger
 from ..core.signing import Signer
 from . import base, provenance
 from .base import CheckpointRef, DocumentError
-from .conformance import STATUS_TEXT, STATUSES, catalog_sha256
+from .conformance import LAW_STATUS_TEXT, STATUS_TEXT, STATUSES, catalog_sha256
 from .conformance import doc_type as conformance_doc_type
 from .issue import ISSUED_TYPE, DocumentKind, IssuedDocument, Seal, issue_document
 from .poam import DOC_TYPE as POAM_DOC_TYPE
@@ -130,14 +131,18 @@ def build_model(ledger: Ledger, *, project: str, subject: dict[str, Any], checkp
     status_counts = Counter(r.status for r in results)
 
     # Framework posture (template 3 and 23).
-    posture = []
+    posture, laws = [], []
     for fw_id, fw in FRAMEWORKS.items():
         reqs = requirement_status(results, controls, fw_id)
         counts = Counter(r["status"] for r in reqs)
-        posture.append({"id": fw_id, "title": fw.title, "total": len(reqs),
-                        "counts": [(s, counts.get(s, 0)) for s in STATUSES], "met": counts.get("met", 0),
-                        "covered": len(reqs) - counts.get("not_covered", 0),
-                        "report": latest_issued(conformance_doc_type(fw_id), {"framework": fw_id})})
+        row = {"id": fw_id, "title": fw.title, "total": len(reqs),
+               "report": latest_issued(conformance_doc_type(fw_id), {"framework": fw_id})}
+        if fw.law:
+            laws.append({**row, "text_version": fw.law.text_version,
+                         "counts": [(s, counts.get(s, 0)) for s in LAW_STATES]})
+            continue
+        posture.append({**row, "counts": [(s, counts.get(s, 0)) for s in STATUSES], "met": counts.get("met", 0),
+                        "covered": len(reqs) - counts.get("not_covered", 0)})
 
     # AI activity (template 17).
     agents = [r for r in recs if r["type"] in AGENT_TYPES]
@@ -212,6 +217,8 @@ def build_model(ledger: Ledger, *, project: str, subject: dict[str, Any], checkp
         "status_counts": [(s, status_counts.get(s, 0))
                           for s in ("satisfied", "failing", "stale", "risk_accepted", "no_population")],
         "posture": posture,
+        "laws": laws,
+        "law_status_text": LAW_STATUS_TEXT,
         "status_text": STATUS_TEXT,
         "statuses": STATUSES,
         "controls": control_rows,
@@ -225,7 +232,8 @@ def build_model(ledger: Ledger, *, project: str, subject: dict[str, Any], checkp
         "assurance": {"project": by_assurance(recs), "org": by_assurance(org_recs)},
         "not_covered": NOT_COVERED,
         "evidence": sorted(evidence.values(), key=lambda e: (e["project"] != project, e["project"], e["seq"])),
-        "checks_summary": {p["id"]: f"{p['met']}/{p['total']}" for p in posture},
+        "checks_summary": {p["id"]: f"{p['met']}/{p['total']}" for p in posture}
+        | {p["id"]: f"{dict(p['counts'])['evidence_shown']}/{p['total']} evidence shown" for p in laws},
     }
 
 

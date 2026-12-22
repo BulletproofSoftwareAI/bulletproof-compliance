@@ -391,7 +391,7 @@ def mount_portal(app: FastAPI) -> None:
             "project": proj, "size": svc.ledger.size(project), "docs": issued_docs(svc, project)[::-1],
             "pulls": sorted(pulls.values(), key=lambda a: (a["repo"], -a["pr"])),
             "frameworks": [(f.id, f.title) for f in FRAMEWORKS.values()
-                           if any(m["framework"] == f.id for c in svc.controls.controls for m in c.mappings)],
+                           if f.law or any(m["framework"] == f.id for c in svc.controls.controls for m in c.mappings)],
             "can_issue": s[0].has(*ISSUE_ROLES), "can_audit": s[0].has(*AUDIT_ROLES), "error": None}, s)
 
     @app.post("/projects/{project}/documents")

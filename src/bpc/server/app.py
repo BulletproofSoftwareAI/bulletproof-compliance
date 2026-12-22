@@ -966,7 +966,10 @@ def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_clie
             counts: dict[str, int] = {}
             for r in reqs:
                 counts[r["status"]] = counts.get(r["status"], 0) + 1
+            law = FRAMEWORKS[fw].law
             frameworks[fw] = {"title": FRAMEWORKS[fw].title, "counts": counts,
+                              **({"text_version": law.text_version, "checked": law.checked, "notes": law.notes}
+                                 if law else {}),
                               **({"requirements": reqs} if framework else {})}
         return {"project": project, "controls_version": svc.controls.version,
                 "controls": [r.to_dict() for r in results], "frameworks": frameworks}

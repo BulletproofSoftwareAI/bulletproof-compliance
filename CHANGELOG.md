@@ -5,6 +5,42 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 
 ## Unreleased
 
+## 0.3.0 — 2026-12-22 The GDPR as evidence, a stricter proof dossier, the amended EU AI Act
+
+A minor release that also fixes a fault in 0.2.0. What to know before upgrading:
+
+- **Fault in 0.2.0: a skipped test could still count as proven.** When a requirement had several tests, `bpc dossier`
+  called it "Proven" as soon as one had passed, even if the others were skipped in every run. Build dossiers made
+  with 0.2.0 again if you rely on them: 0.2.0's own `verify` does not show the fault, this one warns of it.
+- **A dossier built again can prove less than before.** Every test linked to a requirement must now pass, and a
+  test counts only for the id its name really carries. Dossiers made by 0.2.0 still verify, with a warning.
+- **`legal_refs` in `BRD-tracker.json` now has a meaning.** A value that names no entry of a law stops `bpc report`
+  and `bpc dossier build`.
+- **EU AI Act reports change their text.** Reports already issued stay as they are.
+
+Review: reviewed by Claude only, scan by other models to follow.
+
+### Fixed
+
+- **`bpc dossier`: a JavaScript or TypeScript test could never prove a requirement.** Requirement ids were
+  only recognised as Python writes them (`test_FR_2_...`), so a title such as `FR-2: rejects bad urls` matched
+  nothing, and a listed `.ts` or `.js` test file kept its requirement at "No passing test" whatever ran. Both
+  now count (see below).
+- **`bpc dossier`: a requirement counted as proven when only one of its tests had passed.** Now every linked
+  test must pass; one that was skipped in every run keeps the requirement at "Not proven". A test whose
+  JUnit suite names another commit than the build's (a `commit` property) no longer counts, and the dossier's
+  notes say so. A test counts only for the id its name really carries, so a requirement whose id is the end of a longer one can
+  lose its "proven" when a dossier is built again. A recorded check that names other code than the build's (`--commit`, or `--fingerprint`) no
+  longer passes, also with `--check`. Dossiers made before keep the rule they were made with.
+
+- **`bpc dossier`: tests that JUnit marks as not run, and failures in an XML namespace, counted as passed.** Two
+  test names that differ only after the length shown, or in spaces, also counted as one. Both are fixed.
+- **`bpc dossier`: control characters in a name could change what a terminal or the document shows.** They are
+  now shown as `[U+001B]`.
+- **The plugin's lock file fits its release again.** On `main` since 0.2.0, `plugin/bpc.lock` named the tag `v0.2.0`
+  with the digest of newer source, which the plugin's launcher refuses. It now names `v0.3.0` and that tag's source.
+  Install the plugin from a release tag, not from `main`.
+
 ### Changed
 
 - **EU AI Act catalog brought up to Regulation (EU) 2026/1744** (OJ L, 2026/1744, 24.7.2026). Article 4 now asks
@@ -19,6 +55,32 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 
 ### Added
 
+- **Proof dossier: more sources, and unsigned dossiers.** `bpc dossier build` takes design rules with their
+  recorded red and green runs (`--design`, format `bulletproof.design-run.v1`), and a check record without
+  its output (`--check-record`, commands only). JavaScript and TypeScript tests are matched to requirements by
+  title (`FR-2: rejects bad urls`) and by file path. `--unsigned` makes a dossier marked UNSIGNED in its first
+  line, and `verify --unsigned` (in Python: `verify_dossier(..., unsigned=True)`) checks it against its own evidence without ever printing VERIFIED or exiting 0. A dossier can be built from recorded checks or a green design run without
+  JUnit. The document now says that the link between a test and a requirement is the builder's claim.
+- **Proof dossier: dropped findings and changed tests are shown.** With the design gate's summary attached, the document lists
+  every finding the operator dropped, with the question, the operator's words and the time. A requirement whose design rule
+  passed with a test that changed after its first run is "Passed, test changed, review not recorded": counted apart
+  (`unreviewed` in the summary, only when there is one) and not as proven.
+- **Dossiers stay verifiable when bpc changes.** Each carries the edition of its rules and text (now 3), and
+  `verify` works it out and renders it by that edition. A dossier made by 0.2.0 verifies, with a warning that
+  its rules were looser; one of a newer edition asks for a newer bpc and is not called changed.
+
+- **GDPR, and laws as data files** (`src/bpc/controls/catalogs/law/gdpr-2016-679.json`, `controls/laws.py`).
+  40 paragraphs and points of Regulation (EU) 2016/679 that software evidence can speak to, each with what
+  supports it, what evidence cannot show and what stays an organisational or legal duty, checked against the
+  Official Journal text on 2026-12-22. The states are "evidence shown", "evidence incomplete" and "no
+  evidence", never "met". A build requirement cites an entry with `legal_refs` in `BRD-tracker.json`; a
+  reference to no entry is an error. `bpc dossier build --framework gdpr-2016-679` adds the table to the signed
+  dossier and `verify` works it out again; a dossier made without the flag is unchanged. `bpc report`, the
+  evidence report of the server, `bpc controls` and the MCP tool `requirement_status`
+  show the same entries. The project overview counts them; the action plan (POA&M) names the
+  entries its open controls speak to, with their limits and duties. Another law needs only its own file. A broken law file stops every `bpc` and `bpcd`
+  command by name. In `bpc report --format json` laws stand under `laws`, beside `frameworks`. If a tracker
+  already has `legal_refs` with free text, `bpc report` and `bpc dossier build` now stop at it; use an entry's id.
 - **Recorded checks in the proof dossier** (`bpc dossier build --check RECORD.json`, repeatable). A
   record is one run of a declared check command or of a guard hook, in conductor-kernel's
   `bulletproof.recorded-run.v1` format (program plan row W4-9): the command, its exit code, the SHA-256

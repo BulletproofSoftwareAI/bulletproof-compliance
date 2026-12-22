@@ -62,6 +62,26 @@ def test_bpc_controls_prints_results_and_fails_when_a_control_fails(live, monkey
     assert "400" in capsys.readouterr().err
 
 
+def test_bpc_controls_prints_a_law_with_its_text_limits_and_duties(live, monkeypatch, capsys):
+    law = frameworks.FRAMEWORKS["gdpr-2016-679"].law
+    connect(live, monkeypatch, capsys)
+    main(["controls", "--framework", law.id])
+    out = capsys.readouterr().out
+    assert law.text_version in out and law.checked in out and law.notes[0] in out
+    for e in law.entries:
+        assert e.text in out and e.limits in out and e.duty in out, e.id
+
+
+def test_mcp_needs_work_lists_the_entries_of_a_law(connected_repo):
+    from bpc.mcp_server import build_server
+
+    live, repo = connected_repo
+    ci_scan(live)
+    todo = call(build_server(repo), "requirement_status", framework="gdpr-2016-679", needs_work=True)
+    assert len(todo) == len(frameworks.FRAMEWORKS["gdpr-2016-679"].law.entries)
+    assert {r["status"] for r in todo} == {"evidence_incomplete", "no_evidence"}
+
+
 def test_mcp_tools_report_controls_and_requirements(connected_repo):
     from bpc.mcp_server import build_server
 

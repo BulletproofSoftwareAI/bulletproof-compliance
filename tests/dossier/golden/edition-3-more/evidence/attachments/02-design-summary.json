@@ -1,0 +1,1 @@
+{"format": "bulletproof.design-summary.v1", "dropped_by_operator": [{"finding": "3:security_impl:HIGH-1", "severity": "HIGH", "question": "HIGH-1 was wrong. Drop it?", "words": "Drop it", "at": "2026-12-22T11:44:24.257773Z"}]}

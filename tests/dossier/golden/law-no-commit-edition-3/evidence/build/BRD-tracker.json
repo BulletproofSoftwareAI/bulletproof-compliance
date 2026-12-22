@@ -1,0 +1,44 @@
+{
+ "requirements": [
+  {
+   "id": "FR-1",
+   "description": "Rule 1",
+   "status": "complete",
+   "legal_refs": [
+    "utopia-1:s-1"
+   ]
+  },
+  {
+   "id": "FR-2",
+   "description": "Rule 2",
+   "status": "complete",
+   "legal_refs": [
+    "utopia-1:s-2"
+   ]
+  },
+  {
+   "id": "FR-3",
+   "description": "Rule 3",
+   "status": "complete",
+   "legal_refs": [
+    "utopia-1:s-3"
+   ]
+  },
+  {
+   "id": "FR-4",
+   "description": "Rule 4",
+   "status": "complete",
+   "legal_refs": [
+    "utopia-1:s-4"
+   ]
+  },
+  {
+   "id": "FR-5",
+   "description": "Rule 5",
+   "status": "complete",
+   "legal_refs": [
+    "utopia-1:s-5"
+   ]
+  }
+ ]
+}

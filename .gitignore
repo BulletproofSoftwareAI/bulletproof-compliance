@@ -15,3 +15,5 @@ dist/
 /state/
 # local Claude Code state (agent memory, agent worktrees); never part of the product
 /.claude/
+# signed test dossiers: every file of theirs is needed, whatever it is called
+!/tests/dossier/golden/**/build/
