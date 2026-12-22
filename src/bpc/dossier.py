@@ -58,7 +58,7 @@ A requirement links to every test whose name carries the requirement id in
 underscore form (`FR-2` -> `test_FR_2_...`, the conductor's convention; not
 `test_FR_2_1_...`, which is FR-2.1's) or as a JavaScript title writes it, and to every
 test in the Python, JavaScript or TypeScript files the tracker lists for it. Its verdict
-is `proven` (every linked test passed on the build's commit, and every listed file had a
+is `proven` (every linked test passed in a run that counts, and every listed file had a
 test that ran), `failing` (a linked test failed or errored) or `no_passing_run`. A test
 whose JUnit suite names another commit (a `commit` property) does not count.
 """
@@ -945,7 +945,8 @@ def render_markdown(model: dict[str, Any]) -> str:
     if model["build"].get("fingerprint"):
         out += [f"Recorded checks and design rules count here when they ran on code with the fingerprint "
                 f"`{_code(model['build']['fingerprint'])}`, whatever commit they name: the fingerprint stays the same when "
-                "only the build's own bookkeeping is committed.", ""]
+                "only the build's own bookkeeping is committed. That it is the fingerprint of this build's commit is not shown "
+                "here: the fingerprint is the word of whoever made this dossier.", ""]
     if edition < 3 or model["runs"]:
         out += ["## Recorded runs", "", "| Run file | When | Passed | Failed | Errors | Skipped | "
             + ("On another commit | " if edition > 2 else "") + "SHA-256 |", "|---|---|---|---|---|---|---|" + "---|" * (edition > 2)]

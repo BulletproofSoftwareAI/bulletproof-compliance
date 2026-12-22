@@ -634,6 +634,7 @@ def test_a_rule_without_a_clear_result_is_shown_and_proves_nothing(world, result
 def test_the_document_says_by_what_the_records_were_judged(world):
     line = f"Recorded checks and design rules count here when they ran on code with the fingerprint `{FP}`"
     assert line in (make(world, fingerprint=FP) / D.DOC_FILE).read_text()
+    assert "the fingerprint is the word of whoever made this dossier" in (world["tmp"] / "dossier" / D.DOC_FILE).read_text()
     assert "with the fingerprint" not in (make(world, "two") / D.DOC_FILE).read_text()
 
 

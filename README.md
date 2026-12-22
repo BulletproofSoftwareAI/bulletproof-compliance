@@ -291,7 +291,7 @@ failed rule explains. The document gives the reason.
 Evidence of other code does not count. With `--commit`, a recorded check or green rule must name that commit;
 with `--fingerprint` it must have that fingerprint instead, which survives a commit of the build's own
 bookkeeping. Work the fingerprint out from the released code, as conductor-dev's `build-dossier.py` does with
-conductor-kernel's function; one copied from a record proves nothing. With neither, all records must be of one code. A test whose JUnit names
+conductor-kernel's function; one copied from a record proves nothing. `verify` cannot check it: it is the word of whoever made the dossier. With neither, all records must be of one code. A test whose JUnit names
 another commit (`<property name="commit" value="..."/>` on the test or a suite around it) does not count and
 is shown apart; for a test that names none, the notes say that its commit is the word of whoever made the dossier. A test that
 passed in one place and was skipped in another counts as passed; a design rule's test and a JUnit test are never
