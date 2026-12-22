@@ -10,8 +10,9 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 - **EU AI Act catalog brought up to Regulation (EU) 2026/1744** (OJ L, 2026/1744, 24.7.2026). Article 4 now asks
   for measures that support AI literacy, without a set level per person; its summary said staff must have
   sufficient literacy. The conformance report names the text used and the new dates of application (the
-  high-risk requirements from 2 December 2027 or 2 August 2028) with the transition rules of Article 111. The
-  summaries of Articles 5, 11, 20, 49, 50, 53 and 72 left out a condition and now name it. Identifiers and mappings are unchanged.
+  high-risk requirements from 2 December 2027 or 2 August 2028) and the articles that hold exceptions to them.
+  The summaries of Articles 5, 11, 20, 49, 50, 53, 72 and 73 left out a condition and now name it. The 24 requirement ids
+  and their mappings are unchanged.
 
 ### Added
 

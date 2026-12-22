@@ -223,10 +223,12 @@ def test_the_eu_ai_act_report_uses_the_amended_text_and_its_dates(ledger):
                  "(ba) and (bb), with paragraphs 1a and 1b, since 2 December 2026",
                  "Articles 53 and 55 since 2 August 2025",
                  "Articles 9 to 20 and 26 from 2 December 2027 for high-risk systems under Article 6(2) and Annex III",
-                 "from 2 August 2028 for those under Article 6(1) and Annex I, Section A",
-                 "Article 27 from 2 December 2027", "Articles 43, 47, 49, 50, 72 and 73 since 2 August 2026",
-                 "for public authorities must comply by 2 August 2030", "before 2 August 2027 have until 31 December 2030",
-                 "before 2 August 2025 have until 2 August 2027", "Article 50(2) was 2 December 2026"):
+                 "from 2 August 2028 for those under Article 6(1) and Annex I.",
+                 "Article 27 from 2 December 2027; it covers only systems under Article 6(2)",
+                 "Articles 43, 47, 49, 50, 72 and 73 since 2 August 2026",
+                 "exceptions that this report does not work out: Article 111 for systems and models",
+                 "Article 2(2) for high-risk systems under Article 6(1) related to products under Annex I, Section B",
+                 "Article 5(2), which asks for the assessment of Article 27"):
         assert said in md, said
     text = requirements("eu-ai-act-2024")["Art.4"].text
     assert text in md and "support" in text and "sufficient" not in text

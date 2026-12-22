@@ -66,22 +66,19 @@ NOTES: dict[str, list[str]] = {
                        "AI models. This report is not legal advice.",
                        "Text used: OJ L, 2024/1689, 12.7.2024, as amended by Regulation (EU) 2026/1744 (OJ L, "
                        "2026/1744, 24.7.2026).",
-                       "Dates of application (Article 113 as amended): Articles 4 and 5 since 2 February 2025; Article "
-                       "4 in its present wording since 27 July 2026; the prohibitions in Article 5(1)(ba) and (bb), "
-                       "with paragraphs 1a and 1b, since 2 December 2026. Articles 53 and 55 since 2 August 2025. "
-                       "Articles 9 to 20 and 26 from 2 December 2027 for high-risk systems under Article 6(2) and "
-                       "Annex III, and from 2 August 2028 for those under Article 6(1) and Annex I, Section A. "
+                       "General dates of application (Article 113 as amended): Articles 4 and 5 since 2 February "
+                       "2025; Article 4 in its present wording since 27 July 2026; the prohibitions in Article "
+                       "5(1)(ba) and (bb), with paragraphs 1a and 1b, since 2 December 2026. Articles 53 and 55 since "
+                       "2 August 2025. Articles 9 to 20 and 26 from 2 December 2027 for high-risk systems under "
+                       "Article 6(2) and Annex III, and from 2 August 2028 for those under Article 6(1) and Annex I. "
                        "Article 27 from 2 December 2027; it covers only systems under Article 6(2). Articles 43, 47, "
                        "49, 50, 72 and 73 since 2 August 2026, but the rules that class a system as high-risk apply "
-                       "only from the two later dates. For products under Annex I, Section B, Article 2(2) leaves "
-                       "only a few articles, none of them listed here.",
-                       "Transition (Article 111): a high-risk system already on the market or in service before the "
-                       "date for its class is covered only once its design changes significantly, but one intended "
-                       "for public authorities must comply by 2 August 2030. Components of the large EU IT systems "
-                       "in Annex X placed before 2 August 2027 have until 31 December 2030. General-purpose AI "
-                       "models placed on the market before 2 August 2025 have until 2 August 2027. For systems that "
-                       "generate synthetic content and were placed on the market before 2 August 2026, the date for "
-                       "Article 50(2) was 2 December 2026. The prohibitions in Article 5 have no such transition."],
+                       "only from the two later dates.",
+                       "These dates have exceptions that this report does not work out: Article 111 for systems and "
+                       "models that were already on the market or in service; Article 2(2) for high-risk systems under "
+                       "Article 6(1) related to products under Annex I, Section B, to which most of these articles do "
+                       "not apply; and Article 5(2), which asks for the assessment of Article 27 and the registration "
+                       "of Article 49 for real-time remote biometric identification already now."],
     "nydfs-500-2023": ["Section summaries are this tool's own wording. This report is not legal advice."],
     "naic-668": ["Section summaries are this tool's own wording. State enactments of the model law differ."],
     "sox-itgc": ["SOX does not number IT general controls; these requirements are this tool's own model of the "

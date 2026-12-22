@@ -237,16 +237,19 @@ CATALOGS = {
                 "Art.17": "Providers put a documented quality management system in place.",
                 "Art.18": "Providers keep the required documentation available to authorities for ten years.",
                 "Art.19": "Providers keep the logs their systems generate automatically, where under their control.",
-                "Art.20": "Providers that consider or have reason to consider that a system does not conform correct"
-                          " it immediately, and inform others.",
+                "Art.20": "Providers that consider or have reason to consider that a system does not conform "
+                          "immediately take corrective action, such as correcting, withdrawing, disabling or "
+                          "recalling it, and inform the parties concerned.",
                 "Art.43": "High-risk systems go through the applicable conformity assessment procedure.",
                 "Art.47": "Providers draw up an EU declaration of conformity for each high-risk system.",
-                "Art.49": "Providers register systems listed in Annex III in the EU database before placing them on "
-                          "the market or putting them into service, also those they judge not high-risk under "
-                          "Article 6(3); critical infrastructure systems are registered at national level.",
+                "Art.49": "Providers register themselves and their Annex III systems in the EU database before "
+                          "placing them on the market or putting them into service, also systems they judge not "
+                          "high-risk under Article 6(3); high-risk critical infrastructure systems are registered at"
+                          " national level, and public authorities register their use of a system.",
                 "Art.72": "Providers run a post-market monitoring system proportionate to the nature of the AI "
                           "technologies and the risks.",
-                "Art.73": "Providers report serious incidents to market surveillance authorities.",
+                "Art.73": "Providers report serious incidents to the market surveillance authorities, or to the AI "
+                          "Office where it alone is competent (Article 75).",
             }),
             "deployer-obligations": ("Obligations of deployers of high-risk AI systems", {
                 "Art.26": "Deployers use high-risk systems according to their instructions, assign human oversight "
@@ -254,14 +257,16 @@ CATALOGS = {
                 "Art.27": "Certain deployers assess the impact of high-risk systems on fundamental rights before use.",
             }),
             "transparency": ("Transparency obligations for certain AI systems", {
-                "Art.50": "People are told when they interact with an AI system, unless that is obvious, and "
-                          "synthetic content is marked as artificially generated, except for assistive standard "
-                          "editing and other listed cases.",
+                "Art.50": "Providers build systems so that people know they interact with AI, and mark synthetic "
+                          "content as artificially generated in a machine-readable way; deployers disclose deep "
+                          "fakes and certain other uses. The article lists exceptions, such as obvious cases and "
+                          "assistive standard editing.",
             }),
             "gpai": ("General-purpose AI models", {
-                "Art.53": "Providers of general-purpose AI models keep technical documentation and inform downstream"
-                          " providers (open-source models without systemic risk are exempt from these two), respect "
-                          "copyright and publish a training-content summary.",
+                "Art.53": "Providers of general-purpose AI models keep technical documentation, inform downstream "
+                          "providers, respect copyright and publish a training-content summary. The first two do not"
+                          " bind models under a free and open-source licence whose parameters and information are "
+                          "public, unless they have systemic risk.",
                 "Art.55": "Providers of general-purpose AI models with systemic risk evaluate and mitigate that risk, "
                           "report serious incidents and ensure cybersecurity.",
             }),
