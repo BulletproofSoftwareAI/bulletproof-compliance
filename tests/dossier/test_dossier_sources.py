@@ -566,7 +566,7 @@ PY, JS = "tests/t.py", "tests/a.test.ts"
     (JS, "FR-2: Foo::bar rejects", "links FR-2: Foo::bar rejects", "links FR-2: Foo::bar rejects", True),
     ("web/tests/a.test.ts", "FR-2: rejects", JS, "FR-2: rejects", True), (JS, "FR-2: rejects", "/repo/tests/a.test.ts", "FR-2: rejects", True),
     (JS, "FR-2: rejects", "tests/b.test.ts", "FR-2: rejects", False), (JS, "FR-2: rejects", JS, "FR-2: rejects more", False),
-    (JS, "FR-2: rejects", JS, "XFR-2: rejects FR-2", False),
+    (JS, "FR-2: rejects", JS, "XFR-2: rejects FR-2", False), (JS, "FR-2: rejects", JS, "XFR-2: rejects", False),
     ("backend/tests/t.py", "test_FR_2_a", "tests.t", "test_FR_2_a", True), (PY, "test_FR_2_a", "backend.tests.t", "test_FR_2_a", True),
     (PY, "test_FR_2_a", "t.TestX", "test_FR_2_a", True), (PY, "TestX.test_FR_2_a", "tests.t.TestX", "test_FR_2_a", True),
     (PY, "test_FR_2_a[a.b]", "tests.t", "test_FR_2_a[a.b]", True), (PY, "test_FR_2_a", "", "test_FR_2_a", True),
@@ -730,7 +730,7 @@ GOOD = json.dumps({"format": "bulletproof.design-summary.v1", "dropped_by_operat
 @pytest.mark.parametrize("name,raw", [
     ("design-summary.json", GOOD[:-3]), ("design-summary.json", b"\xef\xbb\xbf" + GOOD), ("design-summary.json", GOOD.decode().encode("utf-16")),
     ("design-summary.json", GOOD.replace(b"summary.v1", b"summary.v2")), ("design-summary.json", b'{"dropped_by_operator": []}'),
-    ("design-summary.json", b"[]"), ("other.json", GOOD[:-3]), ("other.json", b"\xef\xbb\xbf" + GOOD), ("other.json", GOOD.replace(b"summary.v1", b"summary.v2")),
+    ("design-summary.json", b"[]"), ("other.json", GOOD[:-3]), ("other.json", b'{"format": "bulletproof.design-summary.v2"}'), ("other.json", b"\xef\xbb\xbf" + GOOD), ("other.json", GOOD.replace(b"summary.v1", b"summary.v2")),
     ("other.json", GOOD.decode().encode("utf-16")), ("other.json", b'{"dropped_by_operator": []}'),
     ("other.json", GOOD[:-1] + b', "dropped_by_operator": []}'), ("other.json", GOOD.replace(b'"severity"', b'"finding": "F-0", "severity"'))])
 def test_a_damaged_design_summary_is_refused_and_not_taken_for_any_file(world, name, raw):
