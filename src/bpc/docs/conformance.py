@@ -78,11 +78,14 @@ NOTES: dict[str, list[str]] = {
                        "systems and models that were already on the market or in service; Article 2(2), under which "
                        "none of the 24 articles in this report applies to high-risk systems under Article 6(1) related to "
                        "products under Annex I, Section B; Article 2(13), under which delegated acts, due by 2 August "
-                       "2027, may limit requirements of Articles 9 to 15 and 17 to 25 for other systems under Article "
-                       "6(1), where the product law in Annex I, Section A gives at least equivalent protection; and "
-                       "Article 5(2), which since 2 February 2025 lets law enforcement use real-time remote biometric "
-                       "identification in publicly accessible spaces only after the assessment of Article 27 and the "
-                       "registration of Article 49, which in urgent cases may follow."],
+                       "2027, may limit specific requirements or obligations of Articles 9 to 15 and 17 to 25 for other "
+                       "systems under Article 6(1), where and as far as the product law in Annex I, Section A gives at "
+                       "least equivalent protection and the overall level of protection is not reduced; and Article 5, "
+                       "which since 2 February 2025 prohibits the use of real-time remote biometric identification "
+                       "in publicly accessible spaces for law enforcement, with narrow exceptions; among other conditions, an "
+                       "exception already requires the assessment of Article 27 and the registration of Article 49 (in "
+                       "duly justified urgent cases the registration, but not the assessment, may follow without undue "
+                       "delay)."],
     "nydfs-500-2023": ["Section summaries are this tool's own wording. This report is not legal advice."],
     "naic-668": ["Section summaries are this tool's own wording. State enactments of the model law differ."],
     "sox-itgc": ["SOX does not number IT general controls; these requirements are this tool's own model of the "
