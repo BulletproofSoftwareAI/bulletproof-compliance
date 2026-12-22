@@ -107,8 +107,10 @@ DESIGN_FORMAT = "bulletproof.design-run.v1"
 _RULE_OUTCOME = {"passed": "passed", "failed": "failed", "timeout": "error", "skipped": None, "missing": None,
                  "not_started": None, "crashed": None, "ambiguous": None}
 # what a test case's own `status` or `result` says, for runners that write it without a child element (GoogleTest: notrun)
-_STATUS = {"notrun": "skipped", "disabled": "skipped", "suppressed": "skipped", "skipped": "skipped", "failed": "failure",
-           "failure": "failure", "error": "error"}
+_STATUS = {**dict.fromkeys(("notrun", "notexecuted", "disabled", "suppressed", "skipped", "skip", "ignored", "pending", "todo"),
+                           "skipped"),
+           **dict.fromkeys(("failed", "fail", "failure", "timeout", "timedout"), "failure"),
+           **dict.fromkeys(("error", "errored", "crashed"), "error")}
 # The rules and the text a dossier was made with, signed in its model. `verify` works a dossier out again and renders
 # it again with ITS edition, so a later bpc still checks every word of an earlier dossier. Any change to a rule or to a
 # sentence below needs a new edition, with the old behaviour kept for the old one; tests/dossier/golden/ holds a
@@ -300,7 +302,7 @@ def parse_junit(raw: bytes, name: str, commit: str | None = None, edition: int =
         test = _name(case.get("name") or "", 500, edition)
         tags = {child.tag for child in case}
         if edition > 2:
-            tags |= {_STATUS.get((case.get(k) or "").lower()) for k in ("status", "result")}
+            tags |= {_STATUS.get(re.sub("[ _-]", "", case.get(k) or "").lower()) for k in ("status", "result")}
         outcome = ("error" if "error" in tags else "failed" if "failure" in tags
                    else "skipped" if "skipped" in tags else "passed")
         tid = f"{cls}::{test}"
@@ -570,7 +572,7 @@ def parse_design(raw: bytes, path: str, commit: str | None = None, fingerprint: 
                 and isinstance(r.get("result"), str) and r["result"] in _RULE_OUTCOME
                 and r.get("test_changed_after_red", False) in (True, False)
                 and isinstance(r.get("test_changed_after_red", False), bool)
-                and isinstance(r.get("command_changed_after_red", False), bool)):
+                and (edition < 3 or isinstance(r.get("command_changed_after_red", False), bool))):
             raise DossierError(f"{path}: rule {_text(rid, 80)} is not a recorded rule")
         code = r.get("code") if isinstance(r.get("code"), dict) else {}
         # Not counted as a pass: a run that changed the code it ran on, one of other code than the build's, and a test

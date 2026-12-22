@@ -807,7 +807,10 @@ def test_a_test_name_cannot_forge_cells_of_the_table(world):
 
 
 @pytest.mark.parametrize("attr,outcome", [("status='skipped'", "skipped"), ("status='NotRun'", "skipped"), ("result='skipped'", "skipped"),
-                                          ("status='failed'", "failed"), ("result='error'", "error"), ("status='run'", "passed")])
+                                          ("status='failed'", "failed"), ("result='error'", "error"), ("status='run'", "passed"),
+                                          ("status='fail'", "failed"), ("status='not_run'", "skipped"), ("status='pending'", "skipped"),
+                                          ("status='Not-Executed'", "skipped"), ("result='timeout'", "failed"),
+                                          ("status='completed'", "passed")])
 def test_a_status_attribute_counts_as_what_it_says(world, attr, outcome):
     tracker(world, {"id": "FR-2"})
     p = world["inputs"] / "status.xml"
@@ -842,6 +845,11 @@ def test_a_rule_whose_runs_contradict_each_other_says_so_in_both_rows(world):
 def test_a_flag_of_another_type_is_refused(world, change):
     with pytest.raises(D.DossierError, match="SEC-1"):
         make(world, designs=[design(world["inputs"], **{"SEC-1": rule(**change)})])
+
+
+def test_an_earlier_edition_does_not_judge_a_flag_it_never_read(world):
+    raw = design(world["inputs"], **{"SEC-1": rule(command_changed_after_red="yes")}).read_bytes()
+    assert D.parse_design(raw, "x", edition=2)["rules"][0]["outcome"] == "passed"
 
 
 def test_an_exit_code_that_is_no_number_is_no_clean_exit(world):
