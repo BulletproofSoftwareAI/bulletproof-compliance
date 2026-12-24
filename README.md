@@ -48,7 +48,7 @@ BPC_GITHUB_TOKEN=<read-only token> bpcd --data-dir /srv/bpcd serve --port 8740
 ```bash
 git clone https://github.com/BulletproofSoftwareAI/bulletproof-compliance.git
 cd bulletproof-compliance/deploy
-docker compose -f compose.local.yaml pull   # the release image, pinned by digest
+docker compose -f compose.local.yaml pull   # the published 0.1.0 image, pinned by digest
 docker compose -f compose.local.yaml run --rm bpcd init --origin localhost/acme --org "Acme Ltd" \
      --public-url http://localhost:8740 --admin-email you@acme.com --no-timestamping
 docker compose -f compose.local.yaml run --rm bpcd project add payments --name "Payments API" --repo acme/payments
@@ -216,6 +216,12 @@ bpc evidence add pentest-2026.pdf --name "annual pentest"
 bpc gate request "Release v2.0" --pr 41      # prints the gate id; a human decides in the portal
 bpc collect conductor                        # conductor phase and every BRD requirement, as declared evidence
 bpc status
+```
+
+That commit is older than 0.3.0: it has no `bpc report`, `bpc dossier` or `bp-audit`. To use those, install release 0.3.0, also by commit:
+
+```bash
+pip install 'bulletproof-compliance[mcp] @ git+https://github.com/BulletproofSoftwareAI/bulletproof-compliance@0dfac1b94887fbdfaffdda3bbe0ce5aa0f6752b6'   # v0.3.0
 ```
 
 `connect` pins the server's ledger key and stores the token in `~/.config/bpc/connections.json` (0600). `--repo` writes a `.bpc.json` holding the server and project, with no secrets, so hooks and the MCP server find the right connection from the working directory. The server URL must be `https://`; plain http is accepted only when the host is exactly `localhost`, `127.0.0.1` or `[::1]`, and a URL carrying a user name or password is refused. The same rule applies to `BPC_SERVER`, a `.bpc.json` server, bpcd's `public_url` and the Action's `server` input. Neither the client nor the Action follows a redirect: a 3xx answer is a failure (the Action's step exits non-zero), and the token is never sent to the URL it names.
@@ -407,4 +413,7 @@ published on 2026-11-28 (tag `v1.0.0`, commit `b3fc93e`). What that release reco
   (`--step-up-totp-secret-file`). The portal's ingest API and health paths stay off that
   route.
 - The setup instructions in this README pin the client install and the Action to the commit
-  of `v0.1.0.dev14`, the same commit the suite pins (`CHANGELOG.md`, 0.1.0.dev14).
+  of `v0.1.0.dev14`, the same commit that release pins (`CHANGELOG.md`, 0.1.0.dev14).
+
+Later suite releases: v1.0.1 to v1.0.6 pin `v0.1.0.dev15`. The suite's `main` pins `v0.3.0` for
+suite v1.0.7. `bpc` itself is still not part of the `workspace` image.
