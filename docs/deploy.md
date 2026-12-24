@@ -20,7 +20,7 @@ Both base images are pinned by digest: `python:3.12-slim-bookworm` (Python 3.12.
 ```bash
 cd deploy
 export BPCD_DOMAIN=compliance.acme.com          # the DNS name of this host
-docker compose pull     # the published 0.1.0 image, pinned by digest in the compose file
+docker compose pull     # the published 0.3.0 image, pinned by digest in the compose file
 docker compose run --rm bpcd init --origin compliance.acme.com/acme --org "Acme Ltd" \
     --public-url https://compliance.acme.com --admin-email you@acme.com
 ```
@@ -245,7 +245,7 @@ publish it somewhere independent of the server, for example in the witness repos
 
 ```bash
 git pull
-docker compose pull     # the published 0.1.0 image, pinned by digest in the compose file
+docker compose pull     # the published 0.3.0 image, pinned by digest in the compose file
 docker compose up -d
 ```
 
