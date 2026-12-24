@@ -416,4 +416,4 @@ published on 2026-11-28 (tag `v1.0.0`, commit `b3fc93e`). What that release reco
   of `v0.1.0.dev14`, the same commit that release pins (`CHANGELOG.md`, 0.1.0.dev14).
 
 Later suite releases: v1.0.1 to v1.0.6 pin `v0.1.0.dev15`. The suite's `main` pins `v0.3.0` for
-suite v1.0.7. `bpc` itself is still not part of the `workspace` image.
+suite v1.0.7 (in preparation). `bpc` itself is still not part of the `workspace` image.
