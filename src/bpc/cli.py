@@ -22,6 +22,7 @@ from .client.transport import TransportError
 from .core.signing import b64url_decode
 from .core.verify import verify_bundle
 from .dossier import add_dossier_command
+from .lawlist import add_laws_command
 
 
 def _read_receipts(path: Path) -> list[dict]:
@@ -106,6 +107,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_commands(sub)
     add_report_command(sub)
     add_dossier_command(sub)
+    add_laws_command(sub)
     return parser
 
 
