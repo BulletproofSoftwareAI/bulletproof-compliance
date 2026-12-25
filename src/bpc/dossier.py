@@ -127,7 +127,7 @@ _STATUS = {**dict.fromkeys(("notrun", "notexecuted", "disabled", "suppressed", "
 # it again with ITS edition, so a later bpc still checks every word of an earlier dossier. Any change to a rule or to a
 # sentence below needs a new edition, with the old behaviour kept for the old one; tests/dossier/golden/ holds a
 # dossier of each and fails otherwise. 1: released up to 0.2.0, no field. 2: never released, field `matcher`.
-EDITION = 3
+EDITION = 4  # 4 only for a dossier that shows references an agent proposed, else 3 (assemble)
 LAWS_DIR = "evidence/laws"
 CONTROLS_COPY = "evidence/build/build_controls.json"  # with a law: what its build controls check
 RUN_RECORD_FORMAT = "bulletproof.recorded-run.v1"
@@ -888,8 +888,15 @@ def check_entry(path: str, raw: bytes, output_path: str | None, output_raw: byte
     }
 
 
+def _has_proposed(reqs: Any) -> bool:
+    return isinstance(reqs, list) and any(isinstance(r, dict) and isinstance(r.get("legal_refs"), list)
+                                          and isinstance(r.get("legal_refs_proposed"), list) and bool(L.proposed(r))
+                                          for r in reqs)
+
+
 def law_section(path: str, raw: bytes, *, state: dict[str, Any], reqs: list[Any], rows: list[dict[str, Any]],
-                ties: dict[tuple[str, str], str], commit: str | None, controls_raw: bytes | None) -> dict[str, Any]:
+                ties: dict[tuple[str, str], str], commit: str | None, controls_raw: bytes | None,
+                edition: int = EDITION) -> dict[str, Any]:
     """One law's entries against this build. Raises DossierError for a bad law file or a reference to no entry."""
     m = re.fullmatch(rf"{LAWS_DIR}/\d{{2,}}-(.+)\.json", path)
     if not m:
@@ -897,7 +904,8 @@ def law_section(path: str, raw: bytes, *, state: dict[str, Any], reqs: list[Any]
     listed = [r for r in reqs if isinstance(r, dict)]
     try:
         law = L.parse_law(raw, m.group(1), installed_file=False)
-        L.check_refs(listed, [law], only=law.id)  # `build` checked the rest; a reader may not have those laws
+        # `build` checked the rest; a reader may not have those laws. Before edition 4 nothing read the marks
+        L.check_refs(listed, [law], only=law.id, marks=edition > 3)
     except L.LawError as exc:
         raise DossierError(str(exc)) from None
 
@@ -916,7 +924,7 @@ def law_section(path: str, raw: bytes, *, state: dict[str, Any], reqs: list[Any]
     for req, row in zip(with_id, rows, strict=True):
         if not req.get("legal_refs"):
             continue
-        shown = {"id": row["id"], "verdict": row["verdict"]}
+        shown = {"id": row["id"], "verdict": row["verdict"], **({"proposed": L.proposed(req)} if edition > 3 else {})}
         if row["verdict"] == "proven":
             shown["commit"] = tie(row["tests"])
         cited.append((req["legal_refs"], shown, shown.get("commit") in ("run", "code", "stated")))
@@ -935,14 +943,17 @@ def assemble(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: li
              scans: list[tuple[str, bytes]], attachments: list[tuple[str, bytes]], created_at: str,
              commit: str | None, public_key: bytes | None,
              checks: list[tuple[str, bytes, str | None, bytes | None]] = (),
-             designs: list[tuple[str, bytes]] = (), edition: int = EDITION, fingerprint: str | None = None,
+             designs: list[tuple[str, bytes]] = (), edition: int | None = None, fingerprint: str | None = None,
              laws: list[tuple[str, bytes]] = (), controls_raw: bytes | None = None) -> dict[str, Any]:
-    """The dossier model, a pure function of the evidence. The generator and the verifier both call it."""
+    """The dossier model, a pure function of the evidence. The generator and the verifier both call it; only the
+    verifier names an edition, the one the dossier was made with."""
     if not isinstance(state, dict):
         raise DossierError(f"{STATE_FILE} is not a JSON object")
     reqs = brd.get("requirements") if isinstance(brd, dict) else brd if isinstance(brd, list) else None
     if not isinstance(reqs, list):
         raise DossierError(f"{BRD_FILE} has no requirements list")
+    if edition is None:
+        edition = 4 if laws and _has_proposed(reqs) else 3
     if edition > 2 and len(reqs) > MAX_ROWS:
         raise DossierError(f"{BRD_FILE} has more than {MAX_ROWS} requirements")
     notes = []
@@ -1043,7 +1054,7 @@ def assemble(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: li
         ties |= {(p, _rule_test(r, edition)): "code" for p, d in design_runs for r in d["rules"]
                  if not _same_commit(r["commit"] or "", commit or "")}
         model["laws"] = [law_section(p, raw, state=state, reqs=reqs, rows=rows, commit=commit,
-                                     ties=ties, controls_raw=controls_raw) for p, raw in laws]
+                                     ties=ties, controls_raw=controls_raw, edition=edition) for p, raw in laws]
         if len({law["id"] for law in model["laws"]}) != len(laws):
             raise DossierError("a law is there twice")
         model["evidence"]["build_controls"] = {"path": CONTROLS_COPY, "sha256": _sha(controls_raw or b"")}
@@ -1759,6 +1770,15 @@ def _verify_content(root: Path, manifest: Any, payload: bytes | None, anchor_pub
         report.warnings.append(Finding("older_edition", f"made with the rules of edition {edition}: one passing test was "
                                        "enough for a requirement, even when another was skipped, and results of "
                                        "another commit counted", MODEL_FILE))
+    if edition > 2:
+        brd = _json_or_none(contents[BRD_COPY])
+        shows = bool(law_paths) and _has_proposed(brd.get("requirements") if isinstance(brd, dict) else brd)
+        if edition == 4 and not shows:
+            return report.fail("model_mismatch", "edition 4 is only for a dossier that shows references an agent "
+                               "proposed, and this one has none", MODEL_FILE)
+        if edition == 3 and shows:
+            report.warnings.append(Finding("proposed_references", "an agent chose references to a law that no person "
+                                           "has confirmed, and this dossier's tables do not say so", BRD_COPY))
     commit = model["build"].get("commit")
     if commit is not None and not (isinstance(commit, str) and _COMMIT_RE.fullmatch(commit)):
         return report.fail("model_mismatch", "the model's commit is not a git commit id", MODEL_FILE)
@@ -1802,8 +1822,8 @@ def _verify_content(root: Path, manifest: Any, payload: bytes | None, anchor_pub
         report.warnings.append(Finding("controls_differ", "these build controls are not the ones this bpc ships; the "
                                        "states of the laws follow the copy", CONTROLS_COPY))
     for law in expected.get("laws", []):
-        report.stats.setdefault("laws", {})[law["id"]] = {k: law[k] for k in
-                                                               ("text_version", "counts", "shown_by")}
+        report.stats.setdefault("laws", {})[law["id"]] = {
+            k: law[k] for k in ("text_version", "counts", "shown_by", "proposed") if k in law}
         if law_file(law["id"]) != contents[law["path"]]:
             mine = L.installed().get(law["id"])
             here = {e.id: e for e in mine.entries} if mine else {}

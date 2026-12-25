@@ -57,7 +57,7 @@ from typing import Any
 
 from .client.conductor import BRD_FILE, MAX_FILE_BYTES, STATE_FILE, requirement_state
 from .controls.frameworks import FRAMEWORKS, requirements
-from .controls.laws import LawError, check_refs, installed, judge, summary, with_law_mappings
+from .controls.laws import LawError, check_refs, installed, judge, proposed, summary, with_law_mappings
 from .controls.laws import markdown as law_markdown
 
 CHANGE_LOG = ".conductor/change-log.jsonl"
@@ -658,8 +658,8 @@ def report_model(ev: Evidence, frameworks: list[str] | None = None) -> dict[str,
         check_refs(reqs, installed().values())
     except LawError as exc:
         raise BuildEvidenceError(f"{BRD_FILE}: {exc}", []) from None
-    cited = [(r["legal_refs"], {"id": _text(r["id"], 80), "verdict": f"tracker says {_text(r.get('status'), 40)}"},
-              False) for r in reqs if r.get("legal_refs")]
+    cited = [(r["legal_refs"], {"id": _text(r["id"], 80), "verdict": f"tracker says {_text(r.get('status'), 40)}",
+                                "proposed": proposed(r)}, False) for r in reqs if r.get("legal_refs")]
     statuses = {r.control.id: r.status for r in results}
     rolled = {f: judge(law, cited, statuses) if (law := FRAMEWORKS[f].law) else rolled[f] for f in fws}
     return {

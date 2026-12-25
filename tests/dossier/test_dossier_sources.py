@@ -83,14 +83,15 @@ def test_a_listed_javascript_file_is_matched_by_its_path(world):
 # ---------- dossiers of earlier editions ----------
 
 GOLDEN = Path(__file__).parent / "golden"  # each made by the bpc it is named after, with a key thrown away since
-MADE_BY = {"0.2.0": 1, "4f3f2e2": 1, "50491d7": 2, "edition-3": 3, "edition-3-more": 3}
+MADE_BY = {"0.2.0": 1, "4f3f2e2": 1, "50491d7": 2, "edition-3": 3, "edition-3-more": 3, "law-proposed-edition-4": 4}
 
 
 def golden(name, tmp):
     """(a copy of the stored dossier, the public key it was signed with)."""
     out = tmp / name
     shutil.copytree(GOLDEN / name, out)
-    return out, b64url_decode((GOLDEN / "public-key.txt").read_text().strip())
+    key = "public-key-edition-4.txt" if name.endswith("edition-4") else "public-key.txt"
+    return out, b64url_decode((GOLDEN / key).read_text().strip())
 
 
 @pytest.mark.parametrize("name", MADE_BY)
@@ -125,8 +126,8 @@ def test_every_edition_has_a_stored_dossier():
 
 def test_one_more_sentence_in_a_later_edition_leaves_earlier_dossiers_verifiable(tmp_path, monkeypatch):
     today = D.render_markdown
-    monkeypatch.setattr(D, "EDITION", 4)
-    monkeypatch.setattr(D, "render_markdown", lambda m: today(m) + ("One more sentence.\n" if D._edition(m) > 3 else ""))
+    monkeypatch.setattr(D, "EDITION", 5)
+    monkeypatch.setattr(D, "render_markdown", lambda m: today(m) + ("One more sentence.\n" if D._edition(m) > 4 else ""))
     for name in MADE_BY:
         out, key = golden(name, tmp_path)
         assert D.verify_dossier(out, anchor_public_key=key).ok, name
@@ -146,7 +147,7 @@ def set_model(out, signer, **fields):
         resign(out, signer)
 
 
-@pytest.mark.parametrize("edition,code", [(4, "newer_edition"), (0, "model_mismatch"), (True, "model_mismatch"),
+@pytest.mark.parametrize("edition,code", [(5, "newer_edition"), (4, "model_mismatch"), (0, "model_mismatch"), (True, "model_mismatch"),
                                           ("3", "model_mismatch"), (2, "model_mismatch"), (1, "model_mismatch")])
 def test_an_edition_that_did_not_make_this_dossier_is_refused(world, edition, code):
     out = make(world)
@@ -1201,7 +1202,7 @@ def test_a_newer_dossier_with_a_source_this_bpc_does_not_know_asks_for_a_newer_b
     extra = out / "evidence/reviews/01-x.json"
     extra.parent.mkdir()
     extra.write_text("{}")
-    set_model(out, world["signer"], edition=4, reviews=[{"path": "evidence/reviews/01-x.json"}])
+    set_model(out, world["signer"], edition=D.EDITION + 1, reviews=[{"path": "evidence/reviews/01-x.json"}])
     assert codes(verify(out, world["signer"])) == {"newer_edition"}
 
 

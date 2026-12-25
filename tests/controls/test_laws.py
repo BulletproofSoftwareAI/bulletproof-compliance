@@ -732,6 +732,7 @@ def test_the_overview_counts_every_entry_of_a_law(ledger):
 
 GOLDEN = Path(__file__).resolve().parents[1] / "dossier" / "golden"
 GOLDEN_LAWS = ("law-edition-3", "law-states-edition-3", "law-no-commit-edition-3")
+GOLDEN_4 = "law-proposed-edition-4"
 
 
 @pytest.mark.parametrize("name", GOLDEN_LAWS)
@@ -764,3 +765,126 @@ def test_a_law_is_shown_once_and_counts_as_two_files(world, monkeypatch):  # noq
         with pytest.raises(D.DossierError, match="at most"):
             make(world, f"{name}-over", **kw)
         monkeypatch.undo()
+
+
+# ---------- references an agent proposed, and the list of what can be cited ----------
+
+def proposed_brd():
+    brd = brd_with(FR_1=[f"{GDPR}:Art.17.1", f"{GDPR}:Art.16"])
+    for r in brd["requirements"]:
+        if r["id"] == "FR-1":
+            r["legal_refs_proposed"] = [f"{GDPR}:Art.17.1"]
+    return brd
+
+
+def test_a_proposed_reference_is_told_until_a_person_confirms_it(world):  # noqa: F811
+    out, m = dossier(world, brd=proposed_brd())
+    assert m["edition"] == 4
+    assert [q.get("proposed") for q in gdpr_row(m, "Art.17.1")["requirements"]] == [True]
+    assert ["proposed" in q for q in gdpr_row(m, "Art.16")["requirements"]] == [False]
+    doc = (out / "dossier.md").read_text()
+    assert doc.count(f"({laws.PROPOSED})") == 1 and f"1 cited by a {laws.PROPOSED}" in doc
+    r = verify(out, world["signer"])
+    assert r.ok, r.errors
+    out, m = dossier(world, "confirmed", brd=brd_with(FR_1=[f"{GDPR}:Art.17.1"]))
+    assert m["edition"] == 3 and laws.PROPOSED not in (out / "dossier.md").read_text()
+
+
+def test_a_dossier_without_a_law_keeps_its_edition(world):  # noqa: F811
+    world["build"] = write_build(world["tmp"] / "b", None, proposed_brd())
+    assert json.loads((make(world) / "dossier.json").read_text())["edition"] == 3
+
+
+def test_an_edition_3_dossier_with_proposed_references_is_warned_of(world, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(D, "_has_proposed", lambda reqs: False)  # as bpc 0.3.0 made it
+    out, m = dossier(world, brd=proposed_brd())
+    monkeypatch.undo()
+    assert m["edition"] == 3
+    r = verify(out, world["signer"])
+    assert r.ok and "proposed_references" in [w.code for w in r.warnings]
+
+
+def test_the_build_report_tells_a_proposed_reference(world, capsys):  # noqa: F811
+    build = write_build(world["tmp"] / "b", None, proposed_brd())
+    assert main(["report", "--path", str(build), "--framework", GDPR]) == 0
+    assert capsys.readouterr().out.count(f"({laws.PROPOSED})") == 1
+
+
+def test_the_stored_edition_4_dossier_says_what_was_proposed():
+    """That it verifies is tested with the other editions, in test_dossier_sources."""
+    text = (GOLDEN / GOLDEN_4 / "dossier.md").read_text()
+    assert f"({laws.PROPOSED})" in text and f"1 cited by a {laws.PROPOSED}" in text
+
+
+@pytest.mark.parametrize("value", ["x", {"a": 1}, 7, None])
+def test_a_malformed_proposed_list_is_an_error(world, value):  # noqa: F811
+    brd = proposed_brd()
+    for r in brd["requirements"]:
+        if r["id"] == "FR-1":
+            r["legal_refs_proposed"] = value
+    with pytest.raises(D.DossierError, match="legal_refs_proposed is not a list"):
+        dossier(world, brd=brd)
+
+
+@pytest.mark.parametrize("value", [f"{GDPR}:Art.17.1 ", f"{GDPR}:art.17.1", "Art.17.1", f"{GDPR}:Art.20.1",
+                                   [f"{GDPR}:Art.17.1"], 7, None])
+def test_a_proposed_value_that_is_no_reference_of_its_requirement_is_refused(world, capsys, value):  # noqa: F811
+    """Else the reference it was meant for would look confirmed."""
+    brd = proposed_brd()
+    for r in brd["requirements"]:
+        if r["id"] == "FR-1":
+            r["legal_refs_proposed"] = [f"{GDPR}:Art.16", value]
+    why = "FR-1: legal_refs_proposed holds .*, which is not one of its legal_refs"
+    with pytest.raises(D.DossierError, match=why):
+        dossier(world, brd=brd)
+    for command in (["laws", "--check"], ["report", "--framework", GDPR]):
+        assert main([*command, "--path", str(world["build"])]) != 0
+        assert re.search(why, capsys.readouterr().err)
+
+
+@pytest.mark.parametrize("value", ["x", None, {}, 7, [f"{GDPR}:Art.17.1 "], [["x"]]])
+def test_an_edition_3_dossier_verifies_whatever_its_proposed_field_holds(world, value):  # noqa: F811
+    """bpc 0.3.0 did not read the field, so its dossiers may hold anything there. Edition 4 reads it."""
+    def with_value(name, brd):
+        out, m = dossier(world, name, brd=brd)
+        tracker = json.loads((out / D.BRD_COPY).read_text())
+        tracker["requirements"][1]["legal_refs_proposed"] = value
+        (out / D.BRD_COPY).write_text(json.dumps(tracker))
+        m["evidence"]["brd_tracker"]["sha256"] = D._sha((out / D.BRD_COPY).read_bytes())
+        (out / "dossier.json").write_bytes(D.model_json(m))
+        _resign(world, out)
+        return m["edition"], verify(out, world["signer"])
+    edition, r = with_value("three", brd_with(FR_1=[f"{GDPR}:Art.17.1"]))
+    assert edition == 3 and r.ok and not r.warnings, r.errors
+    edition, r = with_value("four", proposed_brd())
+    assert edition == 4 and codes(r) == {"model_mismatch"} and "legal_refs_proposed" in str(r.errors[0])
+
+
+def test_laws_lists_every_entry_as_it_is_cited(capsys):
+    assert main(["laws"]) == 0
+    assert GDPR in capsys.readouterr().out
+    assert main(["laws", GDPR]) == 0
+    text = capsys.readouterr().out
+    for e in FRAMEWORKS[GDPR].law.entries:
+        assert f"\n{GDPR}:{e.id}  {e.title}\n" in text and e.limits in text
+    assert main(["laws", "utopia"]) == 2
+    assert main(["laws", GDPR, "--check"]) == 2
+
+
+@pytest.mark.parametrize("name, key", [(".conductor/design.json", "rules"), ("BRD-tracker.json", "requirements")])
+def test_laws_check_finds_a_reference_to_no_entry(tmp_path, capsys, name, key):
+    path = tmp_path / name
+    path.parent.mkdir(exist_ok=True)
+    check = ["laws", "--check", "--path", str(tmp_path)]
+    assert main(check) == buildreport.EXIT_NO_EVIDENCE
+    path.write_text(json.dumps({key: [{"id": "P-1", "legal_refs": [f"{GDPR}:Art.17.1"]}, {"id": "P-2"}]}))
+    assert main(check) == 0
+    assert "1 references" in capsys.readouterr().out
+    path.write_text(json.dumps({key: [{"id": "P-1", "legal_refs": [f"{GDPR}:Art.17.99"]}]}))
+    assert main(check) == 1
+    err = capsys.readouterr().err
+    assert name in err and "P-1" in err and "nearest" in err
+    for junk in ("{", "{}", "[" * 100000, "7"):
+        path.write_text(junk)
+        assert main(check) == 1
+        assert name in capsys.readouterr().err

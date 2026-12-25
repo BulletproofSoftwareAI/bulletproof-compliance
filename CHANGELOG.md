@@ -7,6 +7,15 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 
 ### Added
 
+- **`bpc laws` lists what a build requirement can cite.** With a law's id it prints the entries, each with what
+  supports it and what evidence cannot show. `bpc laws --check --path DIR` exits 1 when a design rule or a requirement
+  cites an entry that does not exist.
+- **Reports say when an agent chose a reference to a law.** A requirement's `legal_refs_proposed` lists those
+  references; `bpc report` and the dossier say beside each one that no person has confirmed it. A value in
+  that list that is not exactly one of the requirement's `legal_refs` is refused, also by `bpc laws --check`, because
+  the reference it was meant for would look confirmed. A dossier that shows
+  such a reference has edition 4: bpc 0.3.0 says that it was made by a newer bpc and does not check it. Every
+  other dossier is made as before.
 - **CI evidence can be sent later when the server gives no answer.** `action/ingest` tries three times
   instead of once. With the new input `on-unreachable: warn` the step then passes with a warning and keeps the
   record as a build artifact, and the new `action/resend` sends it from the same run, also days later. The default
