@@ -826,6 +826,40 @@ def test_a_malformed_proposed_list_is_an_error(world, value):  # noqa: F811
         dossier(world, brd=brd)
 
 
+@pytest.mark.parametrize("value", [f"{GDPR}:Art.17.1 ", f"{GDPR}:art.17.1", "Art.17.1", f"{GDPR}:Art.20.1",
+                                   [f"{GDPR}:Art.17.1"], 7, None])
+def test_a_proposed_value_that_is_no_reference_of_its_requirement_is_refused(world, capsys, value):  # noqa: F811
+    """Else the reference it was meant for would look confirmed."""
+    brd = proposed_brd()
+    for r in brd["requirements"]:
+        if r["id"] == "FR-1":
+            r["legal_refs_proposed"] = [f"{GDPR}:Art.16", value]
+    why = "FR-1: legal_refs_proposed holds .*, which is not one of its legal_refs"
+    with pytest.raises(D.DossierError, match=why):
+        dossier(world, brd=brd)
+    for command in (["laws", "--check"], ["report", "--framework", GDPR]):
+        assert main([*command, "--path", str(world["build"])]) != 0
+        assert re.search(why, capsys.readouterr().err)
+
+
+@pytest.mark.parametrize("value", ["x", None, {}, 7, [f"{GDPR}:Art.17.1 "], [["x"]]])
+def test_an_edition_3_dossier_verifies_whatever_its_proposed_field_holds(world, value):  # noqa: F811
+    """bpc 0.3.0 did not read the field, so its dossiers may hold anything there. Edition 4 reads it."""
+    def with_value(name, brd):
+        out, m = dossier(world, name, brd=brd)
+        tracker = json.loads((out / D.BRD_COPY).read_text())
+        tracker["requirements"][1]["legal_refs_proposed"] = value
+        (out / D.BRD_COPY).write_text(json.dumps(tracker))
+        m["evidence"]["brd_tracker"]["sha256"] = D._sha((out / D.BRD_COPY).read_bytes())
+        (out / "dossier.json").write_bytes(D.model_json(m))
+        _resign(world, out)
+        return m["edition"], verify(out, world["signer"])
+    edition, r = with_value("three", brd_with(FR_1=[f"{GDPR}:Art.17.1"]))
+    assert edition == 3 and r.ok and not r.warnings, r.errors
+    edition, r = with_value("four", proposed_brd())
+    assert edition == 4 and codes(r) == {"model_mismatch"} and "legal_refs_proposed" in str(r.errors[0])
+
+
 def test_laws_lists_every_entry_as_it_is_cited(capsys):
     assert main(["laws"]) == 0
     assert GDPR in capsys.readouterr().out

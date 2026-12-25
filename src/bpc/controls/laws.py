@@ -198,9 +198,11 @@ def with_law_mappings(data: dict[str, Any]) -> dict[str, Any]:
 
 # ---------- what a build says about a law ----------
 
-def check_refs(reqs: Iterable[dict[str, Any]], laws: Iterable[Law], *, only: str | None = None) -> None:
-    """LawError unless every legal_refs value names an entry of one of the laws. With `only`, a law's id,
-    references to other laws are left alone."""
+def check_refs(reqs: Iterable[dict[str, Any]], laws: Iterable[Law], *, only: str | None = None,
+               marks: bool = True) -> None:
+    """LawError unless every legal_refs value names an entry of one of the laws, and every legal_refs_proposed value
+    is one of its requirement's legal_refs: a mark that fits none would make a reference look confirmed. With `only`,
+    a law's id, references to other laws are left alone. Without `marks`, legal_refs_proposed is not looked at."""
     valid = [f"{law.id}:{e.id}" for law in laws for e in law.entries]
     known = set(valid)
 
@@ -212,7 +214,8 @@ def check_refs(reqs: Iterable[dict[str, Any]], laws: Iterable[Law], *, only: str
         name = shown(r.get("id") or "a requirement with no id")[:80]
         if not isinstance(refs, list):
             raise LawError(f'{name}: legal_refs is not a list such as ["{valid[0]}"]')
-        if not isinstance(r.get("legal_refs_proposed", []), list):
+        marked = r.get("legal_refs_proposed", []) if marks else []
+        if not isinstance(marked, list):
             raise LawError(f'{name}: legal_refs_proposed is not a list such as ["{valid[0]}"]')
         if refs and not (isinstance(r.get("id"), str) and r["id"].strip()):
             raise LawError(f"{name} has legal_refs; give it an id")
@@ -222,6 +225,11 @@ def check_refs(reqs: Iterable[dict[str, Any]], laws: Iterable[Law], *, only: str
             if not isinstance(ref, str) or ref not in known:
                 near = ", ".join(difflib.get_close_matches(str(ref)[:200], valid, 3, 0))
                 raise LawError(f'{name} cites "{shown(ref)}", which is not an entry of a law here; nearest: {near}')
+        have = set(refs)
+        for ref in marked:
+            if not isinstance(ref, str) or ref not in have:
+                raise LawError(f'{name}: legal_refs_proposed holds "{shown(ref)}", which is not one of its legal_refs; '
+                               "write it exactly as it stands there, or take it out")
 
 
 def proposed(req: dict[str, Any]) -> list[str]:

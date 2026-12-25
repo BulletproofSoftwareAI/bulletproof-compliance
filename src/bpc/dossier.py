@@ -904,7 +904,8 @@ def law_section(path: str, raw: bytes, *, state: dict[str, Any], reqs: list[Any]
     listed = [r for r in reqs if isinstance(r, dict)]
     try:
         law = L.parse_law(raw, m.group(1), installed_file=False)
-        L.check_refs(listed, [law], only=law.id)  # `build` checked the rest; a reader may not have those laws
+        # `build` checked the rest; a reader may not have those laws. Before edition 4 nothing read the marks
+        L.check_refs(listed, [law], only=law.id, marks=edition > 3)
     except L.LawError as exc:
         raise DossierError(str(exc)) from None
 
