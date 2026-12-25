@@ -3,7 +3,7 @@
 All notable changes to bulletproof-compliance. Versions follow [PEP 440](https://peps.python.org/pep-0440/)
 (`pyproject.toml` is the version source).
 
-## Unreleased
+## 0.4.0 — 2026-12-25 Laws a requirement can cite, and who chose the reference
 
 ### Added
 

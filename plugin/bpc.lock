@@ -2,5 +2,5 @@
 # sha256 of its source (plugin/lib/source_digest.py). The launcher refuses a tag whose source differs.
 # Written by tools/pin_plugin_source.py --write; do not edit by hand.
 repository https://github.com/BulletproofSoftwareAI/bulletproof-compliance.git
-tag v0.3.0
-source-sha256 71c1f2cf5ca5762e8f108d41659142093a107333718a176d1b5af8a328e39f02
+tag v0.4.0
+source-sha256 e9f6776660a6e13cab7e28508d55b3e8ec87d435229a22e57f3b7167d6d53863
