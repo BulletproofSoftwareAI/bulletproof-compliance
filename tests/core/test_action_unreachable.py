@@ -11,10 +11,12 @@ Every server here is a real socket on 127.0.0.1, as in test_action_redirects.py.
 from __future__ import annotations
 
 import base64
+import errno
 import hashlib
 import importlib.util
 import json
 import os
+import random
 import re
 import socket
 import subprocess
@@ -33,9 +35,13 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def closed_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """A port that refuses connections. It is below the range the system hands out for port 0 (from 32768 on
+    Linux, from 49152 on macOS), so a server started later can never be given it."""
+    for port in random.sample(range(20000, 30000), 50):
+        with socket.socket() as s:
+            if s.connect_ex(("127.0.0.1", port)) == errno.ECONNREFUSED:
+                return port
+    raise RuntimeError("no closed port found")
 
 
 def load_send():
