@@ -48,7 +48,7 @@ BPC_GITHUB_TOKEN=<read-only token> bpcd --data-dir /srv/bpcd serve --port 8740
 ```bash
 git clone https://github.com/BulletproofSoftwareAI/bulletproof-compliance.git
 cd bulletproof-compliance/deploy
-docker compose -f compose.local.yaml pull   # the published 0.3.0 image, pinned by digest
+docker compose -f compose.local.yaml pull   # the published 0.4.0 image, pinned by digest
 docker compose -f compose.local.yaml run --rm bpcd init --origin localhost/acme --org "Acme Ltd" \
      --public-url http://localhost:8740 --admin-email you@acme.com --no-timestamping
 docker compose -f compose.local.yaml run --rm bpcd project add payments --name "Payments API" --repo acme/payments
@@ -218,10 +218,10 @@ bpc collect conductor                        # conductor phase and every BRD req
 bpc status
 ```
 
-That commit is older than 0.3.0: it has no `bpc report`, `bpc dossier` or `bp-audit`. To use those, install release 0.3.0, also by commit:
+That commit is older than 0.3.0: it has no `bpc report`, `bpc dossier` or `bp-audit`. To use those, install release 0.4.0, also by commit:
 
 ```bash
-pip install 'bulletproof-compliance[mcp] @ git+https://github.com/BulletproofSoftwareAI/bulletproof-compliance@0dfac1b94887fbdfaffdda3bbe0ce5aa0f6752b6'   # v0.3.0
+pip install 'bulletproof-compliance[mcp] @ git+https://github.com/BulletproofSoftwareAI/bulletproof-compliance@e400f9019592de32b4b42bf680eb10419d819fd6'   # v0.4.0
 ```
 
 `connect` pins the server's ledger key and stores the token in `~/.config/bpc/connections.json` (0600). `--repo` writes a `.bpc.json` holding the server and project, with no secrets, so hooks and the MCP server find the right connection from the working directory. The server URL must be `https://`; plain http is accepted only when the host is exactly `localhost`, `127.0.0.1` or `[::1]`, and a URL carrying a user name or password is refused. The same rule applies to `BPC_SERVER`, a `.bpc.json` server, bpcd's `public_url` and the Action's `server` input. Neither the client nor the Action follows a redirect: a 3xx answer is a failure (the Action's step exits non-zero), and the token is never sent to the URL it names.
@@ -247,7 +247,7 @@ pip install 'bulletproof-compliance[mcp] @ git+https://github.com/BulletproofSof
 
 **GitHub Action** (`action/ingest`). Sends test results, scans, SBOMs and builds using the run's GitHub OIDC token. The records are stored as `ci_verified`, with the repository, workflow, ref and commit taken from the signed token. The job needs `permissions: id-token: write`. A valid token is not enough: anyone who can push a branch can add a workflow to it, so the server also checks the token against the project's CI policy and answers 403 when it fails. By default it trusts only a workflow file of the connected repository itself running on `refs/heads/main` or `refs/heads/master`, so send evidence from pushes to that branch, not from pull requests. `bpcd project ci-policy PROJECT` shows the policy; `--ref PATTERN` and `--workflow PATTERN` (repeatable, `*` wildcard, matched against the token's `ref`, `workflow_ref` and `job_workflow_ref`) replace it, for example `--ref 'refs/tags/v*'` or one named workflow file. Trusting a pull-request ref (`refs/pull/*/merge`) lets every PR author mint `ci_verified` evidence, so leave it out unless that is what you want. The server also records each repository's GitHub id from the first trusted token and refuses a later repository that only reuses the name (`--forget-repository-ids` after a deliberate rename or transfer). In your workflows, pin the Action by commit, as the connect page shows: `uses: BulletproofSoftwareAI/bulletproof-compliance/action/ingest@74d6417de2d900cbad55edcc4acf11c4d0b127ae  # v0.1.0.dev14`.
 
-*When the server gives no answer.* The Action tries three times. Then `on-unreachable` decides: `fail` (the default) fails the step; `warn` lets it pass with a warning that the record is missing and keeps the record as a build artifact of the run, with the UTC time, the kind of error and the runner's region. The artifact holds the attached file too, so on a public repository anyone signed in to GitHub can read it. A record the server refuses, a server certificate that does not check out and a setting that is refused always fail the step; a mistyped host name looks like an outage and is treated as one. `on-unreachable` and `action/resend` come with the first release after 0.3.0: the commit pinned above does not have them. The Action uses `actions/upload-artifact`; if your organization allows only listed actions, list it. GitHub prints a step's inputs in the log, so give `server` as a secret if its address must not show there.
+*When the server gives no answer.* The Action tries three times. Then `on-unreachable` decides: `fail` (the default) fails the step; `warn` lets it pass with a warning that the record is missing and keeps the record as a build artifact of the run, with the UTC time, the kind of error and the runner's region. The artifact holds the attached file too, so on a public repository anyone signed in to GitHub can read it. A record the server refuses, a server certificate that does not check out and a setting that is refused always fail the step; a mistyped host name looks like an outage and is treated as one. `on-unreachable` and `action/resend` came with release 0.4.0: the commit pinned above does not have them. To use them, pin the Action to the commit of `v0.4.0`, `e400f9019592de32b4b42bf680eb10419d819fd6`. The Action uses `actions/upload-artifact`; if your organization allows only listed actions, list it. GitHub prints a step's inputs in the log, so give `server` as a secret if its address must not show there.
 
 `action/resend` sends kept records. Put it in a job of the same workflow that needs the sending jobs, as `resend-evidence` in this repository's `.github/workflows/compliance.yml` does. With `kept: all` it sends every record kept in the run, from earlier attempts too. If it finds no kept record it says so and passes, also when the artifact has expired or was deleted. If the server is still down, it names the number of missing records and prints the command that runs the job again. GitHub allows that for 30 days after the run started, or for as long as the repository keeps artifacts, if that is shorter:
 
@@ -415,5 +415,6 @@ published on 2026-11-28 (tag `v1.0.0`, commit `b3fc93e`). What that release reco
 - The setup instructions in this README pin the client install and the Action to the commit
   of `v0.1.0.dev14`, the same commit that release pins (`CHANGELOG.md`, 0.1.0.dev14).
 
-Later suite releases: v1.0.1 to v1.0.6 pin `v0.1.0.dev15`. The suite's `main` pins `v0.3.0` for
-suite v1.0.7. `bpc` itself is still not part of the `workspace` image.
+Later suite releases: v1.0.1 to v1.0.6 pin `v0.1.0.dev15`. Suite v1.0.7 pins `v0.3.0`.
+In all of these, `bpc` itself is not part of the `workspace` image. The suite's `main` adds it for
+the next suite release.

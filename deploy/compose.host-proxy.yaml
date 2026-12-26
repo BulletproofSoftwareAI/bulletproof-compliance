@@ -10,7 +10,7 @@
 services:
   bpcd:
     # The published release image, pinned by digest (built from this repo's release tag).
-    image: ghcr.io/bulletproofsoftwareai/bulletproof-compliance:0.3.0@sha256:77ab782ad0d5737f270df0579e39bd501afea83518d095b32d97090af588b7bf
+    image: ghcr.io/bulletproofsoftwareai/bulletproof-compliance:0.4.0@sha256:f2fe687c1222793fa83721cb220fbe5569503c318b7458c39bb5b83110986ba4
     restart: unless-stopped
     network_mode: host
     command: ["serve", "--host", "127.0.0.1", "--port", "${BPCD_PORT:-8740}", "--trusted-proxy", "127.0.0.1"]
