@@ -234,19 +234,66 @@ def missing(count: int) -> str:
     return "1 evidence record is missing" if count == 1 else f"{count} evidence records are missing"
 
 
+def downloaded(folder: str) -> list:
+    """(SHA-256, content) of every .json below `folder`. Both are None for what cannot be read, a folder that
+    cannot be opened or is a link included; the content is None for what is no JSON. Any job can upload such a file."""
+    paths, out = [], []
+    if os.path.lexists(folder):
+        for root, dirs, files in os.walk(folder, onerror=lambda exc: out.append((None, None))):
+            paths += [Path(root, name) for name in dirs + files if name.endswith(".json")]
+            out += [(None, None) for name in dirs if not name.endswith(".json") and Path(root, name).is_symlink()]
+    for path in sorted(paths):
+        digest = doc = None
+        try:
+            if path.is_file():  # reading a pipe or a device could never end
+                raw = path.read_bytes()
+                digest = hashlib.sha256(raw).hexdigest()
+                doc = json.loads(raw)
+                json.dumps(doc)  # what is nested too deeply to be sent is no record either
+        except (OSError, ValueError, RecursionError):
+            doc = None
+        out.append((digest, doc))
+    return out
+
+
+def nothing_listed(folder: str) -> None:
+    """`kept` is empty: right when nothing was kept, but a mistyped output name is empty too. Sends nothing.
+
+    A record counts for its run alone, so that a wrong project setting cannot hide it."""
+    run, found, other = origin(), set(), 0
+    for digest, doc in downloaded(folder):
+        try:
+            of = doc["origin"]
+            ours = (of["repository"], of["run_id"]) == (run["repository"], run["run_id"])
+        except (LookupError, TypeError):
+            ours = False
+        if ours:
+            found.add(digest)
+        else:
+            other += 1
+    if other:
+        note("warning", f"{other} downloaded file{'s are' if other > 1 else ' is'} not a kept record of this run, "
+                        "or cannot be read")
+    if found:
+        were = "1 kept record of this run was" if len(found) == 1 else f"{len(found)} kept records of this run were"
+        fail(f"{were} found that `kept` does not list: it is empty. Nothing was sent. Check the names of the outputs "
+             "passed to `kept`; a record that an earlier attempt of this run kept is counted too")
+    print("nothing to send: `kept` is empty and no kept record of this run was found")
+
+
 def kept_records(folder: str) -> tuple:
     """({sha256: record}, [problem]) of the kept records to send: those BPC_KEPT lists, or `all` of them."""
     wanted = os.environ.get("BPC_KEPT", "").split()
-    if wanted != ["all"] and not (wanted and all(re.fullmatch(r"[0-9a-f]{64}", h) for h in wanted)):
+    if wanted != ["all"] and not all(re.fullmatch(r"[0-9a-f]{64}", h) for h in wanted):
         fail("kept must be `all`, or the SHA-256 of each kept record from the `kept` output of action/ingest")
     records, problems, here = {}, [], origin()
-    for path in sorted(Path(folder).rglob("*.json")):
-        raw = path.read_bytes()
-        digest = hashlib.sha256(raw).hexdigest()
+    for digest, doc in downloaded(folder):
         if wanted != ["all"] and digest not in wanted:
             continue
+        if digest is None:
+            problems.append("a downloaded file cannot be read, so it is not a record to send")
+            continue
         try:
-            doc = json.loads(raw)
             if doc["origin"] != here:
                 raise ValueError
             records[digest] = dict(doc["record"])
@@ -263,6 +310,9 @@ def kept_records(folder: str) -> tuple:
 def send_kept(folder: str) -> None:
     warn_only = mode() == "warn"
     server = server_url()
+    if not os.environ.get("BPC_KEPT", "").split():
+        nothing_listed(folder)
+        return
     records, problems = kept_records(folder)
     if not records and not problems:
         print("no kept record was found: none was kept in this run, or its artifact has expired or was deleted")
@@ -279,7 +329,9 @@ def send_kept(folder: str) -> None:
             post(server, jwt, record, tries=1 if down else 0)  # still ask for each one: some may be there already
             done += 1
         except Refused as exc:
-            if exc.code == 409:  # the key holds a fingerprint of the content: it is this record
+            # 409: another request used this key. The key holds a fingerprint of the content, so it is taken for
+            # this record; the answer does not say so, and whoever knew the key could have used it for another.
+            if exc.code == 409:
                 print(f"kept record {digest[:16]}: the server already has it")
                 done += 1
             else:

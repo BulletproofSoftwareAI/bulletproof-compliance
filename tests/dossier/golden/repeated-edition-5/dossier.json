@@ -1,0 +1,118 @@
+{
+  "attachments": [],
+  "build": {
+    "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    "id": "a7bce914225a4d92",
+    "initiated_at": "2026-12-20T09:00:00Z",
+    "project": "sample",
+    "tier": "STANDARD"
+  },
+  "created_at": "2026-12-26T10:00:00.000000Z",
+  "edition": 5,
+  "evidence": {
+    "brd_tracker": {
+      "path": "evidence/build/BRD-tracker.json",
+      "sha256": "1cf23b6bababdf2038bb6baa4c418f1ad0b8765d8a594a4bf8bc7d6b6b474ecd"
+    },
+    "conductor_state": {
+      "path": "evidence/build/conductor-state.json",
+      "sha256": "660830ea74df86abb37c56ac3efd32333fd59b35ce1bca9fc6774447ce0fbcca"
+    }
+  },
+  "format": "bpc.proof-dossier.v1",
+  "notes": [
+    "BRD-tracker.json: 1 entries have no id and are not in the matrix",
+    "evidence/runs/01-junit.xml: names no commit for 2 of its tests; that they ran on this build's commit is the word of whoever made this dossier",
+    "BRD-tracker.json: 2 requirements have the id SC-1, so no test can show which of them it checks, and none of them counts as proven"
+  ],
+  "requirements": [
+    {
+      "description": "Refuse a wrong password",
+      "id": "SC-1",
+      "priority": null,
+      "tests": [
+        {
+          "basis": "named",
+          "outcome": "passed",
+          "run": "evidence/runs/01-junit.xml",
+          "test": "tests.test_a::test_SC_1_login"
+        }
+      ],
+      "tracker_status": "complete",
+      "unseen_test_files": [],
+      "unsettled_rule_tests": [],
+      "verdict": "no_passing_run"
+    },
+    {
+      "description": "Show the order",
+      "id": "FR-1",
+      "priority": null,
+      "tests": [
+        {
+          "basis": "named",
+          "outcome": "passed",
+          "run": "evidence/runs/01-junit.xml",
+          "test": "tests.test_a::test_FR_1_order"
+        }
+      ],
+      "tracker_status": "complete",
+      "unseen_test_files": [],
+      "unsettled_rule_tests": [],
+      "verdict": "proven"
+    },
+    {
+      "description": "Lock the account after ten tries",
+      "id": "SC-1",
+      "priority": null,
+      "tests": [
+        {
+          "basis": "named",
+          "outcome": "passed",
+          "run": "evidence/runs/01-junit.xml",
+          "test": "tests.test_a::test_SC_1_login"
+        }
+      ],
+      "tracker_status": "complete",
+      "unseen_test_files": [],
+      "unsettled_rule_tests": [],
+      "verdict": "no_passing_run"
+    }
+  ],
+  "runs": [
+    {
+      "counts": {
+        "error": 0,
+        "failed": 0,
+        "other_commit": 0,
+        "passed": 2,
+        "skipped": 0
+      },
+      "path": "evidence/runs/01-junit.xml",
+      "sha256": "f5edffe5efb628b5202f2cdac35abbcbb47552d0312db59ce0e8041fab4a0d80",
+      "timestamp": null
+    }
+  ],
+  "scans": [
+    {
+      "completed": null,
+      "findings": null,
+      "path": "evidence/scans/01-gitleaks.json",
+      "sha256": "538a22dd4547d09ccfedbfa14b4c38e5fd19ff51528ddd395051ffc9c820fba3",
+      "tool": null
+    }
+  ],
+  "signer": {
+    "kid": "E-we4PU1jKbB3KMbZExBl7dtEnMdzdT3zBmrYO4QH2E",
+    "public_key": "0NKFYCgVabQWFbDB4_F_bMMAhCMcxmyjztUYmETAh6s"
+  },
+  "signoff": {
+    "gates": [],
+    "release_candidate": null
+  },
+  "summary": {
+    "failing": 0,
+    "no_passing_run": 2,
+    "proven": 1,
+    "requirements": 3
+  }
+}

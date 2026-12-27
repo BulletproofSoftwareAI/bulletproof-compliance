@@ -398,6 +398,19 @@ def test_require_complete_fails_a_dossier_with_unproven_rows(world):
     assert {e.path for e in report.errors} == {"FR-10", "NFR-1", "SC-1"}
 
 
+@pytest.mark.parametrize("nameless,words", [([{"title": "x"}], "1 tracker entry has no id"),
+                                            ([{"title": "x"}, {"id": ""}, "y"], "3 tracker entries have no id")])
+def test_require_complete_fails_when_tracker_entries_have_no_id(world, nameless, words):
+    proven = [r for r in BRD["requirements"] if r["id"] == "FR-1"]
+    (world["build"] / "BRD-tracker.json").write_text(json.dumps({"requirements": [*proven, *nameless]}))
+    out = make(world)
+    assert [r["verdict"] for r in rows(out).values()] == ["proven"] and verify(out, world["signer"]).ok
+    [error] = verify(out, world["signer"], require_complete=True).errors
+    assert error.code == "incomplete" and words in str(error)
+    (world["build"] / "BRD-tracker.json").write_text(json.dumps({"requirements": proven}))
+    assert verify(make(world, "whole"), world["signer"], require_complete=True).ok
+
+
 # ---------- what the generator refuses ----------
 
 def test_build_refuses_an_existing_output_directory(world):
@@ -508,6 +521,97 @@ def test_gitleaks_output_that_holds_secrets_is_refused(world):
     with pytest.raises(D.DossierError, match="--redact"):
         make(world)
     assert not (world["tmp"] / "dossier").exists()
+
+
+LEAK = [{"RuleID": "generic-api-key", "File": "x", "Secret": "EXAMPLE-not-a-real-value", "Match": "k=EXAMPLE"}]
+REDACTED = {**LEAK[0], "Secret": "REDACTED", "Match": "k=REDACTED"}
+ENCODINGS = ["utf-8-sig", "utf-16", "utf-16-le", "utf-16-be", "utf-32"]
+
+
+@pytest.mark.parametrize("encoding", ENCODINGS)
+@pytest.mark.parametrize("name", ["gl.json", "gl.sarif", "gl.csv", "gl.txt"])
+def test_gitleaks_secrets_are_refused_in_every_encoding(world, encoding, name):
+    text = json.dumps(LEAK)
+    if name == "gl.sarif":
+        text = json.dumps({"version": "2.1.0", "runs": [{"tool": {"driver": {"name": "gitleaks"}}, "results": [
+            {"locations": [{"physicalLocation": {"region": {"snippet": {"text": "k=EXAMPLE"}}}}]}]}]})
+    if name == "gl.csv":
+        text = "RuleID,Commit,File,SymlinkFile,Secret,Match\naws,abc,x,,EXAMPLE-not-a-real-value,k=EXAMPLE\n"
+    path = world["inputs"] / name
+    path.write_bytes(text.encode(encoding))
+    for kw in ({"scans": [path]}, {"attachments": [path]}):
+        with pytest.raises(D.DossierError, match="--redact"):
+            make(world, **kw)
+    assert not (world["tmp"] / "dossier").exists()
+
+
+@pytest.mark.parametrize("name,raw", [
+    ("a.JSON", b"not json"), ("a.sarif", b'{"runs": ['), ("a.json", json.dumps(LEAK).encode()[:-1]),
+    ("a.json", b'{"name": "\xe9"}'), ("a.json", b"[" * 200_000), ("a.txt", json.dumps(LEAK).encode()[:-1]),
+    ("a.json", b'{"a": 1}\n{"a": 2}\n'), ("a", b' {\n "runs": ['), ("a" * 120 + ".json", b"not json")])
+def test_a_scan_that_claims_to_be_json_and_cannot_be_read_is_refused(world, name, raw):
+    (world["inputs"] / name).write_bytes(raw)
+    with pytest.raises(D.DossierError, match="looks like JSON but cannot be read"):
+        make(world, scans=[world["inputs"] / name])
+    assert not (world["tmp"] / "dossier").exists()
+    assert verify(make(world, attachments=[world["inputs"] / name]), world["signer"]).ok  # an attachment claims nothing
+
+
+@pytest.mark.parametrize("name,raw", [
+    ("a.jsonl", b'{"a": 1}\n{"a": 2}\n'), ("a" * 120 + ".jsonl", b'{"a": 1}\n{"a": 2}\n'), ("a.log", b"[INFO] nothing found\n"), ("a.txt", b""), ("a.bin", b"\xff\x00\x01"),
+    ("a.xml", b"<results/>"), ("a.jsonl", b""), ("a.json", json.dumps({"other": "format"}).encode("utf-16")),
+    ("a.ndjson", json.dumps(REDACTED).encode() + b"\r\n\n" + json.dumps([REDACTED]).encode())])
+def test_other_scans_are_kept_as_before(world, name, raw):
+    (world["inputs"] / name).write_bytes(raw)
+    out = make(world, scans=[world["inputs"] / name])
+    assert verify(out, world["signer"]).ok
+    assert (out / f"evidence/scans/01-{name[:100]}").read_bytes() == raw
+
+
+@pytest.mark.parametrize("name,raw", [("a.json", b""), ("a.SARIF", b" \n"), ("a.json", b"\xef\xbb\xbf")])
+def test_an_empty_json_scan_is_called_empty(world, name, raw):
+    (world["inputs"] / name).write_bytes(raw)
+    with pytest.raises(D.DossierError, match="this scan is empty"):
+        make(world, scans=[world["inputs"] / name])
+
+
+@pytest.mark.parametrize("encoding", ENCODINGS)
+def test_a_report_the_dossier_could_not_describe_is_refused(world, encoding):
+    """Neither its count nor its author note would be in the dossier."""
+    path = world["inputs"] / "gl.json"
+    named = [{**REDACTED, "Author": "A", "Email": "a@example.org"}]
+    trivy = {"SchemaVersion": 2, "Results": []}
+    for data, kinds in ((named, ("scans", "attachments")), ([REDACTED], ("scans",)), (trivy, ("scans",))):
+        path.write_bytes(json.dumps(data).encode(encoding))
+        for kind in kinds:
+            with pytest.raises(D.DossierError, match="UTF-8 without a byte-order mark"):
+                make(world, **{kind: [path]})
+    path.write_bytes(b'[{"RuleID": "r", "Author": "\xe9"}]')  # not UTF-8 at all
+    with pytest.raises(D.DossierError, match="UTF-8 without a byte-order mark"):
+        make(world, attachments=[path])
+    assert not (world["tmp"] / "dossier").exists()
+
+
+@pytest.mark.parametrize("name", ["a.jsonl", "a.NDJSON", "a" * 120 + ".jsonl"])
+@pytest.mark.parametrize("line,words", [
+    (LEAK[0], "line 2: 1 gitleaks findings hold the secret itself"), (LEAK, "line 2: 1 gitleaks findings hold the secret itself"),
+    ({**REDACTED, "Author": "A"}, "line 2: .*name the commit's author"), (None, "line 2: this scan .*cannot be read")])
+def test_each_line_of_a_json_lines_file_is_checked(world, name, line, words):
+    path = world["inputs"] / name
+    path.write_text('{"a": "\u2028"}\n' + (json.dumps(line) if line else '{"RuleID": ') + "\n")
+    with pytest.raises(D.DossierError, match=words):
+        make(world, scans=[path])
+    if line:
+        with pytest.raises(D.DossierError, match=words):
+            make(world, attachments=[path])
+    else:
+        assert verify(make(world, attachments=[path]), world["signer"]).ok
+
+
+def test_a_json_lines_scan_that_is_not_text_is_refused(world):
+    (world["inputs"] / "a.jsonl").write_bytes(b'{"a": "\xe9"}\n')
+    with pytest.raises(D.DossierError, match="cannot be read"):
+        make(world, scans=[world["inputs"] / "a.jsonl"])
 
 
 def test_redacted_gitleaks_output_is_kept_with_a_note_about_authors(world):

@@ -5,7 +5,7 @@ with AI coding agents. Projects send evidence to one server. The server keeps it
 in a tamper-evident ledger and generates standards-based compliance documents:
 NIST SSDF, SOC 2 change management, AI provenance, SBOM/VEX, and OSCAL.
 
-Status: 0.4.0; not on PyPI; install it from this repository (below). The design is in
+Status: 0.4.1; not on PyPI; install it from this repository (below). The design is in
 [`docs/design/2026-10-24-bulletproof-compliance-design.md`](docs/design/2026-10-24-bulletproof-compliance-design.md).
 
 ## What works today: the evidence ledger (`bpc.core`)
@@ -257,6 +257,16 @@ gh run rerun -R OWNER/REPO --job "$(gh run view RUN_ID -R OWNER/REPO --json jobs
 
 Three things to know. If the job has a `name:`, use that name in the command. If the workflow cancels running jobs with `concurrency`, give each push its own group, or the repeated job can cancel a newer run. Any job of a run can upload an artifact, so use `kept: all` only when you trust every job of the workflow; otherwise pass the `kept` outputs of the sending steps.
 
+Those outputs are empty when every record reached the server. `action/resend` then says that there is nothing to send and passes (releases up to 0.4.0 fail here). If it does find kept records of this run while `kept` is empty, it sends none, says how many it found and fails, also with `on-unreachable: warn`: a mistyped output name is empty too, and must not hide missing evidence. A job you do not trust can make this step fail by uploading an artifact, but cannot get a record sent that `kept` does not list.
+
+A record kept by an earlier attempt still counts after *Re-run all jobs*, also when it was sent since, because its artifact stays with the run. Editing `kept` does not help: a repeated run uses the workflow of its own commit. To get that run to pass:
+
+1. Download the artifact `bpc-unsent-…` from the run's page and look in an export of the ledger for the record with the same `idempotency_key`.
+2. If it is there, delete the artifact on the run's page (this needs write access to the repository and cannot be undone) and repeat the resend job with the command above. The job lists the run's artifacts anew each time.
+3. If it is not there, keep the downloaded file: deleting the artifact would remove what may be the only copy of that evidence, and this run cannot send it any more.
+
+To avoid this, repeat only the resend job until it has sent the records, not all jobs.
+
 Do not send a kept record from another workflow run. The server takes the commit from the sending run's token, and `action/resend` refuses a record of another run.
 
 **Witness** (`action/witness`, template `witness-workflow.yml`). Run it on a schedule from a separate repository with branch protection. Each run checks that the newest global checkpoint is signed by the pinned key and is consistent with the last one witnessed, then commits it with its TSA token. A rollback, a fork or rewritten history fails the run. Auditors read checkpoints from the witness repository, not from the server. The same check runs locally:
@@ -301,7 +311,7 @@ any file, a different key, a missing or added file, a link, reordered manifest e
 `dossier.md` that is not what `dossier.json` renders to, and a `dossier.json` whose rows do not
 follow from the evidence in the folder (it works the matrix out again from the tracker and the
 recorded runs), so a re-signed but doctored dossier fails too. `--require-complete` also fails
-unless every requirement is proven, every design rule has a passing run that counts and no recorded check was refused. Exit 0 verified, 1 failed, 2 usage error, 3 an
+unless every requirement is proven, every tracker entry has an id of its own, every design rule has a passing run that counts and no recorded check was refused. Exit 0 verified, 1 failed, 2 usage error, 3 an
 unsigned dossier that is consistent (never 0). A signature shows
 who made the dossier and that nothing changed since; it cannot show that the recorded run
 happened as recorded.
@@ -341,6 +351,10 @@ Each dossier carries the edition of the rules and the text it was made with, and
 edition, so a dossier stays verifiable when a later bpc changes a rule or a sentence. For an older edition it
 adds a warning that says what was looser; for a newer one it asks for a newer bpc.
 
+Give each requirement its own id. When several share one, no test can show which of them it checks: the dossier
+names the id and none of these requirements counts as proven. Such a dossier has edition 5, which bpc 0.4.0 does not
+check. One made by an earlier bpc still verifies, with a warning, but fails with `--require-complete`.
+
 `--unsigned` instead of `--key` makes a dossier nobody signed, marked UNSIGNED in its first line.
 `bpc dossier verify DOSSIER --unsigned` then checks only that the document follows from the evidence in the
 folder; it never prints VERIFIED, exits 3 instead of 0, and `--anchor` refuses such a folder.
@@ -373,7 +387,12 @@ the GDPR needs. To change it, add requirements that cite the entries, each with 
 
 Run gitleaks with `--redact`: the build refuses gitleaks output (JSON or SARIF, as a scan or an
 attachment) that holds the secrets it found, and notes in the dossier when findings name commit
-authors. A logged-in semgrep run writes each matched source line into its output; check that
+authors. It looks for secrets in UTF-8, UTF-16 and UTF-32, with or without a byte-order mark, but counts findings
+and author names only in UTF-8 without a mark: it refuses a report in another encoding where it would miss them. It also refuses a `--scan` file
+that looks like JSON (by its `.json` or `.sarif` ending or its first characters) and cannot be read as JSON; a report
+with one JSON value per line needs the ending `.jsonl` or `.ndjson`, and each of its lines is checked for secrets.
+Findings in such a file are not counted. In an attachment, such lines are checked only with one of these endings, and a
+line that cannot be read is passed over, so check attachments yourself before you share the folder. A logged-in semgrep run writes each matched source line into its output; check that
 before you share the folder.
 
 A requirement links to every test whose name carries its id in underscore form (`FR-2` in
