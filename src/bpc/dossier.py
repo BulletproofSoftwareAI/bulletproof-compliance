@@ -53,7 +53,8 @@ or blocked, and it ran on the build's code: by `--fingerprint` when given, else 
 `--commit`; otherwise `refused`. The signer vouches that the record is what happened. A
 dossier given no `--check` has no `checks` field, so dossiers made
 before recorded checks existed verify unchanged. `verify --require-complete` also fails a
-dossier with a refused check or a design rule without a passing run that counts.
+dossier with a refused check or a design rule without a passing run that counts,
+and one whose tracker has entries without an id or requirements that share one.
 
 `--framework LAW` copies a law's catalog into the folder and adds a table with a state for each of its entries,
 worked out from the requirements that cite it (`legal_refs` in the tracker), their recorded tests and the build
@@ -442,19 +443,47 @@ def scan_problems(raw: bytes, name: str) -> tuple[str | None, str | None]:
 
 
 def shared_refusal(raw: bytes, name: str, given: str, scan: bool) -> str | None:
-    """Why `build` does not copy this file, else None. `given` is its own name, which the copy may cut. It reads the text in any encoding JSON may have, with or without
-    a byte-order mark. `verify` does not: it works the notes out again as the bpc that made the dossier did."""
-    given = given.lower()
-    text = raw.decode(json.detect_encoding(raw), "replace")
-    refusal, _ = scan_problems(text.encode("utf-8", "replace"), name)
-    if refusal or not scan or given.endswith((".jsonl", ".ndjson")) or not (
-            given.endswith((".json", ".sarif")) or re.match(r"\s*(?:\[\s*)?\{\s*\"", text)):
+    """Why `build` does not copy this file, else None. `given` is its own name, which the copy may cut.
+
+    It reads the text in any encoding JSON may have, with or without a byte-order mark, and JSON Lines line by line.
+    The matrix does not, and must not: `verify` works it out again as the bpc that made the dossier did. So a report
+    whose count or author note the matrix would miss is refused here."""
+    given, encoding = given.lower(), json.detect_encoding(raw)
+    text = raw.decode(encoding, "replace")
+    plain = text.encode("utf-8", "replace")
+    refusal, note = scan_problems(plain, name)
+    if refusal:
         return refusal
-    try:
-        json.loads(raw)
-    except (ValueError, RecursionError):
-        return (f"{name}: this scan looks like JSON but cannot be read, so nobody can tell whether it holds a secret; "
-                "write the report again (one JSON value per line needs the ending .jsonl)")
+    if note != scan_problems(raw, name)[1] or (scan and summarise_scan(plain, name) != summarise_scan(raw, name)):
+        return (f"{name}: the dossier could not count what this report found or say that it names people; write it "
+                "again as UTF-8 without a byte-order mark")
+    by_line = given.endswith((".jsonl", ".ndjson"))
+    if not by_line and not (scan and (given.endswith((".json", ".sarif")) or re.match(r"\s*(?:\[\s*)?\{\s*\"", text))):
+        return None
+    if not by_line and not text.strip():
+        return f"{name}: this scan is empty, so it shows nothing; write the report again"
+    unreadable = ("this scan looks like JSON but cannot be read, so nobody can tell whether it holds a secret; write the "
+                  "report again (one JSON value per line needs the ending .jsonl)")
+    if scan:
+        try:
+            strict = raw.decode(encoding, "surrogatepass")
+            if not by_line:
+                json.loads(strict)
+        except (ValueError, RecursionError):
+            return f"{name}: {unreadable}"
+    for n, line in enumerate(text.split("\n") if by_line else [], 1):
+        if not line.strip():
+            continue
+        try:
+            data = json.loads(line)
+            one = json.dumps([data] if isinstance(data, dict) and "RuleID" in data else data).encode()
+        except (ValueError, RecursionError):
+            if scan:
+                return f"{name}, line {n}: {unreadable}"
+            continue
+        refusal, note = scan_problems(one, f"{name}, line {n}")
+        if refusal or note:
+            return refusal or f"{note}, which the dossier could not say; give the report as one JSON file"
     return None
 
 
@@ -1882,6 +1911,8 @@ def _verify_content(root: Path, manifest: Any, payload: bytes | None, anchor_pub
         if nameless:
             report.fail("incomplete", f"{nameless} tracker {'entry has' if nameless == 1 else 'entries have'} no id, so "
                         "nothing shows whether what they ask is met", BRD_COPY)
+        for rid, n in _repeated(listed).items():
+            report.fail("incomplete", f"{n} requirements share the id {rid}, so no test shows which of them is met", BRD_COPY)
         for row in expected["requirements"]:
             if row["verdict"] != "proven":
                 report.fail("incomplete", f"verdict {row['verdict']}", row["id"])
@@ -2033,7 +2064,7 @@ def add_dossier_command(sub: argparse._SubParsersAction) -> None:
     trust.add_argument("--anchor", help="the signer's public key (base64url), or a file holding it")
     trust.add_argument("--unsigned", action="store_true",
                        help="check an unsigned dossier against its own evidence only; exit 3 when consistent, never 0")
-    v.add_argument("--require-complete", action="store_true", help="also fail unless every requirement is proven, every design rule has a "
-                   "passing run that counts and no recorded check was refused")
+    v.add_argument("--require-complete", action="store_true", help="also fail unless every requirement is proven, every tracker entry has an id "
+                   "of its own, every design rule has a passing run that counts and no recorded check was refused")
     v.add_argument("--json", action="store_true", help="machine-readable output")
     v.set_defaults(func=cmd_verify)

@@ -445,11 +445,14 @@ def spoil(folder: Path, kind: str) -> None:
         os.mkfifo(path)
     elif kind == "folder":
         path.mkdir()
+    elif kind == "linked":
+        (folder.parent / "elsewhere").mkdir()
+        (folder / "linked").symlink_to(folder.parent / "elsewhere")
     else:
         (folder / "locked").mkdir(mode=0)
 
 
-UNREADABLE = ["deep", "dangling", "loop", "pipe", "folder", "locked"]
+UNREADABLE = ["deep", "dangling", "loop", "pipe", "folder", "linked", "locked"]
 
 
 @pytest.fixture

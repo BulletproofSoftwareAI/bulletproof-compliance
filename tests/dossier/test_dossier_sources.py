@@ -156,6 +156,20 @@ def test_requirements_that_share_an_id_get_no_proof(tmp_path):
         "repeated-edition-5": [("SC-1", "no_passing_run", 1), ("FR-1", "proven", 1), ("SC-1", "no_passing_run", 1)]}
 
 
+@pytest.mark.parametrize("name", sorted(REPEATED))
+def test_require_complete_fails_when_requirements_share_an_id(tmp_path, name):
+    out, key = golden(name, tmp_path)
+    assert D.verify_dossier(out, anchor_public_key=key).ok
+    errors = D.verify_dossier(out, anchor_public_key=key, require_complete=True).errors
+    assert any(e.code == "incomplete" and "2 requirements share the id SC-1" in str(e) for e in errors), errors
+
+
+def test_the_help_of_require_complete_names_ids(capsys):
+    with pytest.raises(SystemExit):
+        main(["dossier", "verify", "--help"])
+    assert "every tracker entry has an id of its own" in " ".join(capsys.readouterr().out.split())
+
+
 def test_a_build_with_a_repeated_id_says_so_and_proves_neither(world):
     path = world["build"] / "BRD-tracker.json"
     brd = json.loads(path.read_text())

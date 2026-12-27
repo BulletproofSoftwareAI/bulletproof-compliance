@@ -13,15 +13,20 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
   says how many it found, so a mistyped output name cannot hide missing evidence.
 - **`action/resend` names a downloaded file that it cannot read as a problem.** Very deeply nested JSON, a broken link
   or a folder with a `.json` name ended the step with a Python traceback and no error line.
+  A link to a folder was passed over and is now counted as well.
 - **`bpc dossier build` reads scans and attachments in every encoding JSON may have** when it looks for gitleaks
   findings that hold a secret, also with a byte-order mark. A `--scan` file that looks like JSON and cannot be read is
   now refused; before, it was copied as an unknown format. A report with one JSON value per line needs the ending
-  `.jsonl` or `.ndjson`.
-- **`bpc dossier verify --require-complete` fails when tracker entries have no id** and says how many. Such entries are
-  not in the matrix, so before only a note mentioned them.
+  `.jsonl` or `.ndjson`; each line is checked for such findings, and a line of a `--scan` file that cannot be read is
+  refused too.
+- **`bpc dossier build` refuses a report whose findings or author names it would leave out:** one in UTF-16 or UTF-32
+  or with a byte-order mark, and gitleaks findings that name commit authors in a file with one JSON value per line. The
+  message says how to write the report.
+- **`bpc dossier verify --require-complete` fails when tracker entries have no id or share one**, also for a dossier
+  made by an earlier release. Entries without an id are not in the matrix, so before only a note mentioned them.
 - **Requirements that share an id no longer count as proven.** One test could prove all of them. The dossier now names
   the id, and has edition 5: bpc 0.4.0 says that it was made by a newer bpc and does not check it. Every other dossier
-  is made as before, and dossiers made by earlier releases still verify, with a warning if ids are shared.
+  is made as before, and dossiers made by earlier releases still verify, with a warning if ids are shared; only `--require-complete` fails then.
 
 ## 0.4.0 — 2026-12-25 Laws a requirement can cite, and who chose the reference
 

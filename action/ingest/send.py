@@ -236,11 +236,12 @@ def missing(count: int) -> str:
 
 def downloaded(folder: str) -> list:
     """(SHA-256, content) of every .json below `folder`. Both are None for what cannot be read, a folder that
-    cannot be opened included; the content is None for what is no JSON. Any job can upload such a file."""
+    cannot be opened or is a link included; the content is None for what is no JSON. Any job can upload such a file."""
     paths, out = [], []
     if os.path.lexists(folder):
         for root, dirs, files in os.walk(folder, onerror=lambda exc: out.append((None, None))):
             paths += [Path(root, name) for name in dirs + files if name.endswith(".json")]
+            out += [(None, None) for name in dirs if not name.endswith(".json") and Path(root, name).is_symlink()]
     for path in sorted(paths):
         digest = doc = None
         try:
