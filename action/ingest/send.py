@@ -234,10 +234,35 @@ def missing(count: int) -> str:
     return "1 evidence record is missing" if count == 1 else f"{count} evidence records are missing"
 
 
+def nothing_listed(folder: str) -> None:
+    """`kept` is empty: right when nothing was kept, but a mistyped output name is empty too. Sends nothing.
+
+    A record counts for its run alone, so that a wrong project setting cannot hide it."""
+    run, found, other = origin(), set(), 0
+    for path in Path(folder).rglob("*.json"):
+        raw = path.read_bytes()
+        try:
+            of = json.loads(raw)["origin"]
+            ours = (of["repository"], of["run_id"]) == (run["repository"], run["run_id"])
+        except (ValueError, LookupError, TypeError):
+            ours = False
+        if ours:
+            found.add(hashlib.sha256(raw).hexdigest())
+        else:
+            other += 1
+    if found:
+        were = "1 kept record of this run was" if len(found) == 1 else f"{len(found)} kept records of this run were"
+        fail(f"{were} found that `kept` does not list: it is empty. Nothing was sent. Check the names of the outputs "
+             "passed to `kept`; a record that an earlier attempt of this run kept is counted too")
+    if other:
+        note("warning", f"{other} downloaded file{'s are' if other > 1 else ' is'} not a kept record of this run")
+    print("nothing to send: `kept` is empty and no kept record of this run was found")
+
+
 def kept_records(folder: str) -> tuple:
     """({sha256: record}, [problem]) of the kept records to send: those BPC_KEPT lists, or `all` of them."""
     wanted = os.environ.get("BPC_KEPT", "").split()
-    if wanted != ["all"] and not (wanted and all(re.fullmatch(r"[0-9a-f]{64}", h) for h in wanted)):
+    if wanted != ["all"] and not all(re.fullmatch(r"[0-9a-f]{64}", h) for h in wanted):
         fail("kept must be `all`, or the SHA-256 of each kept record from the `kept` output of action/ingest")
     records, problems, here = {}, [], origin()
     for path in sorted(Path(folder).rglob("*.json")):
@@ -263,6 +288,9 @@ def kept_records(folder: str) -> tuple:
 def send_kept(folder: str) -> None:
     warn_only = mode() == "warn"
     server = server_url()
+    if not os.environ.get("BPC_KEPT", "").split():
+        nothing_listed(folder)
+        return
     records, problems = kept_records(folder)
     if not records and not problems:
         print("no kept record was found: none was kept in this run, or its artifact has expired or was deleted")

@@ -394,8 +394,45 @@ def test_a_kept_record_that_is_gone_or_changed_fails(mode, servers, tmp_path):  
     assert result.returncode == 1 and bodies == [] and h[:16] in annotations(result, "error")[0], result.stdout
 
 
-@pytest.mark.parametrize("hashes", [[], ["not-a-hash"], ["../" + "a" * 61], ["all", "a" * 64]])
-def test_no_or_malformed_hashes_are_refused(hashes, servers, tmp_path):  # noqa: F811
+@pytest.mark.parametrize("value", ["", " ", "  \n "])
+@pytest.mark.parametrize("mode", ["fail", "warn"])
+def test_empty_outputs_of_a_healthy_run_pass(value, mode, servers, tmp_path):  # noqa: F811
+    """action/ingest leaves `kept` empty when the record is on the server. The server is not asked again."""
+    result, _ = resend(tmp_path, f"http://127.0.0.1:{closed_port()}", servers, [value], BPC_ON_UNREACHABLE=mode)
+    assert result.returncode == 0 and "Traceback" not in result.stderr, result.stdout + result.stderr
+    assert "`kept` is empty and no kept record" in result.stdout, result.stdout
+    assert not annotations(result, "warning") and not annotations(result, "error"), result.stdout
+
+
+@pytest.mark.parametrize("mode", ["fail", "warn"])
+@pytest.mark.parametrize("other", [{}, {"BPC_PROJECT": "q"}])
+def test_an_empty_list_cannot_hide_a_kept_record(other, mode, servers, tmp_path):  # noqa: F811
+    """A mistyped output name arrives empty too. The records are counted, also under a wrong project, and not sent."""
+    for name in ("a", "b"):
+        keep(tmp_path, servers, name=name)
+    bpcd, _ = recording(servers)
+    result, _ = resend(tmp_path, bpcd.url, servers, [], BPC_ON_UNREACHABLE=mode, **other)
+    assert result.returncode == 1 and bpcd.requests == [], result.stdout + result.stderr
+    [error] = annotations(result, "error")
+    assert "2 kept records of this run were found" in error and "`kept` does not list" in error, error
+
+
+@pytest.mark.parametrize("text", ["{", "[]", '{"origin": 1}', "another run"])
+def test_with_an_empty_list_a_file_that_is_no_record_of_this_run_is_named(text, servers, tmp_path):  # noqa: F811
+    if text == "another run":
+        keep(tmp_path, servers, GITHUB_RUN_ID="72")
+    else:
+        (tmp_path / "bpc-unsent").mkdir()
+        (tmp_path / "bpc-unsent" / "other.json").write_text(text)
+    bpcd, _ = recording(servers)
+    result, _ = resend(tmp_path, bpcd.url, servers, [])
+    assert result.returncode == 0 and bpcd.requests == [], result.stdout + result.stderr
+    [warning] = annotations(result, "warning")
+    assert "1 downloaded file" in warning and "not a kept record of this run" in warning, warning
+
+
+@pytest.mark.parametrize("hashes", [["not-a-hash"], ["../" + "a" * 61], ["all", "a" * 64]])
+def test_malformed_hashes_are_refused(hashes, servers, tmp_path):  # noqa: F811
     keep(tmp_path, servers)
     bpcd, bodies = recording(servers)
     result, _ = resend(tmp_path, bpcd.url, servers, hashes)

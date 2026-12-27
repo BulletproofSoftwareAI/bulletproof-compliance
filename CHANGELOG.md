@@ -3,6 +3,15 @@
 All notable changes to bulletproof-compliance. Versions follow [PEP 440](https://peps.python.org/pep-0440/)
 (`pyproject.toml` is the version source).
 
+## Unreleased
+
+### Fixed
+
+- **`action/resend` no longer fails a run in which nothing was kept.** With `kept` given as the outputs of the
+  `action/ingest` steps, every healthy run failed, because those outputs are then empty. The step now passes and says
+  that there is nothing to send. If `kept` is empty but the run did keep records, it still fails, sends nothing and
+  says how many it found, so a mistyped output name cannot hide missing evidence.
+
 ## 0.4.0 — 2026-12-25 Laws a requirement can cite, and who chose the reference
 
 ### Added
