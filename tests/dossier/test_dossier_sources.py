@@ -83,14 +83,17 @@ def test_a_listed_javascript_file_is_matched_by_its_path(world):
 # ---------- dossiers of earlier editions ----------
 
 GOLDEN = Path(__file__).parent / "golden"  # each made by the bpc it is named after, with a key thrown away since
-MADE_BY = {"0.2.0": 1, "4f3f2e2": 1, "50491d7": 2, "edition-3": 3, "edition-3-more": 3, "law-proposed-edition-4": 4}
+MADE_BY = {"0.2.0": 1, "4f3f2e2": 1, "50491d7": 2, "edition-3": 3, "edition-3-more": 3, "law-proposed-edition-4": 4,
+           "edition-3-repeated": 3, "repeated-edition-5": 5}
+REPEATED = {"edition-3-repeated", "repeated-edition-5"}  # one tracker, by the bpc of 0.4.0 and by the first with edition 5
 
 
 def golden(name, tmp):
     """(a copy of the stored dossier, the public key it was signed with)."""
     out = tmp / name
     shutil.copytree(GOLDEN / name, out)
-    key = "public-key-edition-4.txt" if name.endswith("edition-4") else "public-key.txt"
+    key = ("public-key-edition-5.txt" if name in REPEATED else
+           "public-key-edition-4.txt" if name.endswith("edition-4") else "public-key.txt")
     return out, b64url_decode((GOLDEN / key).read_text().strip())
 
 
@@ -100,7 +103,8 @@ def test_a_dossier_of_every_edition_verifies(tmp_path, name):
     report = D.verify_dossier(out, anchor_public_key=key)
     assert report.ok, [str(e) for e in report.errors]
     assert D._edition(json.loads((out / D.MODEL_FILE).read_text())) == MADE_BY[name]
-    assert {f.code for f in report.warnings} == ({"older_edition"} if MADE_BY[name] < 3 else set())
+    assert {f.code for f in report.warnings} == ({"older_edition"} if MADE_BY[name] < 3 else
+                                                  {"repeated_ids"} if name == "edition-3-repeated" else set())
     edited = (out / D.DOC_FILE).read_text()
     if name == "edition-3-more":  # it holds the sentences that only some dossiers have, so that a changed one is noticed
         for words in ("The tracker lists `", "a design rule's test with no passing run", "Recorded checks and design rules count here",
@@ -126,8 +130,8 @@ def test_every_edition_has_a_stored_dossier():
 
 def test_one_more_sentence_in_a_later_edition_leaves_earlier_dossiers_verifiable(tmp_path, monkeypatch):
     today = D.render_markdown
-    monkeypatch.setattr(D, "EDITION", 5)
-    monkeypatch.setattr(D, "render_markdown", lambda m: today(m) + ("One more sentence.\n" if D._edition(m) > 4 else ""))
+    monkeypatch.setattr(D, "EDITION", 6)
+    monkeypatch.setattr(D, "render_markdown", lambda m: today(m) + ("One more sentence.\n" if D._edition(m) > 5 else ""))
     for name in MADE_BY:
         out, key = golden(name, tmp_path)
         assert D.verify_dossier(out, anchor_public_key=key).ok, name
@@ -140,6 +144,36 @@ def test_one_more_sentence_without_a_new_edition_is_noticed_here(tmp_path, monke
     assert codes(D.verify_dossier(out, anchor_public_key=key)) == {"document_mismatch"}
 
 
+def test_requirements_that_share_an_id_get_no_proof(tmp_path):
+    """The same tracker made both: two requirements SC-1, one FR-1, an entry without an id."""
+    verdicts = {}
+    for name in REPEATED:
+        model = json.loads((GOLDEN / name / D.MODEL_FILE).read_text())
+        verdicts[name] = [(r["id"], r["verdict"], len(r["tests"])) for r in model["requirements"]]
+        assert any("2 requirements have the id SC-1" in n for n in model["notes"]) == (name == "repeated-edition-5")
+    assert verdicts == {
+        "edition-3-repeated": [("SC-1", "proven", 1), ("FR-1", "proven", 1), ("SC-1", "proven", 1)],
+        "repeated-edition-5": [("SC-1", "no_passing_run", 1), ("FR-1", "proven", 1), ("SC-1", "no_passing_run", 1)]}
+
+
+def test_a_build_with_a_repeated_id_says_so_and_proves_neither(world):
+    path = world["build"] / "BRD-tracker.json"
+    brd = json.loads(path.read_text())
+    before = rows(make(world, "before"))
+    brd["requirements"] += [{**r, "description": "another"} for r in brd["requirements"]]
+    path.write_text(json.dumps(brd))
+    out = make(world)
+    assert verify(out, world["signer"]).ok
+    model = json.loads((out / D.MODEL_FILE).read_text())
+    assert model["edition"] == 5 and model["summary"]["proven"] == 0 and "proven" in {r["verdict"] for r in before.values()}
+    for row in model["requirements"]:  # a failure still counts, for both
+        old = before[row["id"]]["verdict"]
+        assert row["verdict"] == ("failing" if old == "failing" else "no_passing_run")
+    assert "incomplete" in codes(verify(out, world["signer"], require_complete=True))
+    set_model(out, world["signer"], edition=3)
+    assert "model_mismatch" in codes(verify(out, world["signer"]))
+
+
 def set_model(out, signer, **fields):
     model = {**json.loads((out / D.MODEL_FILE).read_text()), **fields}
     (out / D.MODEL_FILE).write_bytes(D.model_json(model))
@@ -147,7 +181,7 @@ def set_model(out, signer, **fields):
         resign(out, signer)
 
 
-@pytest.mark.parametrize("edition,code", [(5, "newer_edition"), (4, "model_mismatch"), (0, "model_mismatch"), (True, "model_mismatch"),
+@pytest.mark.parametrize("edition,code", [(6, "newer_edition"), (5, "model_mismatch"), (4, "model_mismatch"), (0, "model_mismatch"), (True, "model_mismatch"),
                                           ("3", "model_mismatch"), (2, "model_mismatch"), (1, "model_mismatch")])
 def test_an_edition_that_did_not_make_this_dossier_is_refused(world, edition, code):
     out = make(world)

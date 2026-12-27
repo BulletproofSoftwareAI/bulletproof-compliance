@@ -311,7 +311,7 @@ any file, a different key, a missing or added file, a link, reordered manifest e
 `dossier.md` that is not what `dossier.json` renders to, and a `dossier.json` whose rows do not
 follow from the evidence in the folder (it works the matrix out again from the tracker and the
 recorded runs), so a re-signed but doctored dossier fails too. `--require-complete` also fails
-unless every requirement is proven, every design rule has a passing run that counts and no recorded check was refused. Exit 0 verified, 1 failed, 2 usage error, 3 an
+unless every requirement is proven, every tracker entry has an id, every design rule has a passing run that counts and no recorded check was refused. Exit 0 verified, 1 failed, 2 usage error, 3 an
 unsigned dossier that is consistent (never 0). A signature shows
 who made the dossier and that nothing changed since; it cannot show that the recorded run
 happened as recorded.
@@ -351,6 +351,10 @@ Each dossier carries the edition of the rules and the text it was made with, and
 edition, so a dossier stays verifiable when a later bpc changes a rule or a sentence. For an older edition it
 adds a warning that says what was looser; for a newer one it asks for a newer bpc.
 
+Give each requirement its own id. When several share one, no test can show which of them it checks: the dossier
+names the id and none of these requirements counts as proven. Such a dossier has edition 5, which bpc 0.4.0 does not
+check. One made by an earlier bpc still verifies, with a warning.
+
 `--unsigned` instead of `--key` makes a dossier nobody signed, marked UNSIGNED in its first line.
 `bpc dossier verify DOSSIER --unsigned` then checks only that the document follows from the evidence in the
 folder; it never prints VERIFIED, exits 3 instead of 0, and `--anchor` refuses such a folder.
@@ -383,7 +387,9 @@ the GDPR needs. To change it, add requirements that cite the entries, each with 
 
 Run gitleaks with `--redact`: the build refuses gitleaks output (JSON or SARIF, as a scan or an
 attachment) that holds the secrets it found, and notes in the dossier when findings name commit
-authors. A logged-in semgrep run writes each matched source line into its output; check that
+authors. It reads UTF-8, UTF-16 and UTF-32, with or without a byte-order mark. It also refuses a `--scan` file
+that looks like JSON (by its `.json` or `.sarif` ending or its first characters) and cannot be read as JSON; a report
+with one JSON value per line needs the ending `.jsonl` or `.ndjson`. A logged-in semgrep run writes each matched source line into its output; check that
 before you share the folder.
 
 A requirement links to every test whose name carries its id in underscore form (`FR-2` in

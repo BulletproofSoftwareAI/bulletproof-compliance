@@ -127,7 +127,7 @@ _STATUS = {**dict.fromkeys(("notrun", "notexecuted", "disabled", "suppressed", "
 # it again with ITS edition, so a later bpc still checks every word of an earlier dossier. Any change to a rule or to a
 # sentence below needs a new edition, with the old behaviour kept for the old one; tests/dossier/golden/ holds a
 # dossier of each and fails otherwise. 1: released up to 0.2.0, no field. 2: never released, field `matcher`.
-EDITION = 4  # 4 only for a dossier that shows references an agent proposed, else 3 (assemble)
+EDITION = 5  # 5 only when requirements share an id, 4 only when references an agent proposed are shown, else 3 (assemble)
 LAWS_DIR = "evidence/laws"
 CONTROLS_COPY = "evidence/build/build_controls.json"  # with a law: what its build controls check
 RUN_RECORD_FORMAT = "bulletproof.recorded-run.v1"
@@ -439,6 +439,23 @@ def scan_problems(raw: bytes, name: str) -> tuple[str | None, str | None]:
     people = sum(1 for *_, person in findings if person)
     note = f"{name}: {people} gitleaks findings name the commit's author and email" if people else None
     return None, note
+
+
+def shared_refusal(raw: bytes, name: str, given: str, scan: bool) -> str | None:
+    """Why `build` does not copy this file, else None. `given` is its own name, which the copy may cut. It reads the text in any encoding JSON may have, with or without
+    a byte-order mark. `verify` does not: it works the notes out again as the bpc that made the dossier did."""
+    given = given.lower()
+    text = raw.decode(json.detect_encoding(raw), "replace")
+    refusal, _ = scan_problems(text.encode("utf-8", "replace"), name)
+    if refusal or not scan or given.endswith((".jsonl", ".ndjson")) or not (
+            given.endswith((".json", ".sarif")) or re.match(r"\s*(?:\[\s*)?\{\s*\"", text)):
+        return refusal
+    try:
+        json.loads(raw)
+    except (ValueError, RecursionError):
+        return (f"{name}: this scan looks like JSON but cannot be read, so nobody can tell whether it holds a secret; "
+                "write the report again (one JSON value per line needs the ending .jsonl)")
+    return None
 
 
 # ---------- the matrix ----------
@@ -939,6 +956,15 @@ def law_section(path: str, raw: bytes, *, state: dict[str, Any], reqs: list[Any]
     return {"path": path, "sha256": _sha(raw), **L.judge(law, cited, controls)}
 
 
+def _ids(reqs: list[Any]) -> list[str]:
+    """The id each row of the matrix has, in the tracker's order; an entry without an id has no row."""
+    return [_text(r["id"], 80) or "" for r in reqs if isinstance(r, dict) and isinstance(r.get("id"), str) and r["id"]]
+
+
+def _repeated(reqs: Any) -> dict[str, int]:
+    return {rid: n for rid, n in Counter(_ids(reqs) if isinstance(reqs, list) else []).items() if n > 1}
+
+
 def assemble(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: list[tuple[str, bytes]],
              scans: list[tuple[str, bytes]], attachments: list[tuple[str, bytes]], created_at: str,
              commit: str | None, public_key: bytes | None,
@@ -953,7 +979,7 @@ def assemble(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: li
     if not isinstance(reqs, list):
         raise DossierError(f"{BRD_FILE} has no requirements list")
     if edition is None:
-        edition = 4 if laws and _has_proposed(reqs) else 3
+        edition = 5 if _repeated(reqs) else 4 if laws and _has_proposed(reqs) else 3
     if edition > 2 and len(reqs) > MAX_ROWS:
         raise DossierError(f"{BRD_FILE} has more than {MAX_ROWS} requirements")
     notes = []
@@ -968,7 +994,7 @@ def assemble(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: li
     design_runs = [(path, parse_design(raw, path, commit, fingerprint, edition)) for path, raw in designs]
     if edition > 2:
         _pair_runs(design_runs)
-    tracker_ids = tuple(_text(r["id"], 80) or "" for n, r in enumerate(reqs) if n not in skipped)
+    tracker_ids = tuple(_ids(reqs))
     if edition > 2 and commit:
         notes += [f"{path}: names no commit for {p['unnamed']} of its tests; that they ran on this build's commit is the "
                   "word of whoever made this dossier" for path, p in parsed if p["unnamed"]]
@@ -987,6 +1013,13 @@ def assemble(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: li
     rows = [_requirement_row(r, tests_by_run, tracker_ids, edition, design_runs, others, changed_tests) for n, r in enumerate(reqs) if n not in skipped]
     if not rows:
         raise DossierError(f"{BRD_FILE} lists no requirements")
+    if edition > 4:
+        repeated = _repeated(reqs)
+        notes += [f"{BRD_FILE}: {n} requirements have the id {rid}, so no test can show which of them it checks, and "
+                  "none of them counts as proven" for rid, n in repeated.items()]
+        for row in rows:
+            if row["id"] in repeated and row["verdict"] in ("proven", "unreviewed"):
+                row["verdict"] = "no_passing_run"
     run_records = []
     for (path, raw), (_, p) in zip(runs, parsed):
         counts = {o: 0 for o in ("passed", "failed", "error", "skipped")}
@@ -1465,8 +1498,8 @@ def build_dossier(build_dir: Path | str, out: Path | str, signer: Signer | None,
         refusal = run_problem(raw, path)
         if refusal:
             raise DossierError(refusal)
-    for path, raw in scan_files + attach_files:
-        refusal, _ = scan_problems(raw, path)
+    for (path, raw), given in zip(scan_files + attach_files, [*scans, *attachments]):
+        refusal = shared_refusal(raw, path, Path(given).name, scan=path.startswith(SCANS_DIR + "/"))
         if refusal:
             raise DossierError(refusal)
     total = len(state_raw) + len(brd_raw) + \
@@ -1772,7 +1805,14 @@ def _verify_content(root: Path, manifest: Any, payload: bytes | None, anchor_pub
                                        "another commit counted", MODEL_FILE))
     if edition > 2:
         brd = _json_or_none(contents[BRD_COPY])
-        shows = bool(law_paths) and _has_proposed(brd.get("requirements") if isinstance(brd, dict) else brd)
+        listed = brd.get("requirements") if isinstance(brd, dict) else brd
+        shows, repeated = bool(law_paths) and _has_proposed(listed), _repeated(listed)
+        if edition == 5 and not repeated:
+            return report.fail("model_mismatch", "edition 5 is only for a dossier whose requirements share an id, and "
+                               "in this one none do", MODEL_FILE)
+        if edition < 5 and repeated:
+            report.warnings.append(Finding("repeated_ids", f"{sum(repeated.values())} requirements share an id with another, "
+                                           "so one test can count for several of them", BRD_COPY))
         if edition == 4 and not shows:
             return report.fail("model_mismatch", "edition 4 is only for a dossier that shows references an agent "
                                "proposed, and this one has none", MODEL_FILE)
@@ -1836,6 +1876,12 @@ def _verify_content(root: Path, manifest: Any, payload: bytes | None, anchor_pub
             report.warnings.append(Finding("law_differs", f"this copy ({law['text_version']}): {why}; the states follow "
                                            "the copy", law["path"]))
     if require_complete:
+        brd = _json_or_none(contents[BRD_COPY])
+        listed = brd["requirements"] if isinstance(brd, dict) else brd
+        nameless = len(listed) - len(_ids(listed))
+        if nameless:
+            report.fail("incomplete", f"{nameless} tracker {'entry has' if nameless == 1 else 'entries have'} no id, so "
+                        "nothing shows whether what they ask is met", BRD_COPY)
         for row in expected["requirements"]:
             if row["verdict"] != "proven":
                 report.fail("incomplete", f"verdict {row['verdict']}", row["id"])
