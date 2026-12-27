@@ -431,6 +431,97 @@ def test_with_an_empty_list_a_file_that_is_no_record_of_this_run_is_named(text, 
     assert "1 downloaded file" in warning and "not a kept record of this run" in warning, warning
 
 
+def spoil(folder: Path, kind: str) -> None:
+    """Put one entry that cannot be read as a record beside the kept ones."""
+    folder.mkdir(exist_ok=True)
+    path = folder / "secret-name.json"
+    if kind == "deep":
+        path.write_text("[" * 200_000)
+    elif kind == "dangling":
+        path.symlink_to(folder / "nowhere")
+    elif kind == "loop":
+        path.symlink_to(path)
+    elif kind == "pipe":
+        os.mkfifo(path)
+    elif kind == "folder":
+        path.mkdir()
+    else:
+        (folder / "locked").mkdir(mode=0)
+
+
+UNREADABLE = ["deep", "dangling", "loop", "pipe", "folder", "locked"]
+
+
+@pytest.fixture
+def unlock(tmp_path):
+    yield
+    if (locked := tmp_path / "bpc-unsent" / "locked").exists():
+        locked.chmod(0o700)
+
+
+@pytest.mark.parametrize("kind", UNREADABLE)
+@pytest.mark.parametrize("kept_too", [False, True])
+def test_with_an_empty_list_an_unreadable_file_is_counted(kind, kept_too, servers, tmp_path, unlock):  # noqa: F811
+    if kind == "locked" and os.geteuid() == 0:
+        pytest.skip("root can read every folder")
+    if kept_too:
+        keep(tmp_path, servers)
+    spoil(tmp_path / "bpc-unsent", kind)
+    bpcd, _ = recording(servers)
+    result, _ = resend(tmp_path, bpcd.url, servers, [])
+    text = result.stdout + result.stderr
+    assert result.returncode == int(kept_too) and bpcd.requests == [], text
+    assert "Traceback" not in text and "secret-name" not in text and "[[" not in text, text[-2000:]
+    [warning] = annotations(result, "warning")
+    assert "1 downloaded file" in warning and "cannot be read" in warning, warning
+    assert len(annotations(result, "error")) == int(kept_too), text
+
+
+@pytest.mark.parametrize("kind", UNREADABLE)
+def test_an_unreadable_file_fails_all_but_not_the_records_beside_it(kind, servers, tmp_path, unlock):  # noqa: F811
+    if kind == "locked" and os.geteuid() == 0:
+        pytest.skip("root can read every folder")
+    _, h = keep(tmp_path, servers)
+    spoil(tmp_path / "bpc-unsent", kind)
+    for listed, code, count in ((["all"], 1, "1 of 2"), ([h], 0, "1 of 1")):
+        bpcd, bodies = recording(servers)
+        result, _ = resend(tmp_path, bpcd.url, servers, listed, BPC_ON_UNREACHABLE="warn")
+        text = result.stdout + result.stderr
+        assert result.returncode == code and len(bodies) == 1 and count in result.stdout, text[-2000:]
+        assert "Traceback" not in text and "secret-name" not in text and "[[" not in text, text[-2000:]
+        assert len(annotations(result, "error")) == code, text
+
+
+@pytest.mark.parametrize("kind", ["deep", "loop"])
+def test_a_listed_record_that_became_unreadable_fails(kind, servers, tmp_path):  # noqa: F811
+    kept, h = keep(tmp_path, servers)
+    kept.unlink()
+    spoil(kept.parent, kind)
+    (kept.parent / "secret-name.json").rename(kept)
+    if kind == "deep":  # its own hash is listed: found, but no record
+        h = hashlib.sha256(kept.read_bytes()).hexdigest()
+    bpcd, bodies = recording(servers)
+    result, _ = resend(tmp_path, bpcd.url, servers, [h], BPC_ON_UNREACHABLE="warn")
+    assert result.returncode == 1 and bodies == [] and "Traceback" not in result.stderr, result.stderr[-2000:]
+    [error] = annotations(result, "error")
+    assert h[:16] in error and "0 of 1" in result.stdout, result.stdout
+
+
+def test_a_deep_record_never_ends_in_a_traceback(monkeypatch, tmp_path):
+    """A text can be shallow enough to read and too deep to write again. Every depth is a record or a problem."""
+    send = load_send()
+    for name, value in (("BPC_PROJECT", "p"), ("BPC_KEPT", "all")):
+        monkeypatch.setenv(name, value)
+    head = json.dumps({"origin": send.origin()})[:-1]
+    for depth in [*range(100, 1100, 9), *range(1100, 60_000, 997)]:
+        deep = "[" * depth + "]" * depth
+        (tmp_path / "x.json").write_text(f'{head}, "record": {{"client_ts": {deep}}}}}')
+        records, problems = send.kept_records(str(tmp_path))
+        assert len(records) + len(problems) == 1
+        for record in records.values():
+            json.dumps(record)
+
+
 @pytest.mark.parametrize("hashes", [["not-a-hash"], ["../" + "a" * 61], ["all", "a" * 64]])
 def test_malformed_hashes_are_refused(hashes, servers, tmp_path):  # noqa: F811
     keep(tmp_path, servers)

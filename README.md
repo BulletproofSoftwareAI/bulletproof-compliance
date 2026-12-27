@@ -257,7 +257,15 @@ gh run rerun -R OWNER/REPO --job "$(gh run view RUN_ID -R OWNER/REPO --json jobs
 
 Three things to know. If the job has a `name:`, use that name in the command. If the workflow cancels running jobs with `concurrency`, give each push its own group, or the repeated job can cancel a newer run. Any job of a run can upload an artifact, so use `kept: all` only when you trust every job of the workflow; otherwise pass the `kept` outputs of the sending steps.
 
-Those outputs are empty when every record reached the server. `action/resend` then says that there is nothing to send and passes (release 0.4.0 fails here; the fix is in the commits after it). If it does find kept records of this run while `kept` is empty, it sends none, says how many it found and fails, also with `on-unreachable: warn`: a mistyped output name is empty too, and must not hide missing evidence. Two consequences. A job you do not trust can make this step fail by uploading an artifact, but cannot get a record sent that `kept` does not list. And after *Re-run all jobs*, a record kept by an earlier attempt still counts, also when it was sent since: check the ledger for it, then pass its SHA-256 or, if you trust every job, `all`.
+Those outputs are empty when every record reached the server. `action/resend` then says that there is nothing to send and passes (releases up to 0.4.0 fail here). If it does find kept records of this run while `kept` is empty, it sends none, says how many it found and fails, also with `on-unreachable: warn`: a mistyped output name is empty too, and must not hide missing evidence. A job you do not trust can make this step fail by uploading an artifact, but cannot get a record sent that `kept` does not list.
+
+A record kept by an earlier attempt still counts after *Re-run all jobs*, also when it was sent since, because its artifact stays with the run. Editing `kept` does not help: a repeated run uses the workflow of its own commit. To get that run to pass:
+
+1. Download the artifact `bpc-unsent-…` from the run's page and look in an export of the ledger for the record with the same `idempotency_key`.
+2. If it is there, delete the artifact on the run's page (this needs write access to the repository and cannot be undone) and repeat the resend job with the command above. The job lists the run's artifacts anew each time.
+3. If it is not there, keep the downloaded file: deleting the artifact would remove what may be the only copy of that evidence, and this run cannot send it any more.
+
+To avoid this, repeat only the resend job until it has sent the records, not all jobs.
 
 Do not send a kept record from another workflow run. The server takes the commit from the sending run's token, and `action/resend` refuses a record of another run.
 

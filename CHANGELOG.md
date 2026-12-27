@@ -11,6 +11,8 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
   `action/ingest` steps, every healthy run failed, because those outputs are then empty. The step now passes and says
   that there is nothing to send. If `kept` is empty but the run did keep records, it still fails, sends nothing and
   says how many it found, so a mistyped output name cannot hide missing evidence.
+- **`action/resend` names a downloaded file that it cannot read as a problem.** Very deeply nested JSON, a broken link
+  or a folder with a `.json` name ended the step with a Python traceback and no error line.
 
 ## 0.4.0 — 2026-12-25 Laws a requirement can cite, and who chose the reference
 
