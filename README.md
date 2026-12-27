@@ -388,9 +388,11 @@ the GDPR needs. To change it, add requirements that cite the entries, each with 
 Run gitleaks with `--redact`: the build refuses gitleaks output (JSON or SARIF, as a scan or an
 attachment) that holds the secrets it found, and notes in the dossier when findings name commit
 authors. It looks for secrets in UTF-8, UTF-16 and UTF-32, with or without a byte-order mark, but counts findings
-and author names only in UTF-8 without a mark: it refuses a report where it would miss them. It also refuses a `--scan` file
+and author names only in UTF-8 without a mark: it refuses a report in another encoding where it would miss them. It also refuses a `--scan` file
 that looks like JSON (by its `.json` or `.sarif` ending or its first characters) and cannot be read as JSON; a report
-with one JSON value per line needs the ending `.jsonl` or `.ndjson`, and each of its lines is checked the same way. A logged-in semgrep run writes each matched source line into its output; check that
+with one JSON value per line needs the ending `.jsonl` or `.ndjson`, and each of its lines is checked for secrets.
+Findings in such a file are not counted. In an attachment, such lines are checked only with one of these endings, and a
+line that cannot be read is passed over, so check attachments yourself before you share the folder. A logged-in semgrep run writes each matched source line into its output; check that
 before you share the folder.
 
 A requirement links to every test whose name carries its id in underscore form (`FR-2` in
