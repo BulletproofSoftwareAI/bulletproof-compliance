@@ -72,6 +72,15 @@ def test_bpc_controls_prints_a_law_with_its_text_limits_and_duties(live, monkeyp
         assert e.text in out and e.limits in out and e.duty in out, e.id
 
 
+def test_bpc_controls_prints_the_whole_text_of_a_requirement(live, monkeypatch, capsys):
+    texts = [r.text for r in frameworks.requirements("eu-ai-act-2024").values()]
+    assert any(len(t) > 90 for t in texts)
+    connect(live, monkeypatch, capsys)
+    main(["controls", "--framework", "eu-ai-act-2024"])
+    out = capsys.readouterr().out
+    assert [t for t in texts if t not in out] == []
+
+
 def test_mcp_needs_work_lists_the_entries_of_a_law(connected_repo):
     from bpc.mcp_server import build_server
 

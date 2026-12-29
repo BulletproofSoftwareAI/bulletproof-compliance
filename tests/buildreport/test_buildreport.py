@@ -157,6 +157,22 @@ def test_oversized_evidence_is_refused(tmp_path, monkeypatch, capsys):
     assert "conductor-state.json is over" in capsys.readouterr().err
 
 
+def test_evidence_that_grows_before_it_is_read_is_held_to_the_limit(tmp_path, monkeypatch):
+    path = tmp_path / "f.json"
+    path.write_bytes(b"x" * 10)
+    monkeypatch.setattr(buildreport, "MAX_FILE_BYTES", 10)
+    assert buildreport._read_bytes(tmp_path, "f.json") == b"x" * 10
+    opened = os.open
+
+    def grown(name, *args, **kw):
+        path.write_bytes(b"x" * 11)
+        return opened(name, *args, **kw)
+
+    monkeypatch.setattr(buildreport.os, "open", grown)
+    with pytest.raises(buildreport.BuildEvidenceError, match="f.json is over"):
+        buildreport._read_bytes(tmp_path, "f.json")
+
+
 def test_state_alone_gives_a_report_that_says_what_else_is_missing(tmp_path, capsys):
     root = project(tmp_path, state={"project_name": "solo", "initiated_at": "2026-12-01T09:00:00Z"})
     assert main(["report", "--path", str(root)]) == 0
@@ -449,7 +465,7 @@ def test_evidence_behind_a_symbolic_link_is_refused(tmp_path, link, capsys):
     target = outside if link == ".conductor" else outside / link
     (root / link).symlink_to(target)
     assert main(["report", "--path", str(root)]) == 3
-    assert f"{link} is a symbolic link; bpc report reads only files in the project" in capsys.readouterr().err
+    assert f"{link} is a symbolic link; bpc reads only files in the project" in capsys.readouterr().err
 
 
 def test_a_linked_attestations_directory_is_not_read(tmp_path):
