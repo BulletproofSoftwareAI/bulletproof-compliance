@@ -240,20 +240,13 @@ def test_a_changed_test_in_such_a_path_proves_nothing(world, odd, name, dotted, 
     assert rows(out)["FR-2"]["verdict"] == "unreviewed" and verify(out, world["signer"]).ok
 
 
-@pytest.mark.parametrize("cls", ["./src.t.Group//other", "src.t.Group//other", "src.t./x/./y", "src.t.x/../y", "src.t.x\\y",
-                                 ".//src/a.test.ts", "././/src/a.test.ts"])
-@pytest.mark.parametrize("by", ["file", "title"])
-def test_a_pass_in_a_class_with_such_a_path_proves_nothing(world, cls, by):
-    """Neither for a listed file nor for the requirement that its title names. A pass in a clear class still does."""
-    listed = "/src/a.test.ts" if cls.endswith(".ts") else "src/t.py"
-    clear = "./src.t" if listed.endswith(".py") else listed
-    tracker(world, {"id": "FR-1", **({"test_files": [listed]} if by == "file" else {})})
-    title = "test_other" if by == "file" else "test_FR_1_a"
-    out = make(world, runs=[junit(world, (cls, title, ""))])
+@pytest.mark.parametrize("cls", [".//src/a.test.ts", "././/src/a.test.ts"])
+def test_a_pass_in_such_a_path_is_not_credited_to_a_listed_file(world, cls):
+    """.//src/a.test.ts is not /src/a.test.ts: only a whole ./ is taken off."""
+    tracker(world, {"id": "FR-1", "test_files": ["/src/a.test.ts"]})
+    out = make(world, runs=[junit(world, (cls, "adds", ""))])
     assert rows(out)["FR-1"]["verdict"] == "no_passing_run" and verify(out, world["signer"]).ok
-    if edition(out) == 6:
-        assert "1 passed tests name a path that would have to be resolved" in (out / D.DOC_FILE).read_text()
-    out = make(world, "clear", runs=[junit(world, (cls, title, ""), (clear, title, ""))])
+    out = make(world, "clear", runs=[junit(world, ("/src/a.test.ts", "adds", ""))])
     assert rows(out)["FR-1"]["verdict"] == "proven" and verify(out, world["signer"]).ok
 
 

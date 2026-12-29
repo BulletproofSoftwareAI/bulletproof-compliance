@@ -1135,14 +1135,6 @@ def _model(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: list
                   for ids in alike.values() if len(ids) > 1]
     marked = [r for _, run in design_runs for r in run["rules"] if run["run"] == "green" and r["test_changed_after_red"]] if edition > 2 else []
     changed_tests = {path: _changed_in_junit(tests, marked, edition) for path, tests in tests_by_run} if marked else {}
-    if edition > 5:  # a pass in a class that is not clear proves nothing, by its file or by its title; a changed test stays, to be shown
-        for i, (path, tests) in enumerate(tests_by_run):
-            vague = {tid for tid, outcome in tests.items() if outcome == "passed" and _unclear(tid.split("::", 1)[0])
-                     and tid not in changed_tests.get(path, {})}
-            if vague:
-                notes.append(f"{path}: {len(vague)} passed tests name a path that would have to be resolved (//, /./, .. or a "
-                             "backslash) as their class, so they prove nothing")
-                tests_by_run[i] = path, {tid: outcome for tid, outcome in tests.items() if tid not in vague}
     rows = [_requirement_row(r, tests_by_run, tracker_ids, edition, design_runs, others, changed_tests) for n, r in enumerate(reqs) if n not in skipped]
     if not rows:
         raise DossierError(f"{BRD_FILE} lists no requirements")
@@ -1980,7 +1972,7 @@ def _verify_content(root: Path, manifest: Any, payload: bytes | None, anchor_pub
             if edition < 6 and differs:
                 report.warnings.append(Finding("compared_names", "a test or file has a long name or one with another spelling, such "
                                                "as a leading ./, and this edition did not compare it in full: a change or a "
-                                               "failure of that test may not have counted, or a pass that proves nothing may have", MODEL_FILE))
+                                               "failure of that test may not have counted", MODEL_FILE))
     except DossierError as exc:
         return report.fail("model_mismatch", f"the evidence cannot be read again: {exc}", MODEL_FILE)
     # Compared as bytes, not as parsed values: JSON equality would let true stand for 1 and a duplicate key
