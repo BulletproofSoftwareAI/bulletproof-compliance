@@ -219,11 +219,12 @@ def _read_bytes(root: Path, rel: str) -> bytes | None:
     path = root / rel
     if not path.is_file():
         return None
-    if path.stat().st_size > MAX_FILE_BYTES:
-        raise BuildEvidenceError(f"{rel} is over {MAX_FILE_BYTES // 1024 // 1024} MiB", [])
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     with os.fdopen(fd, "rb") as fh:
-        return fh.read()
+        raw = fh.read(MAX_FILE_BYTES + 1)
+    if len(raw) > MAX_FILE_BYTES:
+        raise BuildEvidenceError(f"{rel} is over {MAX_FILE_BYTES // 1024 // 1024} MiB", [])
+    return raw
 
 
 def _loads(text: str) -> Any:

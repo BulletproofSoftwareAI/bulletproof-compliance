@@ -8,10 +8,10 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 ### Fixed
 
 - **A dossier has edition 4 only for proposed references to a law that it shows.** A proposed reference to another
-  installed law was enough before, and `verify` then warned of tables that had nothing to mark. Dossiers already made
-  as edition 4 for that reason still verify.
-- **`bpc controls --framework` prints the whole text of each requirement.** For a framework that is not a law it
-  stopped after 90 characters without saying so.
+  installed law was enough before. Dossiers already made as edition 4 for that reason still verify. For a dossier of
+  edition 3, `verify` no longer warns about a proposed reference to a law that the dossier does not show.
+- **`bpc controls --framework` prints the whole text of each requirement that is not met.** For a framework that is not
+  a law it stopped after 90 characters without saying so. Requirements that are met are still not listed.
 - **`bpc laws --check` reads only regular files of the project, up to 5 MiB,** as `bpc report` does. It followed
   symbolic links out of the project, took a broken link as an absent file, and waited on a named pipe. All of these
   are now errors, and a linked `.conductor` folder is one too.
