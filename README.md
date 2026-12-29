@@ -361,8 +361,7 @@ check. One made by an earlier bpc still verifies, with a warning, but fails with
 
 Releases after 0.4.1 compare tests and files by their whole names; a dossier shortens long names only where it shows
 them. A leading `./` makes no difference, in a design rule's file or test (`./tests/test_a.py::test_x`), in the
-tracker's `test_files` or in JUnit. No other spelling is taken for the same file: a file named with `//`, `/./`, `..` or a
-backslash is not taken for a listed one, so write paths plainly. When this changes what a dossier says, it has
+tracker's `test_files` or in JUnit. No other spelling is taken for the same file, so write paths plainly. When this changes what a dossier says, it has
 edition 6, which bpc 0.4.1 does not check. One made by an earlier bpc still verifies, with a warning: a changed or
 failed test could go unnoticed there.
 
