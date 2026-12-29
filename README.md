@@ -263,6 +263,10 @@ A record kept by an earlier attempt still counts after *Re-run all jobs*, also w
 
 1. Download the artifact `bpc-unsent-…` from the run's page and look in an export of the ledger for the record with the same `idempotency_key`.
 2. If it is there, delete the artifact on the run's page (this needs write access to the repository and cannot be undone) and repeat the resend job with the command above. The job lists the run's artifacts anew each time.
+   This works with `kept: all`. If `kept` gives the digests from the sending steps, the resend job fails again, because
+   a repeated job gets the same digests and the record they name is gone. Then delete the artifact and repeat the job
+   that sent the evidence instead: use its name in the command above. It makes and sends the evidence anew, and GitHub
+   runs the resend job after it with the new outputs.
 3. If it is not there, keep the downloaded file: deleting the artifact would remove what may be the only copy of that evidence, and this run cannot send it any more.
 
 To avoid this, repeat only the resend job until it has sent the records, not all jobs.
@@ -358,7 +362,7 @@ check. One made by an earlier bpc still verifies, with a warning, but fails with
 Releases after 0.4.1 compare tests and files by their whole names; a dossier shortens long names only where it shows
 them. A leading `./` makes no difference, in a design rule's file or test (`./tests/test_a.py::test_x`), in the
 tracker's `test_files` or in JUnit. No other spelling is taken for the same file: a path with `//`, `/./`, `..` or a
-backslash proves nothing for a listed file, so write paths plainly. When this changes what a dossier says, it has
+backslash proves nothing, neither for a listed file nor as the class of a passed JUnit test, so write paths plainly. When this changes what a dossier says, it has
 edition 6, which bpc 0.4.1 does not check. One made by an earlier bpc still verifies, with a warning: a changed or
 failed test could go unnoticed there.
 
