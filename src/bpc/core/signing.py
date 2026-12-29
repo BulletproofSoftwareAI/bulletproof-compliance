@@ -494,7 +494,7 @@ class Keyring:
         """Pin a key the verifier trusts out of band (the ledger's genesis key)."""
         if len(public_key) != 32:
             raise KeyringError("Ed25519 public keys are 32 bytes")
-        rec = KeyRecord(kid_for(public_key), public_key, check_ts(not_before, "not_before"))
+        rec = KeyRecord(kid_for(public_key), public_key, check_ts(not_before, "not_before", stored=True))
         self._keys[rec.kid] = rec
         return rec
 
@@ -513,7 +513,7 @@ class Keyring:
         try:
             old_kid, new_kid = stmt["old_kid"], stmt["new_kid"]
             new_pub = b64url_decode(stmt["new_public_key"])
-            effective_at = check_ts(stmt["effective_at"], "effective_at")
+            effective_at = check_ts(stmt["effective_at"], "effective_at", stored=True)
         except (KeyError, TypeError, ValueError, binascii.Error) as exc:
             raise KeyringError(f"malformed rotation statement: {exc}") from exc
         old = self._keys.get(old_kid)
@@ -540,8 +540,8 @@ class Keyring:
         stmt = _statement(envelope, REVOCATION_TYPE)
         try:
             kid = stmt["kid"]
-            revoked_at = check_ts(stmt["revoked_at"], "revoked_at")
-            issued_at = check_ts(stmt["issued_at"], "issued_at")
+            revoked_at = check_ts(stmt["revoked_at"], "revoked_at", stored=True)
+            issued_at = check_ts(stmt["issued_at"], "issued_at", stored=True)
         except (KeyError, TypeError, ValueError) as exc:
             raise KeyringError(f"malformed revocation statement: {exc}") from exc
         target = self._keys.get(kid)

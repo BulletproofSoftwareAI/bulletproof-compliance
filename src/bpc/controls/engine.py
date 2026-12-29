@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.ledger import Ledger
-from ..core.timefmt import TS_FORMAT, check_ts, is_ts, utc_now
+from ..core.timefmt import TS_FORMAT, ascii_ts, check_ts, is_ts, utc_now
 from ..docs.provenance import CheckpointRef, ProvenanceError, build_model
 from .frameworks import FRAMEWORKS, FrameworkError, requirements
 from .laws import with_law_mappings
@@ -269,7 +269,7 @@ def made_at(rec: dict[str, Any]) -> str:
     """When evidence counts as made: the time its sender gave, if that is before its arrival, else its arrival. A
     record can arrive long after it was made; the sender's word can make it older, never fresher."""
     sent, received = rec["client_ts"], rec["received_ts"]
-    return min(sent, received) if is_ts(sent) else received
+    return min(ascii_ts(sent), received) if is_ts(sent) else received
 
 
 def _evidence(ctx: _Context, c: Control) -> ControlResult:

@@ -285,11 +285,12 @@ def nothing_listed(folder: str) -> None:
 
 
 def kept_records(folder: str) -> tuple:
-    """({sha256: record}, [problem]) of the kept records to send: those BPC_KEPT lists, or `all` of them."""
+    """({sha256: record}, [problem]) of the kept records to send: those BPC_KEPT lists, or `all` of them. Each problem is
+    one record that cannot be sent."""
     wanted = os.environ.get("BPC_KEPT", "").split()
     if wanted != ["all"] and not all(re.fullmatch(r"[0-9a-f]{64}", h) for h in wanted):
         fail("kept must be `all`, or the SHA-256 of each kept record from the `kept` output of action/ingest")
-    records, problems, here = {}, [], origin()
+    records, problems, named, here = {}, [], set(), origin()
     for digest, doc in downloaded(folder):
         if wanted != ["all"] and digest not in wanted:
             continue
@@ -302,11 +303,11 @@ def kept_records(folder: str) -> tuple:
             records[digest] = dict(doc["record"])
         except (ValueError, LookupError, TypeError):
             records.pop(digest, None)
+            named.add(digest)
             problems.append(f"kept record {digest[:16]} is not a record of this run, commit and project")
     if wanted != ["all"]:
-        found = set(records) | {h for h in wanted if any(h[:16] in p for p in problems)}
         problems += [f"kept record {h[:16]} is not among the downloaded files, or was changed"
-                     for h in dict.fromkeys(wanted) if h not in found]
+                     for h in dict.fromkeys(wanted) if h not in records and h not in named]
     return dict(sorted(records.items(), key=lambda kv: str(kv[1].get("client_ts")))), problems  # oldest first
 
 
@@ -317,6 +318,7 @@ def send_kept(folder: str) -> None:
         nothing_listed(folder)
         return
     records, problems = kept_records(folder)
+    total = len(records) + len(problems)
     if not records and not problems:
         print("no kept record was found: none was kept in this run, or its artifact has expired or was deleted")
         return
@@ -348,7 +350,6 @@ def send_kept(folder: str) -> None:
                 problems.append(f"bpcd did not take kept record {digest[:16]}: {exc}")
         except Unreachable as exc:
             down = str(exc)
-    total = len(records) + sum("not among" in p or "not a record" in p for p in problems)
     print(f"{done} of {total} kept records are on the server")
     for problem in problems:
         note("error", problem)

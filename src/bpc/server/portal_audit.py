@@ -44,7 +44,7 @@ _FILENAME_UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
 def period_ts(value: str) -> str | None:
     """A ledger timestamp from YYYY-MM-DD (00:00 UTC that day) or the full TS form; None if neither."""
     value = value.strip()
-    if is_ts(value):
+    if is_ts(value) and value.isascii():
         return value
     if not _DATE.fullmatch(value):
         return None

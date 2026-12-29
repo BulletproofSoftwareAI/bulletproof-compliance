@@ -233,6 +233,12 @@ def test_the_sender_s_time_never_makes_evidence_fresher(ledger, client_ts):
     assert (stale.status, stale.last_evidence) == ("stale", rec["received_ts"])
 
 
+def test_a_stored_time_in_other_digits_is_read_as_the_time_it_names(ledger):
+    """The ledger took these up to 0.4.1; as text they sort after every time in ASCII digits."""
+    rec = {**scanned(ledger, None), "client_ts": "\uff12\uff10\uff10\uff10-01-01T00:00:00.000000Z"}
+    assert engine.made_at(rec) == "2000-01-01T00:00:00.000000Z"
+
+
 @pytest.mark.parametrize("client_ts", ["", "yesterday", "2020-01-01", "2020-01-01T00:00:00.000000", "2020-01-01T00:00:00+00:00",
                                        "2020-13-01T00:00:00.000000Z", 0])
 def test_a_time_the_ledger_would_not_take_is_not_used(ledger, client_ts):

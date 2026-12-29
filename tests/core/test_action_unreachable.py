@@ -316,6 +316,16 @@ def test_a_key_used_before_is_no_proof_of_delivery(more, says, mode, servers, tm
     assert says in error and h[:16] in error and json.loads(kept.read_text())["record"]["idempotency_key"] in error
 
 
+@pytest.mark.parametrize("name", ["not among", "is not a record of", "is not among the downloaded files"])
+def test_the_total_does_not_depend_on_what_a_record_is_called(name, servers, tmp_path):  # noqa: F811
+    _, h = keep(tmp_path, servers, name=name)
+    bpcd = servers(lambda m, p: (409, {}, {"error": f"used by {name}", "already_stored": False}))
+    result, _ = resend(tmp_path, bpcd.url, servers, [h])
+    assert result.returncode == 1 and "0 of 1 kept records" in result.stdout, result.stdout + result.stderr
+    result, _ = resend(tmp_path, bpcd.url, servers, [h, "e" * 64])
+    assert result.returncode == 1 and "0 of 2 kept records" in result.stdout, result.stdout + result.stderr
+
+
 def test_two_results_under_one_name_are_two_records(servers, tmp_path):  # noqa: F811
     """The legs of a matrix share job id, name and type. One key for both would drop the second result."""
     hashes = [keep(tmp_path, servers, BPC_STATUS=s)[1] for s in ("passed", "failed", "passed")]

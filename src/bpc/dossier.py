@@ -80,6 +80,7 @@ import hashlib
 import io
 import json
 import os
+import posixpath
 import re
 import shlex
 import shutil
@@ -128,7 +129,7 @@ _STATUS = {**dict.fromkeys(("notrun", "notexecuted", "disabled", "suppressed", "
 # it again with ITS edition, so a later bpc still checks every word of an earlier dossier. Any change to a rule or to a
 # sentence below needs a new edition, with the old behaviour kept for the old one; tests/dossier/golden/ holds a
 # dossier of each and fails otherwise. 1: released up to 0.2.0, no field. 2: never released, field `matcher`.
-# 6 only when a design rule's test needs _place's newer reading, 5 only when requirements share an id, 4 only when
+# 6 only when a name needs the newer comparison (_reads_names_anew), 5 only when requirements share an id, 4 only when
 # references an agent proposed are shown, else 3 (assemble).
 EDITION = 6
 LAWS_DIR = "evidence/laws"
@@ -320,8 +321,8 @@ def parse_junit(raw: bytes, name: str, commit: str | None = None, edition: int =
         tests = other if edition > 2 and elsewhere else ours
         if n >= MAX_TESTCASES:
             raise DossierError(f"{name} has more than {MAX_TESTCASES} test cases")
-        cls = _name(case.get("classname") or "", 300, edition)
-        test = _name(case.get("name") or "", 500, edition)
+        cls = _compared(case.get("classname") or "", 300, edition)
+        test = _compared(case.get("name") or "", 500, edition)
         tags = {child.tag for child in case}
         if edition > 2:
             # a word nobody knows is no pass
@@ -533,25 +534,65 @@ def _module(test_file: str, edition: int = EDITION) -> str | None:
 
 def _in_module(cls: str, module: str, edition: int = EDITION) -> bool:
     if edition > 2 and re.search(r"\.[cm]?[jt]sx?$", module):  # a path, not a dotted module
-        return cls.removeprefix("./") == module
+        return _path(cls, edition) == module
     return cls == module or cls.startswith(module + ".")
+
+
+def _path(value: str, edition: int = EDITION) -> str:
+    """A test file's path as compared with others, whichever record names it: from edition 6 one spelling for one file."""
+    return posixpath.normpath(value.replace("\\", "/")) if edition > 5 else value.removeprefix("./")
 
 
 def _place(rule: dict[str, Any], edition: int = EDITION) -> tuple[str, str]:
     """The file and the test a design rule names, as compared with other records. From edition 6 a test given with its file
-    loses a leading ./ like the file does; a title that only looks like it (`./utils > parses`) stays as it is."""
-    file, test = rule["file"].removeprefix("./"), rule["test"]
-    if edition > 5:
-        file, bare = (re.sub(r"^(\./)+", "", text) for text in (file, test))
-        test = bare if bare.startswith(file + "::") else test
+    has that file's one spelling too; a title that only looks like it (`./utils > parses`) stays as it is."""
+    file, test = _path(rule["file"], edition), rule["test"]
+    head, given, rest = test.partition("::")
+    if edition > 5 and given and _path(head) == file:
+        test = f"{file}::{rest}"
     return file, test
 
 
-def _dotted(designs: list[bytes]) -> bool:
-    """Whether edition 6 reads a rule of these recorded runs in another way than the editions before it."""
-    runs = [rec.get("rules") for rec in map(_json_or_none, designs) if isinstance(rec, dict)]
-    return any(_place(r, 5) != _place(r) for rules in runs if isinstance(rules, dict) for r in rules.values()
-               if isinstance(r, dict) and isinstance(r.get("file"), str) and isinstance(r.get("test"), str))
+def _compared(name: str, limit: int, edition: int) -> str:
+    """A name to compare by: whole from edition 6, which shortens it only where the model shows it (_show_names)."""
+    return name if edition > 5 else _name(name, limit, edition)
+
+
+def _show_names(rows: list[dict[str, Any]], design_runs: list[tuple[str, dict[str, Any]]]) -> None:
+    for row in rows:
+        for link in row["tests"]:
+            link["test"] = _name(link["test"], 800)
+        row["unsettled_rule_tests"] = [_name(t, 800) for t in row["unsettled_rule_tests"]]
+    for _, run in design_runs:
+        for rule in run["rules"]:
+            rule["file"], rule["test"] = _name(rule["file"], 200), _name(rule["test"], 300)
+
+
+def _reads_names_anew(designs: list[bytes], reqs: Any, runs: list[tuple[str, bytes]], commit: str | None) -> bool:
+    """Whether edition 6 compares a name in this evidence in another way than the editions before it, which took two
+    spellings of a path for two files and compared long names as they are shown. What cannot be read is refused later."""
+    recorded = [rec.get("rules") for rec in map(_json_or_none, designs) if isinstance(rec, dict)]
+    rules = [r for some in recorded if isinstance(some, dict) for r in some.values()
+             if isinstance(r, dict) and isinstance(r.get("file"), str) and isinstance(r.get("test"), str)]
+    for r in rules:
+        file, test = _place(r, 5)
+        if (_name(file, 200), _name(test, 300)) != _place(r):
+            return True
+    listed = [f for r in reqs if isinstance(r, dict) and isinstance(r.get("test_files"), list) for f in r["test_files"]
+              if isinstance(f, str) and f] if isinstance(reqs, list) else []
+    if rules and any(_path(f, 5) != _path(f) for f in listed):
+        return True
+    files = {_path(f) for f in listed}
+    for path, raw in runs:
+        try:
+            run = parse_junit(raw, path, commit)
+        except DossierError:
+            continue
+        for cls, name in (tid.split("::", 1) for tid in (*run["tests"], *run["other"])):
+            if len(_title(name, EDITION)) > 500 or rules and (_name(cls, 300), _name(name, 500)) != (cls, name) \
+                    or _path(cls, 5) != _path(cls) and _path(cls) in files:
+                return True
+    return False
 
 
 def _rule_test(rule: dict[str, Any], edition: int = EDITION) -> str:
@@ -641,13 +682,13 @@ def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]]
 
     files = req.get("test_files") if isinstance(req.get("test_files"), list) else []
     listed = sorted({f for f in files if isinstance(f, str) and f})
-    modules = {m for m in (_module(f, edition) for f in listed) if m}
+    modules = {m for m in (_module(_path(f, edition), edition) for f in listed) if m}
     # A listed file none of whose tests ran in any recorded run (not found, not Python, or all skipped) is
     # evidence the dossier cannot see; the requirement is then never proven, whatever else passed.
     # A design rule for this requirement: its test's green run is a link, and its file counts as seen.
     # A rule whose test did not pass, or that has only its red run, keeps the requirement unproven.
     rule_links, rule_files, rule_unseen, changed = [], set(), [], {}
-    names = {f.removeprefix("./") for f in listed}
+    names = {_path(f, edition) for f in listed}
     for path, run in designs:
         for rule in run["rules"] if run["run"] == "green" or edition > 2 else ():
             if rid not in rule["requirements"] and not (edition > 2 and run["run"] == "green" and rule["file"] in names):
@@ -665,8 +706,8 @@ def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]]
                 rule_links.append({"run": path, "test": tid, "outcome": rule["outcome"],
                                    "basis": "rule" if edition < 3 or rid in rule["requirements"] else "test_file"})
                 rule_files.add(rule["file"])
-    unseen = [_text(f, 200) for f in listed if f.removeprefix("./") not in rule_files
-              if not (m := _module(f, edition)) or not any(
+    unseen = [_text(f, 200) for f in listed if _path(f, edition) not in rule_files
+              if not (m := _module(_path(f, edition), edition)) or not any(
                   _in_module(tid.split("::", 1)[0], m, edition) and outcome != "skipped"
                   for _, tests in runs for tid, outcome in tests.items())]
     ran = {link["test"] for link in rule_links if link["outcome"] == "passed"} if edition > 2 else set()
@@ -746,7 +787,7 @@ def parse_design(raw: bytes, path: str, commit: str | None = None, fingerprint: 
         rules.append({
             "id": _text(rid, 80), "kind": _text(r["kind"], 40), "rule": _text(r["rule"], 300),
             "requirements": [_text(q, 80) for q in r["requirements"]],
-            "file": _name(file, 200, edition), "test": _name(test, 300, edition), "result": r["result"],
+            "file": _compared(file, 200, edition), "test": _compared(test, 300, edition), "result": r["result"],
             "outcome": None if (void or test_changed) and r["result"] == "passed" else _RULE_OUTCOME[r["result"]],
             "already_met": met is True if edition < 3 else _text(met, 200) if isinstance(met, str) else None,
             "test_changed_after_red": r.get("test_changed_after_red") is True,
@@ -1028,7 +1069,8 @@ def assemble(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: li
     if not isinstance(reqs, list):
         raise DossierError(f"{BRD_FILE} has no requirements list")
     if edition is None:
-        edition = 6 if _dotted([raw for _, raw in designs]) else 5 if _repeated(reqs) else 4 if laws and _has_proposed(reqs) else 3
+        edition = 6 if _reads_names_anew([raw for _, raw in designs], reqs, runs, commit) else \
+            5 if _repeated(reqs) else 4 if laws and _has_proposed(reqs) else 3
     if edition > 2 and len(reqs) > MAX_ROWS:
         raise DossierError(f"{BRD_FILE} has more than {MAX_ROWS} requirements")
     notes = []
@@ -1140,6 +1182,8 @@ def assemble(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: li
         if len({law["id"] for law in model["laws"]}) != len(laws):
             raise DossierError("a law is there twice")
         model["evidence"]["build_controls"] = {"path": CONTROLS_COPY, "sha256": _sha(controls_raw or b"")}
+    if edition > 5:  # last: until here everything compares the whole names
+        _show_names(rows, design_runs)
     return model
 
 
@@ -1625,7 +1669,7 @@ def _check_manifest(manifest: Any) -> str | None:
     if manifest["format"] != FORMAT:
         return f"the manifest's format is {_text(manifest['format'], 60)!r}, not {FORMAT}"
     try:
-        check_ts(manifest["created_at"], "created_at")
+        check_ts(manifest["created_at"], "created_at", stored=True)
     except ValueError as exc:
         return str(exc)
     if not isinstance(manifest["build_id"], str) or not 0 < len(manifest["build_id"]) <= 200:
@@ -1856,13 +1900,6 @@ def _verify_content(root: Path, manifest: Any, payload: bytes | None, anchor_pub
         brd = _json_or_none(contents[BRD_COPY])
         listed = brd.get("requirements") if isinstance(brd, dict) else brd
         shows, repeated = bool(law_paths) and _has_proposed(listed), _repeated(listed)
-        dotted = _dotted([contents[p] for p in design_paths])
-        if edition == 6 and not dotted:
-            return report.fail("model_mismatch", "edition 6 is only for a dossier with a design rule whose file or test "
-                               "starts with ./, and this one has none that needs it", MODEL_FILE)
-        if edition < 6 and dotted:
-            report.warnings.append(Finding("dotted_tests", "a design rule names its test with a leading ./, so a change of "
-                                           "that test may not have counted against what JUnit says of it", MODEL_FILE))
         if edition == 5 and not repeated:
             return report.fail("model_mismatch", "edition 5 is only for a dossier whose requirements share an id, and "
                                "in this one none do", MODEL_FILE)
@@ -1881,6 +1918,15 @@ def _verify_content(root: Path, manifest: Any, payload: bytes | None, anchor_pub
     fingerprint = model["build"].get("fingerprint")
     if fingerprint is not None and not isinstance(fingerprint, str):
         return report.fail("model_mismatch", "the model's code fingerprint is not text", MODEL_FILE)
+    if edition > 2:
+        anew = _reads_names_anew([contents[p] for p in design_paths], listed, [(p, contents[p]) for p in run_paths], commit)
+        if edition == 6 and not anew:
+            return report.fail("model_mismatch", "edition 6 is only for a dossier with a test or file whose name earlier "
+                               "editions did not compare in full, and this one has none", MODEL_FILE)
+        if edition < 6 and anew:
+            report.warnings.append(Finding("compared_names", "a test or file has a long name or one with another spelling, such "
+                                           "as a leading ./, and this edition did not compare it in full: a change or a failure "
+                                           "of that test may not have counted", MODEL_FILE))
     try:
         expected = assemble(
             state=_json_or_none(contents[STATE_COPY]), brd=_json_or_none(contents[BRD_COPY]),

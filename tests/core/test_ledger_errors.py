@@ -68,6 +68,24 @@ def test_replay_after_erasure_conflicts_because_original_is_gone(ledger):
         ledger.append("p", **base)
 
 
+@pytest.mark.parametrize("client_ts", ["\uff12\uff10\uff10\uff10-01-01T00:00:00.000000Z", "2000-01-01T00:00:00.00000\u0660Z"])
+def test_a_time_is_written_in_ascii_digits(ledger, client_ts):
+    with pytest.raises(ValueError, match="client_ts"):
+        ledger.append("p", type="log", actor_kind="human", assurance="declared", idempotency_key="t", client_ts=client_ts)
+    assert ledger.size("p") == 0
+
+
+@pytest.mark.parametrize("left", [lambda b: b[:-1], lambda b: b[:-8], lambda b: b[:-1] + b"X", lambda b: b""])
+def test_a_replay_whose_stored_file_is_damaged_is_a_conflict(ledger, left):
+    base = {"type": "log", "actor_kind": "human", "assurance": "declared", "idempotency_key": "e", "payload": b"original"}
+    path = ledger.blob_path("p", ledger.append("p", **base).record["payload_ref"])
+    assert ledger.append("p", **base).replayed
+    os.chmod(path, 0o644)
+    path.write_bytes(left(path.read_bytes()))
+    with pytest.raises(IdempotencyConflict):
+        ledger.append("p", **base)
+
+
 def test_read_payload_detects_a_tampered_blob(ledger):
     (res,) = append(ledger, payload=b"original")
     path = ledger.blob_path("proj-a", res.record["payload_ref"])

@@ -449,16 +449,19 @@ def _rate_limit(svc: Services, request: Request, project: str, credential: str,
                        headers={"Retry-After": retry_after_header(wait)})
 
 
-def _already_stored(svc: Services, rec: dict[str, Any], rtype: str, classification: Any, attrs: dict[str, Any],
-                    payload: bytes | None) -> bool:
+def _already_stored(svc: Services, rec: dict[str, Any], rtype: str, classification: Any, client_ts: str | None,
+                    attrs: dict[str, Any], payload: bytes | None) -> bool:
     """Whether `rec`, which has the caller's key, is the caller's evidence: the same content, sent by the same run on the
-    same commit. An earlier attempt of that run, or one without a client_ts, sent the same evidence."""
+    same commit. An earlier attempt of that run, or one without a client_ts, sent the same evidence; one with another
+    client_ts did not."""
     theirs, ours = rec["attrs"].get("ci"), attrs["ci"]
     if rec["assurance"] != "ci_verified" or type(theirs) is not dict or not all(
             ours.get(k) and theirs.get(k) == ours[k] for k in ("repository", "run_id", "sha")):
         return False
     if (rec["type"], rec["classification"]) != (rtype, classification) or \
             canonical_bytes({**rec["attrs"], "ci": None}) != canonical_bytes({**attrs, "ci": None}):
+        return False
+    if None not in (rec["client_ts"], client_ts) and rec["client_ts"] != client_ts:
         return False
     if (rec["payload_ref"] is None) != (payload is None):
         return False
@@ -516,7 +519,7 @@ def ingest(svc: Services, project: str, credential: str, claims: dict[str, Any] 
         )
     except IdempotencyConflict as exc:
         more = {"already_stored": _already_stored(svc, exc.existing, rtype, body.get("classification", "internal"),
-                                                  attrs, payload)} if credential == "github_oidc" else None
+                                                  body.get("client_ts"), attrs, payload)} if credential == "github_oidc" else None
         raise ApiError(409, str(exc), more=more) from exc
     except ValueError as exc:  # LedgerError and timestamp/shape errors from the core
         raise ApiError(422, str(exc)) from exc

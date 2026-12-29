@@ -419,7 +419,8 @@ class Ledger:
             blob = self.read_blob(rec["project"], rec["payload_ref"])
             if blob is None:  # erased: the original can no longer be compared
                 return False
-            return payload_commit(blob[:SALT_BYTES], payload) == rec["payload_commit"]
+            # The stored bytes themselves: a damaged file is not this payload, whatever the record's commitment says.
+            return blob[SALT_BYTES:] == payload and payload_commit(blob[:SALT_BYTES], payload) == rec["payload_commit"]
         return True
 
     def _receipt(self, record: dict[str, Any]) -> dict[str, Any]:

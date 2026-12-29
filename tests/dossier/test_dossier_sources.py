@@ -106,7 +106,7 @@ def test_a_dossier_of_every_edition_verifies(tmp_path, name):
     assert D._edition(json.loads((out / D.MODEL_FILE).read_text())) == MADE_BY[name]
     assert {f.code for f in report.warnings} == ({"older_edition"} if MADE_BY[name] < 3 else
                                                   {"repeated_ids"} if name == "edition-3-repeated" else
-                                                  {"dotted_tests"} if name == "edition-3-dotted" else set())
+                                                  {"compared_names"} if name == "edition-3-dotted" else set())
     edited = (out / D.DOC_FILE).read_text()
     if name == "edition-3-more":  # it holds the sentences that only some dossiers have, so that a changed one is noticed
         for words in ("The tracker lists `", "a design rule's test with no passing run", "Recorded checks and design rules count here",
@@ -195,6 +195,71 @@ def test_a_title_that_starts_with_a_dot_is_left_as_it_is(world):
     out = make(world, runs=[], designs=[design(world["inputs"], **{"A": rule(file="./tests/a.test.ts", test="./utils > parses")})])
     model = json.loads((out / D.MODEL_FILE).read_text())
     assert model["edition"] == 3 and model["design"][0]["rules"][0]["test"] == "./utils > parses"
+
+
+@pytest.mark.parametrize("file,listed", [
+    ("././tests/t.py", "././tests/t.py"), ("tests/t.py", "././tests/t.py"), ("././tests/t.py", "tests/t.py"),
+    ("./tests/./t.py", "tests/t.py"), ("tests/t.py", "tests//t.py"), ("tests/x/../t.py", "tests/t.py"),
+    ("tests\\t.py", "tests/t.py")])
+def test_a_failing_rule_counts_for_its_file_however_the_two_are_written(world, file, listed):
+    """The rule names no requirement; only the file ties it to FR-1, whose other test there passed."""
+    tracker(world, {"id": "FR-1", "test_files": [listed]}, {"id": "FR-9"})
+    failed = rule(file=file, requirements=["FR-9"], result="failed", exit_code=1)
+    out = make(world, runs=[junit(world, ("tests.t", "test_other", ""))], designs=[design(world["inputs"], A=failed)])
+    assert rows(out)["FR-1"]["verdict"] == "failing"
+    assert verify(out, world["signer"]).ok
+
+
+@pytest.mark.parametrize("file,test,cls,name", [
+    ("d" * 180 + "/test_a.py", f"{'d' * 180}/test_a.py::test_FR_2_{'x' * 150}", "d" * 180 + ".test_a", f"test_FR_2_{'x' * 150}"),
+    ("tests/a.test.ts", "FR-2 " + "x" * 400, "tests/a.test.ts", "FR-2 " + "x" * 400),
+    ("tests/a.test.ts", "FR-2 " + "x" * 600, "tests/a.test.ts", "FR-2 " + "x" * 600),
+    ("tests/a.test.ts", "FR-2 two  spaces", "tests/a.test.ts", "FR-2 two  spaces"),
+    ("tests/a.test.ts", "FR-2 two spaces", "tests/a.test.ts", "FR-2 two  spaces"),
+    ("e" * 250 + "/a.test.ts", "FR-2 long folder", "e" * 250 + "/a.test.ts", "FR-2 long folder")])
+def test_a_changed_test_is_found_by_its_full_name(world, file, test, cls, name):
+    """What a dossier shows of a long name is shortened; what it compares is not."""
+    tracker(world, {"id": "FR-1"}, {"id": "FR-2"})
+    out = make(world, runs=[junit(world, (cls, name, ""))], designs=[design(world["inputs"], A=rule(file=file, test=test, **MARKED))])
+    assert {k: r["verdict"] for k, r in rows(out).items()} == {"FR-1": "unreviewed", "FR-2": "unreviewed"}
+    model = json.loads((out / D.MODEL_FILE).read_text())
+    shown = model["design"][0]["rules"][0]
+    assert len(shown["file"]) < 220 and len(shown["test"]) < 320
+    assert all(len(t["test"]) < 820 for r in model["requirements"] for t in r["tests"])
+    assert model["edition"] == 6 and verify(out, world["signer"]).ok
+
+
+@pytest.mark.parametrize("cls", ["././src/a.test.ts", "src//a.test.ts", "src\\a.test.ts"])
+@pytest.mark.parametrize("passed_as", ["junit", "rule"])
+def test_a_failing_javascript_file_counts_however_junit_writes_its_path(world, cls, passed_as):
+    tracker(world, {"id": "FR-1", "test_files": ["src/a.test.ts"]}, {"id": "FR-9"})
+    cases, designs = [("src/a.test.ts", "adds", "")], []
+    if passed_as == "rule":
+        cases, designs = [], [design(world["inputs"], A=rule(file="src/a.test.ts", test="adds", requirements=["FR-9"]))]
+    out = make(world, runs=[junit(world, *cases, (cls, "subtracts", "<failure/>"))], designs=designs)
+    assert rows(out)["FR-1"]["verdict"] == "failing"
+    assert verify(out, world["signer"]).ok
+
+
+def test_a_failing_rule_in_a_long_folder_counts_for_its_file(world):
+    file = "e" * 250 + "/test_a.py"
+    tracker(world, {"id": "FR-1", "test_files": [file]}, {"id": "FR-9"})
+    failed = rule(file=file, requirements=["FR-9"], result="failed", exit_code=1)
+    out = make(world, runs=[junit(world, ("e" * 250 + ".test_a", "test_other", ""))], designs=[design(world["inputs"], A=failed)])
+    assert rows(out)["FR-1"]["verdict"] == "failing" and verify(out, world["signer"]).ok
+
+
+def test_a_requirement_named_at_the_end_of_a_very_long_title_is_seen(world):
+    tracker(world, {"id": "FR-2"})
+    out = make(world, runs=[junit(world, ("a", "FR-2 short", ""), ("a", "x " * 300 + "FR-2", "<failure/>"))])
+    assert rows(out)["FR-2"]["verdict"] == "failing" and verify(out, world["signer"]).ok
+
+
+def test_long_parameters_alone_need_no_new_edition(world):
+    tracker(world, {"id": "FR-2"})
+    out = make(world, runs=[junit(world, ("tests.t", f"test_FR_2_a[{'x' * 900}]", ""))])
+    assert rows(out)["FR-2"]["verdict"] == "proven"
+    assert json.loads((out / D.MODEL_FILE).read_text())["edition"] == 3
 
 
 @pytest.mark.parametrize("rules", [[], {"A": 7}, {"A": {"file": 7, "test": "./a"}}, {"A": {"test": "./a::b"}}])

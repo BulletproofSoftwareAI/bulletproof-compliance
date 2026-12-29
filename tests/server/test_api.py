@@ -130,11 +130,42 @@ def test_a_conflict_with_another_record_does_not_say_the_evidence_is_stored(serv
     assert stored.json()["record"]["hash"] not in r.text and "failed" not in r.text
 
 
-def test_a_conflict_with_a_declared_record_does_not_say_the_evidence_is_stored(server):
-    """A record an ingest token wrote under such a key before the server refused that."""
-    server.svc.ledger.append("api", type="test_run", actor_kind="agent", assurance="declared",
-                             idempotency_key=KEPT["idempotency_key"], attrs=KEPT["attrs"])
-    r = server.post_record(KEPT, token=server.issuer.token(aud=PUBLIC_URL, repository=REPO, run_id="71"))
+@pytest.mark.parametrize("assurance", ["ci_verified", "declared", "platform_verified"])
+def test_only_a_ci_verified_record_is_said_to_be_the_evidence(server, assurance):
+    """One an ingest token wrote under such a key before the server refused that, alike in all but its assurance."""
+    def post(attempt):
+        return server.post_record(KEPT, token=server.issuer.token(aud=PUBLIC_URL, repository=REPO, run_id="71", run_attempt=attempt))
+    ci = post("1").json()["record"]["attrs"]["ci"]
+    server.svc.ledger.append("api", type="test_run", actor_kind="ci", assurance=assurance, idempotency_key="gha:71:1:other",
+                             payload=base64.b64decode(KEPT["payload_b64"]), attrs={**KEPT["attrs"], "ci": ci})
+    r = server.post_record({**KEPT, "idempotency_key": "gha:71:1:other"},
+                           token=server.issuer.token(aud=PUBLIC_URL, repository=REPO, run_id="71", run_attempt="2"))
+    assert r.status_code == 409 and r.json()["already_stored"] is (assurance == "ci_verified"), r.text
+
+
+@pytest.mark.parametrize("stored,sent,same", [
+    ("2026-12-27T09:00:00.000000Z", "2026-10-01T09:00:00.000000Z", False),
+    ("2026-10-01T09:00:00.000000Z", "2026-12-27T09:00:00.000000Z", False),
+    ("2026-10-01T09:00:00.000000Z", "2026-10-01T09:00:00.000000Z", True),
+    (None, "2026-10-01T09:00:00.000000Z", True), ("2026-10-01T09:00:00.000000Z", None, True)])
+def test_evidence_made_at_another_time_is_other_evidence(server, stored, sent, same):
+    def post(client_ts, attempt):
+        return server.post_record({**KEPT, "client_ts": client_ts}, token=server.issuer.token(
+            aud=PUBLIC_URL, repository=REPO, run_id="71", run_attempt=attempt))
+    assert post(stored, "1").status_code == 201
+    r = post(sent, "2")
+    assert r.status_code == 409 and r.json()["already_stored"] is same, r.text
+
+
+@pytest.mark.parametrize("attempt", ["1", "2"])
+def test_a_record_whose_stored_file_is_damaged_is_not_delivered(server, attempt):
+    def post(attempt):
+        return server.post_record(KEPT, token=server.issuer.token(aud=PUBLIC_URL, repository=REPO, run_id="71", run_attempt=attempt))
+    path = server.svc.ledger.blob_path("api", post("1").json()["record"]["payload_ref"])
+    assert post("1").status_code == 200
+    path.chmod(0o600)
+    path.write_bytes(path.read_bytes()[:-len("<testsuite/>")])  # only the salt is left
+    r = post(attempt)
     assert r.status_code == 409 and r.json()["already_stored"] is False, r.text
 
 
