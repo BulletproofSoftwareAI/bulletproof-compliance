@@ -871,6 +871,23 @@ def test_laws_lists_every_entry_as_it_is_cited(capsys):
     assert main(["laws", GDPR, "--check"]) == 2
 
 
+def test_laws_check_reads_a_tracker_that_lists_requirements_by_id(tmp_path, capsys):
+    """The conductor writes both shapes, and `bpc report` reads both."""
+    path = tmp_path / "BRD-tracker.json"
+    check = ["laws", "--check", "--path", str(tmp_path)]
+    path.write_text(json.dumps({"requirements": {"P-1": {"legal_refs": [f"{GDPR}:Art.17.1"]}, "P-2": "complete"}}))
+    assert main(check) == 0, capsys.readouterr().err
+    assert "1 references" in capsys.readouterr().out
+    path.write_text(json.dumps({"requirements": {"P-1": {"legal_refs": [f"{GDPR}:Art.17.99"]}}}))
+    assert main(check) == 1
+    err = capsys.readouterr().err
+    assert "P-1" in err and "nearest" in err
+    for junk in ('{"requirements": 7}', '{"requirements": null}', '{"requirements": "P-1"}'):
+        path.write_text(junk)
+        assert main(check) == 1
+        assert "has no list of requirements" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("name, key", [(".conductor/design.json", "rules"), ("BRD-tracker.json", "requirements")])
 def test_laws_check_finds_a_reference_to_no_entry(tmp_path, capsys, name, key):
     path = tmp_path / name

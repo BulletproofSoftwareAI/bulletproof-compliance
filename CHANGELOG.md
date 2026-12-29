@@ -3,6 +3,41 @@
 All notable changes to bulletproof-compliance. Versions follow [PEP 440](https://peps.python.org/pep-0440/)
 (`pyproject.toml` is the version source).
 
+## Unreleased
+
+### Fixed
+
+- **Evidence that arrives late no longer counts as new.** A control's freshness window started when a record arrived, so
+  an old scan sent after an outage counted as a fresh one. It now starts at the time the sender gave, if that is before the
+  arrival; a later, missing or unreadable time changes nothing. A control can turn stale by this, and a document made
+  again from an earlier checkpoint can show that too.
+- **`action/resend` counts a kept record as delivered only when the server says that it has this evidence.** Any 409
+  counted before, also when another record had the key. The server now adds `already_stored` to the 409 it gives a
+  GitHub Actions run; a record that names another time, or none, does not confirm one that names its time. When that is `false` or missing, the step
+  fails, also with `on-unreachable: warn`, and names the key. A server up to 0.4.1 does not send it, so update the
+  server before the Action.
+- **`bpc laws --check` reads a tracker whose requirements are keyed by id**, as `bpc report` does. It said that the file
+  had no list of requirements.
+- **Changed and failed tests are found by their whole names.** `./tests/test_a.py::test_x` was not recognised as
+  `tests/test_a.py::test_x`, and long names were compared as shortened for display. So a changed test could still
+  prove a requirement through JUnit, and a failed rule could be missed for its file. A leading `./` now makes no
+  difference. Paths are not resolved otherwise. When
+  this changes what a dossier says, it has edition 6: bpc 0.4.1 says that it was made by a newer bpc and does not
+  check it. Every other dossier is made as before, and dossiers made by earlier releases still verify, with a warning
+  where the outcome would differ.
+- **The Markdown conformance report and POA&M call the date of the newest evidence by its name.** They said "received", but
+  the date is the time the sender gave when that is before the arrival.
+- **A repeated request whose stored attachment is damaged is a conflict (409).** The server compared the request with the
+  record's commitment only, answered 200, and the sender took the attachment for stored.
+- **Timestamps are written in ASCII digits.** The server took other Unicode digits in `client_ts`, which sort after every
+  ASCII date. Records that have them still verify, and count from the time they name.
+
+### Changed
+
+- **The server keeps the idempotency keys `gha:…` for GitHub Actions runs and `gh:…` for the GitHub sync.** An ingest token
+  that sends either gets 403, and so does a run that sends a `gh:` key. Such a key can be worked out beforehand, and a
+  record that had it first kept the real one out.
+
 ## 0.4.1 — 2026-12-26 Kept evidence and dossier checks
 
 ### Fixed

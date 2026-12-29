@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .buildreport import BRD_FILE, EXIT_NO_EVIDENCE
+from .buildreport import BRD_FILE, EXIT_NO_EVIDENCE, listed
 from .controls.laws import LawError, check_refs, installed
 
 DESIGN_FILE = ".conductor/design.json"
@@ -30,6 +30,8 @@ def _items(path: Path, key: str) -> list[dict[str, Any]] | None:
     except RecursionError:
         raise ValueError("nested too deeply") from None
     items = data.get(key) if isinstance(data, dict) else data
+    if key == "requirements" and isinstance(data, dict):
+        items = listed(items)
     if not isinstance(items, list):
         raise ValueError(f"has no list of {key}")
     return [i for i in items if isinstance(i, dict)]

@@ -124,7 +124,7 @@ Sign in with password and authenticator code at the server's URL. From the overv
 bpcd judges each project against a set of internal controls (`src/bpc/controls/controls.json`, or your own via `controls_file` in `bpcd.json`). Each control has an owner, a frequency, a procedure and a rule:
 
 - **Per-change rules** reuse the AI provenance checks for every pull request merged in a window: independent approval, approval of the final head, approval before merge, CI on the final commit. AI-assisted changes can be singled out.
-- **Evidence rules** need a record of given types *at given assurance levels* within a freshness window. A scan an agent declares never satisfies a control that needs CI-verified scans, and an annual policy approval goes stale after a year.
+- **Evidence rules** need a record of given types *at given assurance levels* within a freshness window. A scan an agent declares never satisfies a control that needs CI-verified scans, and an annual policy approval goes stale after a year. In releases after 0.4.1 the window counts from the time the sender gave (`client_ts`) when that is before the record arrived, otherwise from its arrival (0.4.1 always counts from arrival): a record sent late is as old as it says, and none can make itself newer.
 
 Results are `satisfied`, `failing` (listing the failing pull requests), `stale`, `no_population` or `risk_accepted`, and each cites the ledger records it rests on. Controls map to framework requirements (NIST IR 8477 relationships), which roll up to `met`, `gap`, `attention`, `accepted`, `no_activity` or `not_covered`:
 
@@ -158,7 +158,7 @@ Requirements no control speaks to stay `not_covered` rather than being claimed: 
 - **evidence incomplete**: something speaks to the entry, but a citing requirement is not proven, no release commit was named, a control failed, or only a control speaks to it;
 - **no evidence**: nothing speaks to it.
 
-A build requirement cites an entry in `BRD-tracker.json`: `"legal_refs": ["gdpr-2016-679:Art.17.1"]`. A reference to an entry that does not exist stops the command and names the nearest valid ones. Scans, reviews and gates count only towards the GDPR's security entries (Article 32); they prove nothing about, say, erasure. `bpc laws gdpr-2016-679` prints the entries, and `bpc laws --check` tells early whether every reference of a build's design rules and requirements exists. Whether an entry fits is for a reader: references an agent chose are also listed in the requirement's `legal_refs_proposed`, and reports say beside them "proposed by an agent, not confirmed by a person" until a person takes them out of that list. A value there that is not exactly one of that requirement's `legal_refs` stops the command too. Nothing proves who took one out. Only `bpc dossier build --framework gdpr-2016-679` can say "evidence shown", because only the dossier holds the recorded test runs. `bpc report` and the server's documents stop at "evidence incomplete".
+A build requirement cites an entry in `BRD-tracker.json`: `"legal_refs": ["gdpr-2016-679:Art.17.1"]`. A reference to an entry that does not exist stops the command and names the nearest valid ones. Scans, reviews and gates count only towards the GDPR's security entries (Article 32); they prove nothing about, say, erasure. `bpc laws gdpr-2016-679` prints the entries, and `bpc laws --check` tells early whether every reference of a build's design rules and requirements exists; releases after 0.4.1 also read a tracker that keys its requirements by id. Whether an entry fits is for a reader: references an agent chose are also listed in the requirement's `legal_refs_proposed`, and reports say beside them "proposed by an agent, not confirmed by a person" until a person takes them out of that list. A value there that is not exactly one of that requirement's `legal_refs` stops the command too. Nothing proves who took one out. Only `bpc dossier build --framework gdpr-2016-679` can say "evidence shown", because only the dossier holds the recorded test runs. `bpc report` and the server's documents stop at "evidence incomplete".
 
 To add a law, add its file; no code changes. The file is an OSCAL catalog named `<id>.json` with the version of the text, a link to the official text, the date the entries were checked against it (`text-checked`) and, per entry, the parts `statement`, `evidence`, `limits` and `duty` and any `control` props. `gdpr-2016-679.json` is the example. A file with another shape stops every `bpc` and `bpcd` command with its name. Run `python3 tools/pin_plugin_source.py --write` afterwards, as for any change under `src/`, and `BPC_UPDATE_GOLDEN=1` for the sample report.
 
@@ -249,7 +249,7 @@ pip install 'bulletproof-compliance[mcp] @ git+https://github.com/BulletproofSof
 
 *When the server gives no answer.* The Action tries three times. Then `on-unreachable` decides: `fail` (the default) fails the step; `warn` lets it pass with a warning that the record is missing and keeps the record as a build artifact of the run, with the UTC time, the kind of error and the runner's region. The artifact holds the attached file too, so on a public repository anyone signed in to GitHub can read it. A record the server refuses, a server certificate that does not check out and a setting that is refused always fail the step; a mistyped host name looks like an outage and is treated as one. `on-unreachable` and `action/resend` came with release 0.4.0: the commit pinned above does not have them. To use them, pin the Action to the commit of `v0.4.1`, `2c275150644d1932fcac4142cbd5f6fd53276ddf`. The Action uses `actions/upload-artifact`; if your organization allows only listed actions, list it. GitHub prints a step's inputs in the log, so give `server` as a secret if its address must not show there.
 
-`action/resend` sends kept records. Put it in a job of the same workflow that needs the sending jobs, as `resend-evidence` in this repository's `.github/workflows/compliance.yml` does. With `kept: all` it sends every record kept in the run, from earlier attempts too. If it finds no kept record it says so and passes, also when the artifact has expired or was deleted. If the server is still down, it names the number of missing records and prints the command that runs the job again. GitHub allows that for 30 days after the run started, or for as long as the repository keeps artifacts, if that is shorter:
+`action/resend` sends kept records. Put it in a job of the same workflow that needs the sending jobs, as `resend-evidence` in this repository's `.github/workflows/compliance.yml` does. With `kept: all` it sends every record kept in the run, from earlier attempts too. If it finds no kept record it says so and passes, also when the artifact has expired or was deleted. What a 409 answer means depends on the release. `v0.4.1`, pinned above, counts a kept record as delivered on every 409, also when another record has its key: compare with an export of the ledger. Releases after 0.4.1 count it only when the server stores it or says that it already has this evidence, made at the same time, from this run. A first try that did arrive although its answer was lost gives no time, so it is not confirmed either: compare the two. Otherwise, also when the server is 0.4.1 or older and does not say, the step fails, also with `on-unreachable: warn`, and names the key to look for. If the server is still down, it names the number of missing records and prints the command that runs the job again. GitHub allows that for 30 days after the run started, or for as long as the repository keeps artifacts, if that is shorter:
 
 ```bash
 gh run rerun -R OWNER/REPO --job "$(gh run view RUN_ID -R OWNER/REPO --json jobs --jq '.jobs[] | select(.name == "resend-evidence") | .databaseId')"
@@ -263,6 +263,10 @@ A record kept by an earlier attempt still counts after *Re-run all jobs*, also w
 
 1. Download the artifact `bpc-unsent-…` from the run's page and look in an export of the ledger for the record with the same `idempotency_key`.
 2. If it is there, delete the artifact on the run's page (this needs write access to the repository and cannot be undone) and repeat the resend job with the command above. The job lists the run's artifacts anew each time.
+   This works with `kept: all`. If `kept` gives the digests from the sending steps, the resend job fails again, because
+   a repeated job gets the same digests and the record they name is gone. Then repeat the job
+   that sent the evidence instead: use its name in the command above. It makes and sends the evidence anew, and GitHub
+   runs the resend job after it with the new outputs.
 3. If it is not there, keep the downloaded file: deleting the artifact would remove what may be the only copy of that evidence, and this run cannot send it any more.
 
 To avoid this, repeat only the resend job until it has sent the records, not all jobs.
@@ -344,8 +348,8 @@ passed in one run and was skipped in another counts as passed, but two tests of 
 taken for the same one, except that a changed test of a rule proves no requirement through JUnit either. It is
 known there by the end of its title, and by its file or class where JUnit names one; where JUnit names none, the title alone decides. A script
 counts as a file there only when its path has no space and it ends like a test (`.test.ts`, `.spec.js`) or lies in a folder for tests. A rule has to
-give the title to its end: one that names only the beginning is not found in JUnit, nor is a title of more than 300
-characters or with two spaces in a row.
+give the title to its end: one that names only the beginning is not found in JUnit. Up to release 0.4.1, a changed
+test with a title of more than 300 characters may not be found either.
 
 Each dossier carries the edition of the rules and the text it was made with, and `verify` checks it by that
 edition, so a dossier stays verifiable when a later bpc changes a rule or a sentence. For an older edition it
@@ -354,6 +358,13 @@ adds a warning that says what was looser; for a newer one it asks for a newer bp
 Give each requirement its own id. When several share one, no test can show which of them it checks: the dossier
 names the id and none of these requirements counts as proven. Such a dossier has edition 5, which bpc 0.4.0 does not
 check. One made by an earlier bpc still verifies, with a warning, but fails with `--require-complete`.
+
+Releases after 0.4.1 compare tests and files by their whole names; a dossier shortens long names only where it shows
+them. A leading `./` makes no difference, in a design rule's file or test (`./tests/test_a.py::test_x`), in the
+tracker's `test_files` or in JUnit. Paths are not resolved otherwise (`//`, `/./`, `..`, a
+backslash), so write them plainly. When this changes what a dossier says, it has
+edition 6, which bpc 0.4.1 does not check. One made by an earlier bpc still verifies, with a warning: a changed or
+failed test could go unnoticed there.
 
 `--unsigned` instead of `--key` makes a dossier nobody signed, marked UNSIGNED in its first line.
 `bpc dossier verify DOSSIER --unsigned` then checks only that the document follows from the evidence in the

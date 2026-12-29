@@ -6,10 +6,13 @@ import sqlite3
 
 import pytest
 
+from bpc import dossier
 from bpc.core.bundle import export_bundle
 from bpc.core.ledger import Ledger
-from bpc.core.signing import dsse_sign, generate_signer
+from bpc.core.signing import Keyring, dsse_sign, generate_signer
+from bpc.core.timefmt import check_ts
 from bpc.core.verify import verify_bundle
+from bpc.server.portal_audit import period_ts
 
 from .conftest import ORIGIN, append
 
@@ -48,6 +51,29 @@ def test_clean_bundle_verifies_with_no_warnings(world):
     assert rep.ok, rep.errors
     assert rep.warnings == []
     assert rep.stats["records"] == 6 + 2 + 1  # 6 proj-a appends + erasure, 2 proj-b
+
+
+FULL_WIDTH = "\uff12\uff10\uff10\uff10-01-01T00:00:00.000000Z"
+
+
+def test_a_record_stored_with_a_time_in_other_digits_still_verifies(world, monkeypatch):
+    """The ledger took any Unicode digit up to 0.4.1."""
+    lg = world["ledger"]
+    monkeypatch.setattr("bpc.core.ledger.check_ts", lambda value, *_: value)
+    old = lg.append("proj-a", type="log", actor_kind="human", assurance="declared", idempotency_key="w", client_ts=FULL_WIDTH)
+    assert old.record["client_ts"] == FULL_WIDTH
+    witness = next(c.note for c in lg.checkpoint() if c.kind == "global")
+    rep = check(world, bundle=export_bundle(lg, world["tmp"] / "later"), witness_note=witness)
+    assert rep.ok, rep.errors
+
+
+def test_a_key_or_dossier_time_in_other_digits_is_still_read_but_no_longer_written(signer):
+    assert Keyring().add_anchor(signer.public_key, not_before=FULL_WIDTH).not_before == FULL_WIDTH
+    manifest = {"format": dossier.FORMAT, "created_at": FULL_WIDTH, "build_id": "b", "files": {}}
+    assert "created_at" not in str(dossier._check_manifest(manifest))
+    with pytest.raises(ValueError, match="created_at"):
+        check_ts(FULL_WIDTH, "created_at")
+    assert period_ts(FULL_WIDTH) is None and period_ts("2000-01-01") == "2000-01-01T00:00:00.000000Z"
 
 
 def test_tar_bundle_verifies(world):

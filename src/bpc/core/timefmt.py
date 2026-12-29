@@ -23,7 +23,14 @@ def is_ts(value: object) -> bool:
     return True
 
 
-def check_ts(value: object, what: str = "timestamp") -> str:
-    if not is_ts(value):
+def ascii_ts(value: str) -> str:
+    """A timestamp is_ts allows, in ASCII digits, so that it sorts by the time it names."""
+    return re.sub(r"\d", lambda m: str(int(m[0])), value)
+
+
+def check_ts(value: object, what: str = "timestamp", *, stored: bool = False) -> str:
+    """`value`, if it is a timestamp in ASCII digits: others sort elsewhere. bpc up to 0.4.1 took every digit Unicode has,
+    so what is `stored` or signed already may have them, as is_ts allows."""
+    if not is_ts(value) or not (stored or value.isascii()):  # type: ignore[attr-defined]
         raise ValueError(f"{what} must be UTC in the form YYYY-MM-DDTHH:MM:SS.ffffffZ, got {value!r}")
     return value  # type: ignore[return-value]

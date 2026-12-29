@@ -124,13 +124,18 @@ def _cause(exc: BaseException) -> str:
     return type(exc).__name__ + (f" ({name})" if name else "")
 
 
-def _reason(exc: urllib.error.HTTPError) -> str:
+def _refusal(exc: urllib.error.HTTPError) -> Refused:
     """The text of a JSON `error`, as bpcd answers. Any other body, such as a proxy's page, can name hosts."""
+    reason, stored = "", None
     try:
-        text = json.loads(exc.read(100_000))["error"]
-        return json.dumps({"error": text[:300]}, separators=(",", ":")) if isinstance(text, str) else ""
-    except (OSError, http.client.HTTPException, ValueError, LookupError, TypeError):
-        return ""
+        out = json.loads(exc.read(100_000))
+        stored, text = out.get("already_stored"), out["error"]
+        reason = json.dumps({"error": text[:300]}, separators=(",", ":")) if isinstance(text, str) else ""
+    except (OSError, http.client.HTTPException, ValueError, LookupError, TypeError, AttributeError):
+        pass
+    refused = Refused(f"HTTP {exc.code} {reason}".strip())
+    refused.code, refused.already_stored = exc.code, stored
+    return refused
 
 
 def request(req: urllib.request.Request, what: str, tries: int = 0) -> dict:
@@ -148,9 +153,7 @@ def request(req: urllib.request.Request, what: str, tries: int = 0) -> dict:
             return out
         except urllib.error.HTTPError as exc:
             if exc.code not in DOWN:
-                refused = Refused(f"HTTP {exc.code} {_reason(exc)}".strip())
-                refused.code = exc.code
-                raise refused from None
+                raise _refusal(exc) from None
             cause = f"HTTP {exc.code}"
         except http.client.InvalidURL:
             raise Refused("the server or project setting makes no valid URL") from None
@@ -282,11 +285,12 @@ def nothing_listed(folder: str) -> None:
 
 
 def kept_records(folder: str) -> tuple:
-    """({sha256: record}, [problem]) of the kept records to send: those BPC_KEPT lists, or `all` of them."""
+    """({sha256: record}, [problem]) of the kept records to send: those BPC_KEPT lists, or `all` of them. Each problem is
+    one record that cannot be sent."""
     wanted = os.environ.get("BPC_KEPT", "").split()
     if wanted != ["all"] and not all(re.fullmatch(r"[0-9a-f]{64}", h) for h in wanted):
         fail("kept must be `all`, or the SHA-256 of each kept record from the `kept` output of action/ingest")
-    records, problems, here = {}, [], origin()
+    records, problems, named, here = {}, [], set(), origin()
     for digest, doc in downloaded(folder):
         if wanted != ["all"] and digest not in wanted:
             continue
@@ -299,11 +303,11 @@ def kept_records(folder: str) -> tuple:
             records[digest] = dict(doc["record"])
         except (ValueError, LookupError, TypeError):
             records.pop(digest, None)
+            named.add(digest)
             problems.append(f"kept record {digest[:16]} is not a record of this run, commit and project")
     if wanted != ["all"]:
-        found = set(records) | {h for h in wanted if any(h[:16] in p for p in problems)}
         problems += [f"kept record {h[:16]} is not among the downloaded files, or was changed"
-                     for h in dict.fromkeys(wanted) if h not in found]
+                     for h in dict.fromkeys(wanted) if h not in records and h not in named]
     return dict(sorted(records.items(), key=lambda kv: str(kv[1].get("client_ts")))), problems  # oldest first
 
 
@@ -314,6 +318,7 @@ def send_kept(folder: str) -> None:
         nothing_listed(folder)
         return
     records, problems = kept_records(folder)
+    total = len(records) + len(problems)
     if not records and not problems:
         print("no kept record was found: none was kept in this run, or its artifact has expired or was deleted")
         return
@@ -329,16 +334,23 @@ def send_kept(folder: str) -> None:
             post(server, jwt, record, tries=1 if down else 0)  # still ask for each one: some may be there already
             done += 1
         except Refused as exc:
-            # 409: another request used this key. The key holds a fingerprint of the content, so it is taken for
-            # this record; the answer does not say so, and whoever knew the key could have used it for another.
-            if exc.code == 409:
+            # 409: another request used this key. Only the server can tell whether that was this evidence, sent by
+            # this run; a server up to 0.4.1 does not say.
+            if exc.code == 409 and exc.already_stored is True:
                 print(f"kept record {digest[:16]}: the server already has it")
                 done += 1
+            elif exc.code == 409:
+                key = str(record.get("idempotency_key"))[:128]
+                problems.append(f"kept record {digest[:16]} is not on the server as it was kept: the record there with its key, "
+                                f"{key}, has other content or another time, or gives no time"
+                                if exc.already_stored is False else
+                                f"kept record {digest[:16]} may not be on the server: a record there has its key, {key}, but "
+                                "the answer does not say whether it is this one, as servers up to 0.4.1 do not. Look for "
+                                "the key in an export of the ledger, or update the server and run this job again")
             else:
                 problems.append(f"bpcd did not take kept record {digest[:16]}: {exc}")
         except Unreachable as exc:
             down = str(exc)
-    total = len(records) + sum("not among" in p or "not a record" in p for p in problems)
     print(f"{done} of {total} kept records are on the server")
     for problem in problems:
         note("error", problem)

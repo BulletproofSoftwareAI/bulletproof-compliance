@@ -9,13 +9,14 @@ import pytest
 
 from bpc.controls.engine import ORG_PROJECT, default_controls, parse_controls
 from bpc.core.timefmt import TS_FORMAT
-from bpc.docs import poam
+from bpc.docs import conformance, poam
 from bpc.docs.base import CheckpointRef, DocumentError
 from bpc.docs.pdf import validate_seal
 from bpc.server.github import GitHubSync
 
 from ..fake_github import API, FakeGitHub
 from ..oscal_schema import errors as oscal_errors
+from .test_conformance import model_of as conformance_model
 from .test_conformance import populate, put
 from .test_provenance import P, REPO, seal  # noqa: F401 - seal is a fixture
 
@@ -85,6 +86,17 @@ def test_items_are_the_failing_and_stale_controls_only(ledger):
     assert rows["BPC-SCAN-01"]["control_status"] == "stale" and rows["BPC-SCAN-01"]["last_evidence"]
     assert rows["BPC-SCAN-01"]["result_refs"]  # the stale scan is cited
     assert stale["checks_summary"] == {iid(ledger, c): "open" for c in rows}
+
+
+def test_the_date_of_late_evidence_is_not_called_its_arrival(ledger):
+    """A scan that arrives today says that it was made forty days ago: that date is not when the ledger got it."""
+    made = later(-40)
+    ledger.append(P, type="scan", actor="ci@acme.test", actor_kind="ci", assurance="ci_verified", client_ts=made,
+                  idempotency_key="late", attrs={"name": "semgrep"})
+    ledger.checkpoint()
+    for md in (poam.render_markdown(model_of(ledger)), conformance.render_markdown(conformance_model(ledger))):
+        line = next(x for x in md.splitlines() if made in x)
+        assert line.startswith(f"- **Date of the newest evidence:** {made}") and "received" not in line
 
 
 def test_controls_with_nothing_to_judge_are_not_items(ledger):
