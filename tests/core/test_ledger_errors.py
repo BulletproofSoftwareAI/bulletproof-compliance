@@ -80,7 +80,7 @@ def test_a_replay_whose_stored_file_is_damaged_is_a_conflict(ledger, left):
     base = {"type": "log", "actor_kind": "human", "assurance": "declared", "idempotency_key": "e", "payload": b"original"}
     path = ledger.blob_path("p", ledger.append("p", **base).record["payload_ref"])
     assert ledger.append("p", **base).replayed
-    os.chmod(path, 0o644)
+    os.chmod(path, 0o600)
     path.write_bytes(left(path.read_bytes()))
     with pytest.raises(IdempotencyConflict):
         ledger.append("p", **base)
