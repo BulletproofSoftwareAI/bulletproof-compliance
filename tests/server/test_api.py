@@ -92,7 +92,7 @@ def test_github_oidc_token_writes_ci_verified_records_with_server_set_ci_context
 
 def test_ci_evidence_sent_twice_is_stored_once(server):
     """What action/ingest and action/resend rely on: a try repeated in one run attempt gets the stored record
-    back, and a kept record sent from a later attempt gets 409 when the first try had arrived after all."""
+    back, and the same evidence sent from a later attempt gets 409 when the first try had arrived after all."""
     body = {"type": "test_run", "idempotency_key": "gha:71:1:tests:pytest:test_run:0f",
             "attrs": {"name": "pytest", "status": "passed"}, "payload_b64": "PHRlc3RzdWl0ZS8+"}
     kept = {**body, "client_ts": "2026-12-22T09:00:00.000000Z"}
@@ -103,8 +103,10 @@ def test_ci_evidence_sent_twice_is_stored_once(server):
     first, again = post(body, "1"), post(body, "1")
     assert (first.status_code, again.status_code) == (201, 200), again.text
     assert again.json()["replayed"] is True and again.json()["record"] == first.json()["record"]
-    for conflict in (post(body, "2"), post(kept, "1"), post(kept, "2")):
-        assert conflict.status_code == 409 and conflict.json()["already_stored"] is True, conflict.text
+    # The first record names no time, so nothing shows that it is as old as the kept one says.
+    for sent, attempt, same in ((body, "2", True), (kept, "1", False), (kept, "2", False)):
+        conflict = post(sent, attempt)
+        assert conflict.status_code == 409 and conflict.json()["already_stored"] is same, conflict.text
     # Not arrived before: the kept record is stored with the time it was made and the same run and commit.
     late = post({**kept, "idempotency_key": "gha:71:1:image:grype:scan"}, "2")
     assert late.status_code == 201 and late.json()["record"]["client_ts"] == kept["client_ts"], late.text
@@ -147,7 +149,7 @@ def test_only_a_ci_verified_record_is_said_to_be_the_evidence(server, assurance)
     ("2026-12-27T09:00:00.000000Z", "2026-10-01T09:00:00.000000Z", False),
     ("2026-10-01T09:00:00.000000Z", "2026-12-27T09:00:00.000000Z", False),
     ("2026-10-01T09:00:00.000000Z", "2026-10-01T09:00:00.000000Z", True),
-    (None, "2026-10-01T09:00:00.000000Z", True), ("2026-10-01T09:00:00.000000Z", None, True)])
+    (None, "2026-10-01T09:00:00.000000Z", False), ("2026-10-01T09:00:00.000000Z", None, True)])
 def test_evidence_made_at_another_time_is_other_evidence(server, stored, sent, same):
     def post(client_ts, attempt):
         return server.post_record({**KEPT, "client_ts": client_ts}, token=server.issuer.token(

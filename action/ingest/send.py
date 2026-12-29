@@ -341,7 +341,8 @@ def send_kept(folder: str) -> None:
                 done += 1
             elif exc.code == 409:
                 key = str(record.get("idempotency_key"))[:128]
-                problems.append(f"kept record {digest[:16]} is not on the server: another record there has its key, {key}"
+                problems.append(f"kept record {digest[:16]} is not on the server as it was kept: the record there with its key, "
+                                f"{key}, has other content or another time, or gives no time"
                                 if exc.already_stored is False else
                                 f"kept record {digest[:16]} may not be on the server: a record there has its key, {key}, but "
                                 "the answer does not say whether it is this one, as servers up to 0.4.1 do not. Look for "

@@ -57,7 +57,7 @@
 - **Result:** **{{ c.status }}**. {{ c.detail | md }}{{ cite(c.refs) }}
 - **Owner:** {{ c.owner | md }}; **frequency:** {{ c.frequency | md }}
 {% if c.last_evidence %}
-- **Newest evidence:** received {{ c.last_evidence }}
+- **Date of the newest evidence:** {{ c.last_evidence }} (the time its sender gave, if that is before its arrival; otherwise its arrival)
 {% endif %}
 - **Procedure:** {{ c.procedure | md }}
 - **Addresses:** {{ c.requirements | map("md") | join(", ") }}

@@ -13,17 +13,20 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
   again from an earlier checkpoint can show that too.
 - **`action/resend` counts a kept record as delivered only when the server says that it has this evidence.** Any 409
   counted before, also when another record had the key. The server now adds `already_stored` to the 409 it gives a
-  GitHub Actions run; a record made at another time is another record. When that is `false` or missing, the step
+  GitHub Actions run; a record that names another time, or none, does not confirm one that names its time. When that is `false` or missing, the step
   fails, also with `on-unreachable: warn`, and names the key. A server up to 0.4.1 does not send it, so update the
   server before the Action.
 - **`bpc laws --check` reads a tracker whose requirements are keyed by id**, as `bpc report` does. It said that the file
   had no list of requirements.
 - **Changed and failed tests are found by their whole names.** `./tests/test_a.py::test_x` was not recognised as
-  `tests/test_a.py::test_x`, other spellings of a path (`tests//test_a.py`, `tests/./test_a.py`) were taken for other files,
-  and long names were compared as shortened for display. So a changed test could still prove a requirement through JUnit,
-  and a failed rule could be missed for its file. A dossier with such a name has edition 6: bpc 0.4.1 says that it was
-  made by a newer bpc and does not check it. Every other dossier is made as before, and dossiers made by earlier
-  releases still verify, with a warning if they have such a name.
+  `tests/test_a.py::test_x`, and long names were compared as shortened for display. So a changed test could still
+  prove a requirement through JUnit, and a failed rule could be missed for its file. A leading `./` now makes no
+  difference. A path with `//`, `/./`, `..` or a backslash is not resolved and proves nothing for a listed file. When
+  this changes what a dossier says, it has edition 6: bpc 0.4.1 says that it was made by a newer bpc and does not
+  check it. Every other dossier is made as before, and dossiers made by earlier releases still verify, with a warning
+  where the outcome would differ.
+- **The Markdown conformance report and POA&M call the date of the newest evidence by its name.** They said "received", but
+  the date is the time the sender gave when that is before the arrival.
 - **A repeated request whose stored attachment is damaged is a conflict (409).** The server compared the request with the
   record's commitment only, answered 200, and the sender took the attachment for stored.
 - **Timestamps are written in ASCII digits.** The server took other Unicode digits in `client_ts`, which sort after every

@@ -304,7 +304,7 @@ def test_a_record_the_server_already_has_is_not_missing(servers, tmp_path):  # n
 
 @pytest.mark.parametrize("mode", ["fail", "warn"])
 @pytest.mark.parametrize("more,says", [
-    ({"already_stored": False}, "another record"), ({}, "does not say"), ({"already_stored": None}, "does not say"),
+    ({"already_stored": False}, "is not on the server as it was kept"), ({}, "does not say"), ({"already_stored": None}, "does not say"),
     ({"already_stored": "true"}, "does not say"), ({"already_stored": 1}, "does not say")])
 def test_a_key_used_before_is_no_proof_of_delivery(more, says, mode, servers, tmp_path):  # noqa: F811
     """Without the server's word that it holds this evidence, as from a server up to 0.4.1, it is not counted."""

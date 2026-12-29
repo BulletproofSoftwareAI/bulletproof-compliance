@@ -80,7 +80,6 @@ import hashlib
 import io
 import json
 import os
-import posixpath
 import re
 import shlex
 import shutil
@@ -129,7 +128,7 @@ _STATUS = {**dict.fromkeys(("notrun", "notexecuted", "disabled", "suppressed", "
 # it again with ITS edition, so a later bpc still checks every word of an earlier dossier. Any change to a rule or to a
 # sentence below needs a new edition, with the old behaviour kept for the old one; tests/dossier/golden/ holds a
 # dossier of each and fails otherwise. 1: released up to 0.2.0, no field. 2: never released, field `matcher`.
-# 6 only when a name needs the newer comparison (_reads_names_anew), 5 only when requirements share an id, 4 only when
+# 6 only when it changes the outcome (_outcome), 5 only when requirements share an id, 4 only when
 # references an agent proposed are shown, else 3 (assemble).
 EDITION = 6
 LAWS_DIR = "evidence/laws"
@@ -321,7 +320,8 @@ def parse_junit(raw: bytes, name: str, commit: str | None = None, edition: int =
         tests = other if edition > 2 and elsewhere else ours
         if n >= MAX_TESTCASES:
             raise DossierError(f"{name} has more than {MAX_TESTCASES} test cases")
-        cls = _compared(case.get("classname") or "", 300, edition)
+        cls = case.get("classname") or ""
+        cls = _path(cls) if edition > 5 else _name(cls, 300, edition)
         test = _compared(case.get("name") or "", 500, edition)
         tags = {child.tag for child in case}
         if edition > 2:
@@ -539,18 +539,26 @@ def _in_module(cls: str, module: str, edition: int = EDITION) -> bool:
 
 
 def _path(value: str, edition: int = EDITION) -> str:
-    """A test file's path as compared with others, whichever record names it: from edition 6 one spelling for one file."""
-    return posixpath.normpath(value.replace("\\", "/")) if edition > 5 else value.removeprefix("./")
+    """The name of a test or its file as compared with others, whichever record gives it: without a leading ./, however
+    often it stands there (earlier editions took off one). Nothing else is taken for the same name."""
+    return re.sub(r"^(\./)+", "", value) if edition > 5 else value.removeprefix("./")
+
+
+def _unclear(path: str) -> bool:
+    """Whether a path would have to be resolved to say which file it names (a//b, a/./b, a/../b, a\\b)."""
+    first, *rest = path.split("/")
+    return "\\" in path or first in (".", "..") or any(part in ("", ".", "..") for part in rest)
+
+
+def _last(path: str) -> str:
+    return re.split(r"[/\\]", path)[-1]
 
 
 def _place(rule: dict[str, Any], edition: int = EDITION) -> tuple[str, str]:
-    """The file and the test a design rule names, as compared with other records. From edition 6 a test given with its file
-    has that file's one spelling too; a title that only looks like it (`./utils > parses`) stays as it is."""
-    file, test = _path(rule["file"], edition), rule["test"]
-    head, given, rest = test.partition("::")
-    if edition > 5 and given and _path(head) == file:
-        test = f"{file}::{rest}"
-    return file, test
+    """The file and the test a design rule names, as compared with other records. A title that only looks like a path
+    (`./utils > parses`) stays as it is."""
+    file, test = _path(rule["file"], edition), _path(rule["test"])
+    return file, test if edition > 5 and test.startswith(file + "::") else rule["test"]
 
 
 def _compared(name: str, limit: int, edition: int) -> str:
@@ -568,33 +576,6 @@ def _show_names(rows: list[dict[str, Any]], design_runs: list[tuple[str, dict[st
             rule["file"], rule["test"] = _name(rule["file"], 200), _name(rule["test"], 300)
 
 
-def _reads_names_anew(designs: list[bytes], reqs: Any, runs: list[tuple[str, bytes]], commit: str | None) -> bool:
-    """Whether edition 6 compares a name in this evidence in another way than the editions before it, which took two
-    spellings of a path for two files and compared long names as they are shown. What cannot be read is refused later."""
-    recorded = [rec.get("rules") for rec in map(_json_or_none, designs) if isinstance(rec, dict)]
-    rules = [r for some in recorded if isinstance(some, dict) for r in some.values()
-             if isinstance(r, dict) and isinstance(r.get("file"), str) and isinstance(r.get("test"), str)]
-    for r in rules:
-        file, test = _place(r, 5)
-        if (_name(file, 200), _name(test, 300)) != _place(r):
-            return True
-    listed = [f for r in reqs if isinstance(r, dict) and isinstance(r.get("test_files"), list) for f in r["test_files"]
-              if isinstance(f, str) and f] if isinstance(reqs, list) else []
-    if rules and any(_path(f, 5) != _path(f) for f in listed):
-        return True
-    files = {_path(f) for f in listed}
-    for path, raw in runs:
-        try:
-            run = parse_junit(raw, path, commit)
-        except DossierError:
-            continue
-        for cls, name in (tid.split("::", 1) for tid in (*run["tests"], *run["other"])):
-            if len(_title(name, EDITION)) > 500 or rules and (_name(cls, 300), _name(name, 500)) != (cls, name) \
-                    or _path(cls, 5) != _path(cls) and _path(cls) in files:
-                return True
-    return False
-
-
 def _rule_test(rule: dict[str, Any], edition: int = EDITION) -> str:
     """The id of a design rule's test: file::test, or the test alone when it is a whole pytest node id."""
     if edition > 2 and rule["test"].startswith(rule["file"] + "::"):
@@ -602,10 +583,10 @@ def _rule_test(rule: dict[str, Any], edition: int = EDITION) -> str:
     return f"{rule['file']}::{rule['test']}"
 
 
-def _changed_in_junit(tests: dict[str, str], marked: list[dict[str, Any]]) -> dict[str, bool]:
+def _changed_in_junit(tests: dict[str, str], marked: list[dict[str, Any]], edition: int = EDITION) -> dict[str, bool]:
     """The passed JUnit tests that are the changed test of a design rule, each with whether the change is all that speaks
     against it. Runners write one test in many ways: the titles are compared from their end, and a file or class keeps a
-    test out only where JUnit names one and it is another."""
+    test out only where JUnit names one and it is another. A path that is not clear keeps none out from edition 6."""
     def plain(text: str) -> str:
         return " " + " ".join(re.sub(r">|::", " ", text).split())
 
@@ -632,6 +613,9 @@ def _changed_in_junit(tests: dict[str, str], marked: list[dict[str, Any]]) -> di
         tests_file = re.search(r"^\S*[._-](test|spec)\.\w+$|^(\S*[/\\])?(__tests__|tests?|specs?|e2e)[/\\]\S*$", cls)
         return not (named and tests_file) or ends_alike(path(cls), file)
 
+    def doubtful(rule: dict[str, Any]) -> bool:
+        return edition > 5 and _unclear(rule["file"])
+
     python: dict[str, list[tuple[dict[str, Any], list[str], list[str]]]] = {}
     others: dict[str, list[tuple[dict[str, Any], str, list[str]]]] = {}  # by the last word, which two alike titles share
     for rule in marked:
@@ -647,11 +631,13 @@ def _changed_in_junit(tests: dict[str, str], marked: list[dict[str, Any]]) -> di
         if outcome != "passed":
             continue
         cls, name = tid.split("::", 1)
-        hits = [r for r, module, scopes in python.get(name.partition("[")[0], ()) if python_place(cls, module, scopes)]
+        hits = [r for r, module, scopes in python.get(name.partition("[")[0], ())
+                if doubtful(r) or python_place(cls, module, scopes)]
         if others:
             title = plain(name)
             hits += [r for r, rule_title, file in others.get(title.rpartition(" ")[2], ())
-                     if (title.endswith(rule_title) or rule_title.endswith(title)) and script_place(cls, file)]
+                     if (title.endswith(rule_title) or rule_title.endswith(title))
+                     and (doubtful(r) or edition > 5 and _unclear(cls) or script_place(cls, file))]
         if hits:
             found[tid] = all(r.get("unreviewed", False) for r in hits)
     return found
@@ -682,7 +668,7 @@ def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]]
 
     files = req.get("test_files") if isinstance(req.get("test_files"), list) else []
     listed = sorted({f for f in files if isinstance(f, str) and f})
-    modules = {m for m in (_module(_path(f, edition), edition) for f in listed) if m}
+    modules = {m for m in (_module(f, edition) for f in listed if edition < 6 or not _unclear(_path(f))) if m}
     # A listed file none of whose tests ran in any recorded run (not found, not Python, or all skipped) is
     # evidence the dossier cannot see; the requirement is then never proven, whatever else passed.
     # A design rule for this requirement: its test's green run is a link, and its file counts as seen.
@@ -706,10 +692,23 @@ def _requirement_row(req: dict[str, Any], runs: list[tuple[str, dict[str, str]]]
                 rule_links.append({"run": path, "test": tid, "outcome": rule["outcome"],
                                    "basis": "rule" if edition < 3 or rid in rule["requirements"] else "test_file"})
                 rule_files.add(rule["file"])
-    unseen = [_text(f, 200) for f in listed if _path(f, edition) not in rule_files
-              if not (m := _module(_path(f, edition), edition)) or not any(
-                  _in_module(tid.split("::", 1)[0], m, edition) and outcome != "skipped"
-                  for _, tests in runs for tid, outcome in tests.items())]
+
+    def seen(file: str) -> bool:
+        if _path(file, edition) in rule_files:
+            return True
+        m = _module(file, edition)
+        return bool(m) and any(_in_module(tid.split("::", 1)[0], m, edition) and outcome != "skipped"
+                               for _, tests in runs for tid, outcome in tests.items())
+
+    # What did not pass in a path that is not clear may be in a listed file of that name, so that file does not count as seen.
+    doubt: set[str] = set()
+    if edition > 5 and listed:
+        doubt = {_last(r["file"]) for _, run in designs if run["run"] == "green" for r in run["rules"]
+                 if r["outcome"] != "passed" and _unclear(r["file"])}
+        doubt |= {_last(cls) for _, tests in runs for tid, outcome in tests.items() if outcome in ("failed", "error")
+                  if _unclear(cls := tid.split("::", 1)[0])}
+    unseen = [_text(f, 200) for f in listed
+              if edition > 5 and (_unclear(_path(f)) or _last(f) in doubt) or not seen(f)]
     ran = {link["test"] for link in rule_links if link["outcome"] == "passed"} if edition > 2 else set()
     unsettled = sorted(set(rule_unseen) - ran)
     if edition < 3:
@@ -1055,22 +1054,59 @@ def _repeated(reqs: Any) -> dict[str, int]:
     return {rid: n for rid, n in Counter(_ids(reqs) if isinstance(reqs, list) else []).items() if n > 1}
 
 
-def assemble(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: list[tuple[str, bytes]],
-             scans: list[tuple[str, bytes]], attachments: list[tuple[str, bytes]], created_at: str,
-             commit: str | None, public_key: bytes | None,
-             checks: list[tuple[str, bytes, str | None, bytes | None]] = (),
-             designs: list[tuple[str, bytes]] = (), edition: int | None = None, fingerprint: str | None = None,
-             laws: list[tuple[str, bytes]] = (), controls_raw: bytes | None = None) -> dict[str, Any]:
+def _design_runs(designs: list[tuple[str, bytes]], commit: str | None, fingerprint: str | None,
+                 edition: int) -> list[tuple[str, dict[str, Any]]]:
+    runs = [(path, parse_design(raw, path, commit, fingerprint, edition)) for path, raw in designs]
+    if edition > 2:
+        _pair_runs(runs)
+    return runs
+
+
+def _open_rules(model: dict[str, Any], evidence: dict[str, Any]) -> list[tuple[str, str]]:
+    """The design rules with no passing run that counts, by the names in the records: the model shows them shortened."""
+    runs = _design_runs(evidence.get("designs", ()), evidence["commit"], evidence.get("fingerprint"), _edition(model))
+    passed = {_rule_test(r) for _, run in runs if run["run"] == "green" for r in run["rules"] if r["outcome"] == "passed"}
+    return [(path, r["id"]) for path, run in runs for r in run["rules"] if _rule_test(r) not in passed]
+
+
+def _outcome(model: dict[str, Any], evidence: dict[str, Any]) -> Any:
+    """What a dossier says apart from the names of tests and files: edition 6 is for a dossier in which this differs."""
+    return ([(r["id"], r["verdict"]) for r in model["requirements"]], model.get("laws"), _open_rules(model, evidence),
+            [[{k: v for k, v in r.items() if k not in ("file", "test")} for r in run["rules"]] for run in model.get("design", [])])
+
+
+def assemble(*, edition: int | None = None, **evidence: Any) -> dict[str, Any]:
     """The dossier model, a pure function of the evidence. The generator and the verifier both call it; only the
     verifier names an edition, the one the dossier was made with."""
+    if edition is not None:
+        return _model(**evidence, edition=edition)
+    earlier, newest = _around_6(evidence)
+    return earlier if _outcome(earlier, evidence) == _outcome(newest, evidence) else newest
+
+
+def _around_6(evidence: dict[str, Any], edition: int | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The model by the edition this evidence would have without edition 6, and by edition 6. Edition 3 did not read
+    legal_refs_proposed, so its dossiers may hold anything there, and it is left out for them."""
+    brd = evidence["brd"]
+    reqs = brd.get("requirements") if isinstance(brd, dict) else brd
+    if isinstance(reqs, list) and (edition == 3 or not _has_proposed(reqs)):
+        reqs = [{k: v for k, v in r.items() if k != "legal_refs_proposed"} if isinstance(r, dict) else r for r in reqs]
+        evidence = {**evidence, "brd": {**brd, "requirements": reqs} if isinstance(brd, dict) else reqs}
+    before = 5 if _repeated(reqs) else 4 if evidence.get("laws") and _has_proposed(reqs) else 3
+    return _model(**evidence, edition=before), _model(**evidence, edition=6)
+
+
+def _model(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: list[tuple[str, bytes]],
+           scans: list[tuple[str, bytes]], attachments: list[tuple[str, bytes]], created_at: str,
+           commit: str | None, public_key: bytes | None, edition: int,
+           checks: list[tuple[str, bytes, str | None, bytes | None]] = (),
+           designs: list[tuple[str, bytes]] = (), fingerprint: str | None = None,
+           laws: list[tuple[str, bytes]] = (), controls_raw: bytes | None = None) -> dict[str, Any]:
     if not isinstance(state, dict):
         raise DossierError(f"{STATE_FILE} is not a JSON object")
     reqs = brd.get("requirements") if isinstance(brd, dict) else brd if isinstance(brd, list) else None
     if not isinstance(reqs, list):
         raise DossierError(f"{BRD_FILE} has no requirements list")
-    if edition is None:
-        edition = 6 if _reads_names_anew([raw for _, raw in designs], reqs, runs, commit) else \
-            5 if _repeated(reqs) else 4 if laws and _has_proposed(reqs) else 3
     if edition > 2 and len(reqs) > MAX_ROWS:
         raise DossierError(f"{BRD_FILE} has more than {MAX_ROWS} requirements")
     notes = []
@@ -1082,9 +1118,7 @@ def assemble(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: li
     others = [(path, dict.fromkeys(p["other"], "other_commit")) for path, p in parsed if p["other"]]
     notes += [f"{path}: {len(tests)} tests ran on another commit than this build's, so their results do not count"
               for path, tests in others]
-    design_runs = [(path, parse_design(raw, path, commit, fingerprint, edition)) for path, raw in designs]
-    if edition > 2:
-        _pair_runs(design_runs)
+    design_runs = _design_runs(designs, commit, fingerprint, edition)
     tracker_ids = tuple(_ids(reqs))
     if edition > 2 and commit:
         notes += [f"{path}: names no commit for {p['unnamed']} of its tests; that they ran on this build's commit is the "
@@ -1100,7 +1134,7 @@ def assemble(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: li
         notes += [f"{BRD_FILE}: a test name cannot tell {' and '.join(ids)} apart, so it names none of them"
                   for ids in alike.values() if len(ids) > 1]
     marked = [r for _, run in design_runs for r in run["rules"] if run["run"] == "green" and r["test_changed_after_red"]] if edition > 2 else []
-    changed_tests = {path: _changed_in_junit(tests, marked) for path, tests in tests_by_run} if marked else {}
+    changed_tests = {path: _changed_in_junit(tests, marked, edition) for path, tests in tests_by_run} if marked else {}
     rows = [_requirement_row(r, tests_by_run, tracker_ids, edition, design_runs, others, changed_tests) for n, r in enumerate(reqs) if n not in skipped]
     if not rows:
         raise DossierError(f"{BRD_FILE} lists no requirements")
@@ -1918,26 +1952,27 @@ def _verify_content(root: Path, manifest: Any, payload: bytes | None, anchor_pub
     fingerprint = model["build"].get("fingerprint")
     if fingerprint is not None and not isinstance(fingerprint, str):
         return report.fail("model_mismatch", "the model's code fingerprint is not text", MODEL_FILE)
-    if edition > 2:
-        anew = _reads_names_anew([contents[p] for p in design_paths], listed, [(p, contents[p]) for p in run_paths], commit)
-        if edition == 6 and not anew:
-            return report.fail("model_mismatch", "edition 6 is only for a dossier with a test or file whose name earlier "
-                               "editions did not compare in full, and this one has none", MODEL_FILE)
-        if edition < 6 and anew:
-            report.warnings.append(Finding("compared_names", "a test or file has a long name or one with another spelling, such "
-                                           "as a leading ./, and this edition did not compare it in full: a change or a failure "
-                                           "of that test may not have counted", MODEL_FILE))
+    evidence = dict(
+        state=_json_or_none(contents[STATE_COPY]), brd=_json_or_none(contents[BRD_COPY]),
+        state_raw=contents[STATE_COPY], brd_raw=contents[BRD_COPY],
+        runs=[(p, contents[p]) for p in run_paths], scans=[(p, contents[p]) for p in scan_paths],
+        attachments=[(p, contents[p]) for p in attach_paths],
+        created_at=manifest["created_at"], commit=commit, public_key=anchor_public_key,
+        checks=[(p, contents[p], op, contents[op] if op else None) for p, op in check_paths],
+        designs=[(p, contents[p]) for p in design_paths], fingerprint=fingerprint, laws=[(p, contents[p]) for p in law_paths],
+        controls_raw=contents.get(CONTROLS_COPY))
     try:
-        expected = assemble(
-            state=_json_or_none(contents[STATE_COPY]), brd=_json_or_none(contents[BRD_COPY]),
-            state_raw=contents[STATE_COPY], brd_raw=contents[BRD_COPY],
-            runs=[(p, contents[p]) for p in run_paths], scans=[(p, contents[p]) for p in scan_paths],
-            attachments=[(p, contents[p]) for p in attach_paths],
-            created_at=manifest["created_at"], commit=commit, public_key=anchor_public_key,
-            checks=[(p, contents[p], op, contents[op] if op else None) for p, op in check_paths],
-            designs=[(p, contents[p]) for p in design_paths], edition=edition,
-            fingerprint=fingerprint, laws=[(p, contents[p]) for p in law_paths],
-            controls_raw=contents.get(CONTROLS_COPY))
+        expected = assemble(**evidence, edition=edition)
+        if edition > 2:
+            earlier, newest = _around_6(evidence, edition)
+            differs = _outcome(earlier, evidence) != _outcome(newest, evidence)
+            if edition == 6 and not differs:
+                return report.fail("model_mismatch", "edition 6 is only for a dossier in which comparing the whole names of tests "
+                                   "and files changes the outcome, and in this one it does not", MODEL_FILE)
+            if edition < 6 and differs:
+                report.warnings.append(Finding("compared_names", "a test or file has a long name or one with another spelling, such "
+                                               "as a leading ./, and this edition did not compare it in full: a change or a "
+                                               "failure of that test may not have counted", MODEL_FILE))
     except DossierError as exc:
         return report.fail("model_mismatch", f"the evidence cannot be read again: {exc}", MODEL_FILE)
     # Compared as bytes, not as parsed values: JSON equality would let true stand for 1 and a duplicate key
@@ -1989,12 +2024,8 @@ def _verify_content(root: Path, manifest: Any, payload: bytes | None, anchor_pub
         for row in expected["requirements"]:
             if row["verdict"] != "proven":
                 report.fail("incomplete", f"verdict {row['verdict']}", row["id"])
-        for run in expected.get("design", []) if edition > 2 else []:
-            for r in run["rules"]:
-                if (run["run"] == "red" or r["outcome"] != "passed") and not any(
-                        o["outcome"] == "passed" and _rule_test(o) == _rule_test(r)
-                        for other in expected["design"] if other["run"] == "green" for o in other["rules"]):
-                    report.fail("incomplete", f"design rule {r['id']} has no passing run that counts", run["path"])
+        for path, rid in _open_rules(expected, evidence) if edition > 2 else ():
+            report.fail("incomplete", f"design rule {rid} has no passing run that counts", path)
         for c in expected.get("checks", []):
             if c["verdict"] != "passed":
                 report.fail("incomplete", f"recorded check {c['check']} refused", c["path"])

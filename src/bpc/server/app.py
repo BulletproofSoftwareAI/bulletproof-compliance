@@ -452,8 +452,7 @@ def _rate_limit(svc: Services, request: Request, project: str, credential: str,
 def _already_stored(svc: Services, rec: dict[str, Any], rtype: str, classification: Any, client_ts: str | None,
                     attrs: dict[str, Any], payload: bytes | None) -> bool:
     """Whether `rec`, which has the caller's key, is the caller's evidence: the same content, sent by the same run on the
-    same commit. An earlier attempt of that run, or one without a client_ts, sent the same evidence; one with another
-    client_ts did not."""
+    same commit, and made when the caller says, if it says so."""
     theirs, ours = rec["attrs"].get("ci"), attrs["ci"]
     if rec["assurance"] != "ci_verified" or type(theirs) is not dict or not all(
             ours.get(k) and theirs.get(k) == ours[k] for k in ("repository", "run_id", "sha")):
@@ -461,7 +460,7 @@ def _already_stored(svc: Services, rec: dict[str, Any], rtype: str, classificati
     if (rec["type"], rec["classification"]) != (rtype, classification) or \
             canonical_bytes({**rec["attrs"], "ci": None}) != canonical_bytes({**attrs, "ci": None}):
         return False
-    if None not in (rec["client_ts"], client_ts) and rec["client_ts"] != client_ts:
+    if client_ts is not None and rec["client_ts"] != client_ts:
         return False
     if (rec["payload_ref"] is None) != (payload is None):
         return False

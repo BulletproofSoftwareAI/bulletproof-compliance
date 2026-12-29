@@ -82,7 +82,7 @@ Sources: [Covington](https://www.insidegovernmentcontracts.com/2026/02/omb-resci
   - SQLite `ledger` with `UNIQUE(project, seq)` and `UNIQUE(project, idempotency_key)`.
   - Writes go through one `BEGIN IMMEDIATE` per append.
   - A repeat with the same key and body returns the original record. The same key with a different body returns 409, and so does a repeat whose stored payload was erased or no longer matches.
-  - For a caller with a GitHub OIDC token, the 409 also holds `already_stored`: `true` only when the stored record is `ci_verified` and has the same type, classification, attributes and payload (read from the store), the same `client_ts` if both have one, from the same repository, run and commit. Nothing else of the stored record is shown, and an ingest token gets no such field.
+  - For a caller with a GitHub OIDC token, the 409 also holds `already_stored`: `true` only when the stored record is `ci_verified` and has the same type, classification, attributes and payload (read from the store), the `client_ts` the request gives, if it gives one, from the same repository, run and commit. Nothing else of the stored record is shown, and an ingest token gets no such field.
   - Keys that start with `gha:` (action/ingest) or `gh:` (the GitHub sync) can be worked out beforehand, so an ingest token that sends one gets 403, and so does an OIDC caller that sends a `gh:` key.
   - `BEFORE UPDATE/DELETE` triggers raise ABORT. They guard against bugs only; the witness is the real defence.
 - **Time:**

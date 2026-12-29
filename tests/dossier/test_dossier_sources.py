@@ -175,10 +175,11 @@ def test_a_rule_s_file_and_test_may_be_written_with_a_leading_dot(world, file, t
     assert {k: r["verdict"] for k, r in rows(out).items()} == {"FR-1": "unreviewed", "FR-2": "unreviewed"}
     model = json.loads((out / D.MODEL_FILE).read_text())
     shown = model["design"][0]["rules"][0]
-    assert (shown["file"], shown["test"]) == ("tests/t.py", "tests/t.py::test_FR_2_a")
-    dotted = file.startswith("././") or test.startswith("./")
-    assert model["edition"] == (6 if dotted else 3) and verify(out, world["signer"]).ok
-    if dotted:
+    if model["edition"] == 6:
+        assert (shown["file"], shown["test"]) == ("tests/t.py", "tests/t.py::test_FR_2_a")
+    same = test.startswith(file.removeprefix("./") + "::")  # what the editions before 6 took off
+    assert model["edition"] == (3 if same else 6) and verify(out, world["signer"]).ok
+    if not same:
         set_model(out, world["signer"], edition=3)
         assert "model_mismatch" in codes(verify(out, world["signer"]))
 
@@ -197,17 +198,111 @@ def test_a_title_that_starts_with_a_dot_is_left_as_it_is(world):
     assert model["edition"] == 3 and model["design"][0]["rules"][0]["test"] == "./utils > parses"
 
 
+def edition(out):
+    return json.loads((out / D.MODEL_FILE).read_text())["edition"]
+
+
 @pytest.mark.parametrize("file,listed", [
-    ("././tests/t.py", "././tests/t.py"), ("tests/t.py", "././tests/t.py"), ("././tests/t.py", "tests/t.py"),
-    ("./tests/./t.py", "tests/t.py"), ("tests/t.py", "tests//t.py"), ("tests/x/../t.py", "tests/t.py"),
-    ("tests\\t.py", "tests/t.py")])
-def test_a_failing_rule_counts_for_its_file_however_the_two_are_written(world, file, listed):
+    ("././tests/t.py", "././tests/t.py"), ("tests/t.py", "././tests/t.py"), ("././tests/t.py", "tests/t.py")])
+def test_a_failing_rule_counts_for_its_file_with_and_without_a_leading_dot(world, file, listed):
     """The rule names no requirement; only the file ties it to FR-1, whose other test there passed."""
     tracker(world, {"id": "FR-1", "test_files": [listed]}, {"id": "FR-9"})
     failed = rule(file=file, requirements=["FR-9"], result="failed", exit_code=1)
     out = make(world, runs=[junit(world, ("tests.t", "test_other", ""))], designs=[design(world["inputs"], A=failed)])
     assert rows(out)["FR-1"]["verdict"] == "failing"
     assert verify(out, world["signer"]).ok
+
+
+ODD = ["tests//{}", "tests/./{}", "tests/x/../{}", "tests\\{}", "../tests/{}"]
+
+
+@pytest.mark.parametrize("odd", ODD)
+@pytest.mark.parametrize("name,cls", [("t.py", "tests.t"), ("a.test.ts", "tests/a.test.ts")])
+@pytest.mark.parametrize("where", ["rule", "tracker", "both"])
+def test_a_path_that_would_have_to_be_resolved_proves_nothing(world, odd, name, cls, where):
+    """No spelling but a leading ./ is read as another: a failed rule there leaves the listed file in doubt."""
+    odd, plain = odd.format(name), f"tests/{name}"
+    tracker(world, {"id": "FR-1", "test_files": [plain if where == "rule" else odd]}, {"id": "FR-9"})
+    failed = rule(file=plain if where == "tracker" else odd, requirements=["FR-9"], result="failed", exit_code=1)
+    out = make(world, runs=[junit(world, (cls, "test_other", ""))], designs=[design(world["inputs"], A=failed)])
+    assert rows(out)["FR-1"]["verdict"] == ("failing" if where == "both" else "no_passing_run")
+    assert verify(out, world["signer"]).ok
+
+
+@pytest.mark.parametrize("odd", ODD)
+@pytest.mark.parametrize("name,dotted", [("t.py", True), ("a.test.ts", False)])
+@pytest.mark.parametrize("junit_too", [False, True])
+def test_a_changed_test_in_such_a_path_proves_nothing(world, odd, name, dotted, junit_too):
+    odd, title = odd.format(name), "test_FR_2_a" if dotted else "FR-2 adds"
+    cls = "tests.t" if dotted else odd if junit_too else f"tests/{name}"
+    tracker(world, {"id": "FR-1"}, {"id": "FR-2"})
+    out = make(world, runs=[junit(world, (cls, title, ""))], designs=[design(world["inputs"], A=rule(file=odd, test=title, **MARKED))])
+    assert rows(out)["FR-2"]["verdict"] == "unreviewed" and verify(out, world["signer"]).ok
+
+
+def test_a_passing_rule_is_not_credited_to_the_file_its_path_would_resolve_to(world):
+    """src/link may be a link, so that src/link/../a.test.ts is another file than src/a.test.ts."""
+    tracker(world, {"id": "FR-1", "test_files": ["src/a.test.ts"]}, {"id": "FR-9"})
+    passed = rule(file="src/link/../a.test.ts", test="adds", requirements=["FR-9"])
+    out = make(world, runs=[], designs=[design(world["inputs"], A=passed)])
+    assert rows(out)["FR-1"]["verdict"] == "no_passing_run" and edition(out) == 3
+
+
+@pytest.mark.parametrize("cls,verdict", [
+    ("./src/a.test.ts", "failing"), ("././src/a.test.ts", "failing"),
+    ("src//a.test.ts", "no_passing_run"), ("src/x/../a.test.ts", "no_passing_run"), ("src\\a.test.ts", "no_passing_run")])
+@pytest.mark.parametrize("passed_as", ["junit", "rule"])
+def test_a_failing_javascript_file_is_never_overlooked(world, cls, verdict, passed_as):
+    tracker(world, {"id": "FR-1", "test_files": ["src/a.test.ts"]}, {"id": "FR-9"})
+    cases, designs = [("src/a.test.ts", "adds", "")], []
+    if passed_as == "rule":
+        cases, designs = [], [design(world["inputs"], A=rule(file="src/a.test.ts", test="adds", requirements=["FR-9"]))]
+    out = make(world, runs=[junit(world, *cases, (cls, "subtracts", "<failure/>"))], designs=designs)
+    assert rows(out)["FR-1"]["verdict"] == verdict
+    assert verify(out, world["signer"]).ok
+
+
+@pytest.mark.parametrize("skipped,passed,verdict", [
+    ("././src/a.test.ts", "src/a.test.ts", "proven"), ("src/a.test.ts", "././src/a.test.ts", "proven"),
+    ("src//a.test.ts", "src/a.test.ts", "no_passing_run")])
+def test_a_test_is_one_test_across_runs_with_and_without_a_leading_dot(world, skipped, passed, verdict):
+    tracker(world, {"id": "FR-1"})
+    runs = []
+    for n, (cls, body) in enumerate([(skipped, "<skipped/>"), (passed, "")]):
+        runs.append(junit(world, (cls, "FR-1 adds", body)).rename(world["inputs"] / f"run{n}.xml"))
+    out = make(world, runs=runs)
+    assert rows(out)["FR-1"]["verdict"] == verdict and verify(out, world["signer"]).ok
+
+
+@pytest.mark.parametrize("listed,cls,verdict", [
+    ("src/a.test.ts", "././src/a.test.ts", "proven"), ("e" * 300 + "/a.test.ts", "e" * 300 + "/a.test.ts", "proven"),
+    ("src//a.test.ts", "src/a.test.ts", "no_passing_run"), ("src//a.test.ts", "src//a.test.ts", "no_passing_run")])
+def test_without_design_rules_a_listed_file_is_compared_by_its_whole_name_too(world, listed, cls, verdict):
+    tracker(world, {"id": "FR-1", "test_files": [listed]})
+    out = make(world, runs=[junit(world, (cls, "adds", ""))])
+    assert rows(out)["FR-1"]["verdict"] == verdict and verify(out, world["signer"]).ok
+
+
+@pytest.mark.parametrize("file", ["src/unrelated.py", "././src/unrelated.py", "src//unrelated.py", "e" * 300 + "/unrelated.py"])
+def test_a_rule_that_changes_no_outcome_needs_no_new_edition(world, file):
+    tracker(world, {"id": "FR-1", "test_files": ["././src/t.py"]}, {"id": "FR-9"})
+    out = make(world, runs=[junit(world, ("src.t", "test_a", ""))], designs=[design(world["inputs"], A=rule(file=file, requirements=["FR-9"]))])
+    assert rows(out)["FR-1"]["verdict"] == "proven" and edition(out) == 3
+    report = verify(out, world["signer"])
+    assert report.ok and "compared_names" not in [w.code for w in report.warnings]
+    set_model(out, world["signer"], edition=6)
+    assert "model_mismatch" in codes(verify(out, world["signer"]))
+
+
+@pytest.mark.parametrize("length", [20, 250, 290, 400])
+def test_require_complete_pairs_red_and_green_by_the_whole_name(world, length):
+    name = "test_" + "x" * length
+    tracker(world, {"id": "FR-1"})
+    red = design(world["inputs"], "red", A=rule(**{**BEFORE, "test": f"tests/test_links.py::{name}", "requirements": []}))
+    green = design(world["inputs"], A=rule(test=name, requirements=[]))
+    out = make(world, runs=[junit(world, ("tests.t", "test_FR_1_a", ""))], designs=[red, green])
+    report = D.verify_dossier(out, anchor_public_key=world["signer"].public_key, require_complete=True)
+    assert report.ok, report.errors
 
 
 @pytest.mark.parametrize("file,test,cls,name", [
@@ -226,18 +321,6 @@ def test_a_changed_test_is_found_by_its_full_name(world, file, test, cls, name):
     shown = model["design"][0]["rules"][0]
     assert len(shown["file"]) < 220 and len(shown["test"]) < 320
     assert all(len(t["test"]) < 820 for r in model["requirements"] for t in r["tests"])
-    assert model["edition"] == 6 and verify(out, world["signer"]).ok
-
-
-@pytest.mark.parametrize("cls", ["././src/a.test.ts", "src//a.test.ts", "src\\a.test.ts"])
-@pytest.mark.parametrize("passed_as", ["junit", "rule"])
-def test_a_failing_javascript_file_counts_however_junit_writes_its_path(world, cls, passed_as):
-    tracker(world, {"id": "FR-1", "test_files": ["src/a.test.ts"]}, {"id": "FR-9"})
-    cases, designs = [("src/a.test.ts", "adds", "")], []
-    if passed_as == "rule":
-        cases, designs = [], [design(world["inputs"], A=rule(file="src/a.test.ts", test="adds", requirements=["FR-9"]))]
-    out = make(world, runs=[junit(world, *cases, (cls, "subtracts", "<failure/>"))], designs=designs)
-    assert rows(out)["FR-1"]["verdict"] == "failing"
     assert verify(out, world["signer"]).ok
 
 
@@ -775,7 +858,7 @@ def test_many_requirements_do_not_multiply_the_work_of_finding_changed_tests(wor
     monkeypatch.setattr(D, "_changed_in_junit", lambda *a: calls.append(1) or real(*a))
     tracker(world, *({"id": f"FR-{n}"} for n in range(1, 30)))
     make(world, runs=[junit(world, ("tests.t", "test_x", ""))], designs=[design(world["inputs"], **{"A": rule(file="tests/t.py", test="test_x", **MARKED)})])
-    assert len(calls) == 1
+    assert len(calls) == 2  # once for each of the two editions compared
 
 
 def test_a_mark_never_makes_any_requirement_stronger(world, rounds=250):

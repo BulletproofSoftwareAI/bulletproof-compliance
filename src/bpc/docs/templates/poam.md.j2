@@ -46,7 +46,7 @@
 {% endfor %}
 {% endif %}
 {% if it.last_evidence %}
-- **Newest evidence:** received {{ it.last_evidence }}
+- **Date of the newest evidence:** {{ it.last_evidence }} (the time its sender gave, if that is before its arrival; otherwise its arrival)
 {% endif %}
 - **Affects:** {{ affects(it.affects) }}
 {% for f in it.affects %}{% for e in f.get("entries", []) %}
