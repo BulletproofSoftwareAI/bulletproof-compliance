@@ -34,6 +34,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..controls.engine import ControlSet, default_controls, evaluate, load_controls, requirement_status
 from ..controls.frameworks import FRAMEWORKS
+from ..core.canonical import canonical_bytes
 from ..core.ledger import IdempotencyConflict, Ledger, LedgerError
 from ..core.signing import FileSigner, Signer, data_directory_problem, directory_problem, public_jwk
 from ..core.merkle import consistency_proof
@@ -57,6 +58,9 @@ from .tsa import verify as verify_timestamp
 
 log = logging.getLogger("bpcd")
 
+# Keys that can be worked out beforehand: `gha:` is action/ingest's, `gh:` the GitHub sync's. Whoever used one first with
+# another credential would keep the real record out.
+RESERVED_KEYS = {"ingest": ("gha:", "gh:"), "github_oidc": ("gh:",)}
 INGEST_FIELDS = frozenset({"type", "idempotency_key", "actor", "classification", "client_ts", "attrs",
                            "payload_b64"})
 SERVER_SET_FIELDS = frozenset({"assurance", "actor_kind"})
@@ -68,11 +72,13 @@ __all__ = ["SingleProcessError", "create_app", "directory_problems", "open_servi
 
 
 class ApiError(Exception):
-    def __init__(self, status: int, message: str, headers: dict[str, str] | None = None) -> None:
+    def __init__(self, status: int, message: str, headers: dict[str, str] | None = None,
+                 more: dict[str, Any] | None = None) -> None:
         super().__init__(message)
         self.status = status
         self.message = message
         self.headers = headers
+        self.more = more or {}
 
 
 @dataclass
@@ -443,6 +449,25 @@ def _rate_limit(svc: Services, request: Request, project: str, credential: str,
                        headers={"Retry-After": retry_after_header(wait)})
 
 
+def _already_stored(svc: Services, rec: dict[str, Any], rtype: str, classification: Any, attrs: dict[str, Any],
+                    payload: bytes | None) -> bool:
+    """Whether `rec`, which has the caller's key, is the caller's evidence: the same content, sent by the same run on the
+    same commit. An earlier attempt of that run, or one without a client_ts, sent the same evidence."""
+    theirs, ours = rec["attrs"].get("ci"), attrs["ci"]
+    if rec["assurance"] != "ci_verified" or type(theirs) is not dict or not all(
+            ours.get(k) and theirs.get(k) == ours[k] for k in ("repository", "run_id", "sha")):
+        return False
+    if (rec["type"], rec["classification"]) != (rtype, classification) or \
+            canonical_bytes({**rec["attrs"], "ci": None}) != canonical_bytes({**attrs, "ci": None}):
+        return False
+    if (rec["payload_ref"] is None) != (payload is None):
+        return False
+    try:
+        return svc.ledger.read_payload(rec["project"], rec["seq"]) == payload
+    except LedgerError:  # the stored file was changed, so it is not the caller's
+        return False
+
+
 def ingest(svc: Services, project: str, credential: str, claims: dict[str, Any] | None,
            body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     forced = SERVER_SET_FIELDS & set(body)
@@ -461,6 +486,10 @@ def ingest(svc: Services, project: str, credential: str, claims: dict[str, Any] 
     attrs = {} if body.get("attrs") is None else body["attrs"]
     if type(attrs) is not dict:
         raise ApiError(422, "attrs must be an object")
+    key = body.get("idempotency_key")
+    if type(key) is str and key.startswith(RESERVED_KEYS.get(credential, ())):
+        raise ApiError(403, f"an idempotency_key that starts with {key.partition(':')[0]}: is kept for the records of "
+                            + ("the GitHub sync" if key.startswith("gh:") else "GitHub Actions runs"))
     actor = body.get("actor")
     if credential == "github_oidc":
         if "ci" in attrs or actor is not None:
@@ -486,7 +515,9 @@ def ingest(svc: Services, project: str, credential: str, claims: dict[str, Any] 
             payload=payload, client_ts=body.get("client_ts"), attrs=attrs,
         )
     except IdempotencyConflict as exc:
-        raise ApiError(409, str(exc)) from exc
+        more = {"already_stored": _already_stored(svc, exc.existing, rtype, body.get("classification", "internal"),
+                                                  attrs, payload)} if credential == "github_oidc" else None
+        raise ApiError(409, str(exc), more=more) from exc
     except ValueError as exc:  # LedgerError and timestamp/shape errors from the core
         raise ApiError(422, str(exc)) from exc
     out: dict[str, Any] = {"record": res.record, "receipt": res.receipt, "replayed": res.replayed}
@@ -854,7 +885,7 @@ def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_clie
 
     @app.exception_handler(ApiError)
     async def api_error(_request: Request, exc: ApiError) -> JSONResponse:
-        return JSONResponse({"error": exc.message}, status_code=exc.status, headers=exc.headers)
+        return JSONResponse({"error": exc.message, **exc.more}, status_code=exc.status, headers=exc.headers)
 
     def svc_of(request: Request) -> Services:
         return request.app.state.svc

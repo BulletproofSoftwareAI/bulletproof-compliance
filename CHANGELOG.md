@@ -3,6 +3,31 @@
 All notable changes to bulletproof-compliance. Versions follow [PEP 440](https://peps.python.org/pep-0440/)
 (`pyproject.toml` is the version source).
 
+## Unreleased
+
+### Fixed
+
+- **Evidence that arrives late no longer counts as new.** A control's freshness window started when a record arrived, so
+  an old scan sent after an outage counted as a fresh one. It now starts at the time the sender gave, if that is before the
+  arrival; a later, missing or unreadable time changes nothing. A control can turn stale by this, and a document made
+  again from an earlier checkpoint can show that too.
+- **`action/resend` counts a kept record as delivered only when the server says that it has this evidence.** Any 409
+  counted before, also when another record had the key. The server now adds `already_stored` to the 409 it gives a
+  GitHub Actions run. When that is `false` or missing, the step fails, also with `on-unreachable: warn`, and names the
+  key. A server up to 0.4.1 does not send it, so update the server before the Action.
+- **`bpc laws --check` reads a tracker whose requirements are keyed by id**, as `bpc report` does. It said that the file
+  had no list of requirements.
+- **A changed test of a design rule proves nothing through JUnit, also when the rule writes it with a leading `./`.**
+  `./tests/test_a.py::test_x` was not recognised as `tests/test_a.py::test_x`. A dossier with such a rule has edition 6:
+  bpc 0.4.1 says that it was made by a newer bpc and does not check it. Every other dossier is made as before, and
+  dossiers made by earlier releases still verify, with a warning if they have such a rule.
+
+### Changed
+
+- **The server keeps the idempotency keys `gha:…` for GitHub Actions runs and `gh:…` for the GitHub sync.** An ingest token
+  that sends either gets 403, and so does a run that sends a `gh:` key. Such a key can be worked out beforehand, and a
+  record that had it first kept the real one out.
+
 ## 0.4.1 — 2026-12-26 Kept evidence and dossier checks
 
 ### Fixed

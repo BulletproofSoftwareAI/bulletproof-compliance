@@ -84,15 +84,16 @@ def test_a_listed_javascript_file_is_matched_by_its_path(world):
 
 GOLDEN = Path(__file__).parent / "golden"  # each made by the bpc it is named after, with a key thrown away since
 MADE_BY = {"0.2.0": 1, "4f3f2e2": 1, "50491d7": 2, "edition-3": 3, "edition-3-more": 3, "law-proposed-edition-4": 4,
-           "edition-3-repeated": 3, "repeated-edition-5": 5}
+           "edition-3-repeated": 3, "repeated-edition-5": 5, "edition-3-dotted": 3, "dotted-edition-6": 6}
 REPEATED = {"edition-3-repeated", "repeated-edition-5"}  # one tracker, by the bpc of 0.4.0 and by the first with edition 5
+DOTTED = {"edition-3-dotted", "dotted-edition-6"}  # one build, by the bpc of 0.4.1 and by the first with edition 6
 
 
 def golden(name, tmp):
     """(a copy of the stored dossier, the public key it was signed with)."""
     out = tmp / name
     shutil.copytree(GOLDEN / name, out)
-    key = ("public-key-edition-5.txt" if name in REPEATED else
+    key = ("public-key-edition-5.txt" if name in REPEATED else "public-key-edition-6.txt" if name in DOTTED else
            "public-key-edition-4.txt" if name.endswith("edition-4") else "public-key.txt")
     return out, b64url_decode((GOLDEN / key).read_text().strip())
 
@@ -104,7 +105,8 @@ def test_a_dossier_of_every_edition_verifies(tmp_path, name):
     assert report.ok, [str(e) for e in report.errors]
     assert D._edition(json.loads((out / D.MODEL_FILE).read_text())) == MADE_BY[name]
     assert {f.code for f in report.warnings} == ({"older_edition"} if MADE_BY[name] < 3 else
-                                                  {"repeated_ids"} if name == "edition-3-repeated" else set())
+                                                  {"repeated_ids"} if name == "edition-3-repeated" else
+                                                  {"dotted_tests"} if name == "edition-3-dotted" else set())
     edited = (out / D.DOC_FILE).read_text()
     if name == "edition-3-more":  # it holds the sentences that only some dossiers have, so that a changed one is noticed
         for words in ("The tracker lists `", "a design rule's test with no passing run", "Recorded checks and design rules count here",
@@ -130,8 +132,8 @@ def test_every_edition_has_a_stored_dossier():
 
 def test_one_more_sentence_in_a_later_edition_leaves_earlier_dossiers_verifiable(tmp_path, monkeypatch):
     today = D.render_markdown
-    monkeypatch.setattr(D, "EDITION", 6)
-    monkeypatch.setattr(D, "render_markdown", lambda m: today(m) + ("One more sentence.\n" if D._edition(m) > 5 else ""))
+    monkeypatch.setattr(D, "EDITION", 7)
+    monkeypatch.setattr(D, "render_markdown", lambda m: today(m) + ("One more sentence.\n" if D._edition(m) > 6 else ""))
     for name in MADE_BY:
         out, key = golden(name, tmp_path)
         assert D.verify_dossier(out, anchor_public_key=key).ok, name
@@ -154,6 +156,53 @@ def test_requirements_that_share_an_id_get_no_proof(tmp_path):
     assert verdicts == {
         "edition-3-repeated": [("SC-1", "proven", 1), ("FR-1", "proven", 1), ("SC-1", "proven", 1)],
         "repeated-edition-5": [("SC-1", "no_passing_run", 1), ("FR-1", "proven", 1), ("SC-1", "no_passing_run", 1)]}
+
+
+def test_a_changed_test_written_with_a_leading_dot_proves_nothing_more():
+    """The same build made both: a changed design rule's test, given as ./tests/test_a.py::…, that JUnit saw pass."""
+    verdicts = {name: {r["id"]: r["verdict"] for r in json.loads((GOLDEN / name / D.MODEL_FILE).read_text())["requirements"]}
+                for name in DOTTED}
+    assert verdicts == {"edition-3-dotted": {"SC-1": "unreviewed", "FR-1": "proven"},
+                        "dotted-edition-6": {"SC-1": "unreviewed", "FR-1": "unreviewed"}}
+
+
+@pytest.mark.parametrize("file", ["tests/t.py", "./tests/t.py", "././tests/t.py"])
+@pytest.mark.parametrize("test", ["tests/t.py::test_FR_2_a", "./tests/t.py::test_FR_2_a", "././tests/t.py::test_FR_2_a"])
+def test_a_rule_s_file_and_test_may_be_written_with_a_leading_dot(world, file, test):
+    tracker(world, {"id": "FR-1"}, {"id": "FR-2"})
+    changed = rule(file=file, test=test, **MARKED)
+    out = make(world, runs=[junit(world, ("tests.t", "test_FR_2_a", ""))], designs=[design(world["inputs"], **{"A": changed})])
+    assert {k: r["verdict"] for k, r in rows(out).items()} == {"FR-1": "unreviewed", "FR-2": "unreviewed"}
+    model = json.loads((out / D.MODEL_FILE).read_text())
+    shown = model["design"][0]["rules"][0]
+    assert (shown["file"], shown["test"]) == ("tests/t.py", "tests/t.py::test_FR_2_a")
+    dotted = file.startswith("././") or test.startswith("./")
+    assert model["edition"] == (6 if dotted else 3) and verify(out, world["signer"]).ok
+    if dotted:
+        set_model(out, world["signer"], edition=3)
+        assert "model_mismatch" in codes(verify(out, world["signer"]))
+
+
+def test_red_and_green_are_one_test_with_and_without_a_leading_dot(world):
+    tracker(world, {"id": "FR-1"})
+    red = design(world["inputs"], "red", **{"A": rule(**{**BEFORE, "test": f"./{WHOLE_ID}", "test_sha256": "e" * 64})})
+    out = make(world, runs=[], designs=[red, design(world["inputs"], **{"A": rule(test=WHOLE_ID)})])
+    assert rows(out)["FR-1"]["verdict"] == "unreviewed" and verify(out, world["signer"]).ok
+
+
+def test_a_title_that_starts_with_a_dot_is_left_as_it_is(world):
+    tracker(world, {"id": "FR-1"})
+    out = make(world, runs=[], designs=[design(world["inputs"], **{"A": rule(file="./tests/a.test.ts", test="./utils > parses")})])
+    model = json.loads((out / D.MODEL_FILE).read_text())
+    assert model["edition"] == 3 and model["design"][0]["rules"][0]["test"] == "./utils > parses"
+
+
+@pytest.mark.parametrize("rules", [[], {"A": 7}, {"A": {"file": 7, "test": "./a"}}, {"A": {"test": "./a::b"}}])
+def test_rules_that_cannot_be_read_are_refused_with_a_message(world, rules):
+    path = design(world["inputs"])
+    path.write_text(json.dumps({**json.loads(path.read_text()), "rules": rules}))
+    with pytest.raises(D.DossierError, match="not a"):
+        make(world, designs=[path])
 
 
 @pytest.mark.parametrize("name", sorted(REPEATED))
@@ -195,7 +244,7 @@ def set_model(out, signer, **fields):
         resign(out, signer)
 
 
-@pytest.mark.parametrize("edition,code", [(6, "newer_edition"), (5, "model_mismatch"), (4, "model_mismatch"), (0, "model_mismatch"), (True, "model_mismatch"),
+@pytest.mark.parametrize("edition,code", [(7, "newer_edition"), (6, "model_mismatch"), (5, "model_mismatch"), (4, "model_mismatch"), (0, "model_mismatch"), (True, "model_mismatch"),
                                           ("3", "model_mismatch"), (2, "model_mismatch"), (1, "model_mismatch")])
 def test_an_edition_that_did_not_make_this_dossier_is_refused(world, edition, code):
     out = make(world)

@@ -136,7 +136,11 @@ class LedgerError(ValueError):
 
 
 class IdempotencyConflict(LedgerError):
-    """The idempotency key was already used for a different request."""
+    """The idempotency key was already used for a different request: `existing` is the record that has it."""
+
+    def __init__(self, message: str, existing: dict[str, Any]) -> None:
+        super().__init__(message)
+        self.existing = existing
 
 
 @dataclass(frozen=True)
@@ -324,7 +328,7 @@ class Ledger:
             if not self._same_request(existing, f["type"], f["actor"], f["actor_kind"], f["assurance"],
                                       f["classification"], f["client_ts"], f["attrs"], f["payload"]):
                 raise IdempotencyConflict(
-                    f"idempotency key {f['idempotency_key']!r} was already used for a different request"
+                    f"idempotency key {f['idempotency_key']!r} was already used for a different request", existing
                 )
             return AppendResult(existing, self._receipt(existing), replayed=True), None
         head = con.execute(

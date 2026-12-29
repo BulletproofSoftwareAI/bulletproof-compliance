@@ -128,7 +128,9 @@ _STATUS = {**dict.fromkeys(("notrun", "notexecuted", "disabled", "suppressed", "
 # it again with ITS edition, so a later bpc still checks every word of an earlier dossier. Any change to a rule or to a
 # sentence below needs a new edition, with the old behaviour kept for the old one; tests/dossier/golden/ holds a
 # dossier of each and fails otherwise. 1: released up to 0.2.0, no field. 2: never released, field `matcher`.
-EDITION = 5  # 5 only when requirements share an id, 4 only when references an agent proposed are shown, else 3 (assemble)
+# 6 only when a design rule's test needs _place's newer reading, 5 only when requirements share an id, 4 only when
+# references an agent proposed are shown, else 3 (assemble).
+EDITION = 6
 LAWS_DIR = "evidence/laws"
 CONTROLS_COPY = "evidence/build/build_controls.json"  # with a law: what its build controls check
 RUN_RECORD_FORMAT = "bulletproof.recorded-run.v1"
@@ -535,6 +537,23 @@ def _in_module(cls: str, module: str, edition: int = EDITION) -> bool:
     return cls == module or cls.startswith(module + ".")
 
 
+def _place(rule: dict[str, Any], edition: int = EDITION) -> tuple[str, str]:
+    """The file and the test a design rule names, as compared with other records. From edition 6 a test given with its file
+    loses a leading ./ like the file does; a title that only looks like it (`./utils > parses`) stays as it is."""
+    file, test = rule["file"].removeprefix("./"), rule["test"]
+    if edition > 5:
+        file, bare = (re.sub(r"^(\./)+", "", text) for text in (file, test))
+        test = bare if bare.startswith(file + "::") else test
+    return file, test
+
+
+def _dotted(designs: list[bytes]) -> bool:
+    """Whether edition 6 reads a rule of these recorded runs in another way than the editions before it."""
+    runs = [rec.get("rules") for rec in map(_json_or_none, designs) if isinstance(rec, dict)]
+    return any(_place(r, 5) != _place(r) for rules in runs if isinstance(rules, dict) for r in rules.values()
+               if isinstance(r, dict) and isinstance(r.get("file"), str) and isinstance(r.get("test"), str))
+
+
 def _rule_test(rule: dict[str, Any], edition: int = EDITION) -> str:
     """The id of a design rule's test: file::test, or the test alone when it is a whole pytest node id."""
     if edition > 2 and rule["test"].startswith(rule["file"] + "::"):
@@ -723,10 +742,11 @@ def parse_design(raw: bytes, path: str, commit: str | None = None, fingerprint: 
         void = rec["code_changed_during_run"] or other or ended_badly or command_changed
         test_changed = edition > 2 and r.get("test_changed_after_red") is True
         met = r.get("already_met")
+        file, test = _place(r, edition)
         rules.append({
             "id": _text(rid, 80), "kind": _text(r["kind"], 40), "rule": _text(r["rule"], 300),
             "requirements": [_text(q, 80) for q in r["requirements"]],
-            "file": _name(r["file"].removeprefix("./"), 200, edition), "test": _name(r["test"], 300, edition), "result": r["result"],
+            "file": _name(file, 200, edition), "test": _name(test, 300, edition), "result": r["result"],
             "outcome": None if (void or test_changed) and r["result"] == "passed" else _RULE_OUTCOME[r["result"]],
             "already_met": met is True if edition < 3 else _text(met, 200) if isinstance(met, str) else None,
             "test_changed_after_red": r.get("test_changed_after_red") is True,
@@ -1008,7 +1028,7 @@ def assemble(*, state: Any, brd: Any, state_raw: bytes, brd_raw: bytes, runs: li
     if not isinstance(reqs, list):
         raise DossierError(f"{BRD_FILE} has no requirements list")
     if edition is None:
-        edition = 5 if _repeated(reqs) else 4 if laws and _has_proposed(reqs) else 3
+        edition = 6 if _dotted([raw for _, raw in designs]) else 5 if _repeated(reqs) else 4 if laws and _has_proposed(reqs) else 3
     if edition > 2 and len(reqs) > MAX_ROWS:
         raise DossierError(f"{BRD_FILE} has more than {MAX_ROWS} requirements")
     notes = []
@@ -1836,6 +1856,13 @@ def _verify_content(root: Path, manifest: Any, payload: bytes | None, anchor_pub
         brd = _json_or_none(contents[BRD_COPY])
         listed = brd.get("requirements") if isinstance(brd, dict) else brd
         shows, repeated = bool(law_paths) and _has_proposed(listed), _repeated(listed)
+        dotted = _dotted([contents[p] for p in design_paths])
+        if edition == 6 and not dotted:
+            return report.fail("model_mismatch", "edition 6 is only for a dossier with a design rule whose file or test "
+                               "starts with ./, and this one has none that needs it", MODEL_FILE)
+        if edition < 6 and dotted:
+            report.warnings.append(Finding("dotted_tests", "a design rule names its test with a leading ./, so a change of "
+                                           "that test may not have counted against what JUnit says of it", MODEL_FILE))
         if edition == 5 and not repeated:
             return report.fail("model_mismatch", "edition 5 is only for a dossier whose requirements share an id, and "
                                "in this one none do", MODEL_FILE)

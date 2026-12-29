@@ -372,11 +372,15 @@ def _check_gate(ev: Evidence, gate: str) -> tuple[str, str, list[str], str | Non
     return "no_evidence", f"{field_} is {shown}", [], f"{STATE_FILE}: {field_} = 'pass' (now {shown})"
 
 
-def tracked(ev: Evidence) -> list[dict[str, Any]]:
-    """The tracker's requirements, in either of the two shapes the conductor writes."""
-    reqs = ev.brd.get("requirements") if ev.brd else None
+def listed(reqs: Any) -> Any:
+    """A tracker's requirements as a list, from either of the two shapes the conductor writes; anything else unchanged."""
     if isinstance(reqs, dict):
-        reqs = [{"id": k, **v} if isinstance(v, dict) else {"id": k, "status": v} for k, v in reqs.items()]
+        return [{"id": k, **v} if isinstance(v, dict) else {"id": k, "status": v} for k, v in reqs.items()]
+    return reqs
+
+
+def tracked(ev: Evidence) -> list[dict[str, Any]]:
+    reqs = listed(ev.brd.get("requirements")) if ev.brd else None
     return [r for r in reqs if isinstance(r, dict)] if isinstance(reqs, list) else []
 
 

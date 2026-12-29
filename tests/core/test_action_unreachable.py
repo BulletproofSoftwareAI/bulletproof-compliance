@@ -297,9 +297,23 @@ def test_kept_records_are_sent_as_they_were(servers, tmp_path):  # noqa: F811
 def test_a_record_the_server_already_has_is_not_missing(servers, tmp_path):  # noqa: F811
     """The first try can have arrived although its answer did not. A later attempt then gets 409."""
     _, h = keep(tmp_path, servers)
-    bpcd, _ = recording(servers, 409)
+    bpcd = servers(lambda m, p: (409, {}, {"error": "used", "already_stored": True}))
     result, _ = resend(tmp_path, bpcd.url, servers, [h])
     assert result.returncode == 0 and "already" in result.stdout, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("mode", ["fail", "warn"])
+@pytest.mark.parametrize("more,says", [
+    ({"already_stored": False}, "another record"), ({}, "does not say"), ({"already_stored": None}, "does not say"),
+    ({"already_stored": "true"}, "does not say"), ({"already_stored": 1}, "does not say")])
+def test_a_key_used_before_is_no_proof_of_delivery(more, says, mode, servers, tmp_path):  # noqa: F811
+    """Without the server's word that it holds this evidence, as from a server up to 0.4.1, it is not counted."""
+    kept, h = keep(tmp_path, servers)
+    bpcd = servers(lambda m, p: (409, {}, {"error": "used", **more}))
+    result, _ = resend(tmp_path, bpcd.url, servers, [h], BPC_ON_UNREACHABLE=mode)
+    assert result.returncode == 1 and "0 of 1" in result.stdout, result.stdout + result.stderr
+    error, = annotations(result, "error")
+    assert says in error and h[:16] in error and json.loads(kept.read_text())["record"]["idempotency_key"] in error
 
 
 def test_two_results_under_one_name_are_two_records(servers, tmp_path):  # noqa: F811
@@ -368,7 +382,7 @@ def test_an_outage_midway_counts_only_what_is_missing(servers, tmp_path):  # noq
     for n in ("a", "b", "c"):
         keep(tmp_path, servers, name=n)
     answers = iter([503, 503, 503, 409, 201])
-    bpcd = servers(lambda m, p: ((s := next(answers)), {}, ACCEPTED if s == 201 else {"error": "x"}))
+    bpcd = servers(lambda m, p: ((s := next(answers)), {}, ACCEPTED if s == 201 else {"error": "x", "already_stored": True}))
     result, _ = resend(tmp_path, bpcd.url, servers, ["all"], BPC_ON_UNREACHABLE="warn")
     assert result.returncode == 0 and "2 of 3" in result.stdout, result.stdout
     assert "1 evidence record is missing" in annotations(result, "warning")[0]

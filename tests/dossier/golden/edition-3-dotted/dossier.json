@@ -1,0 +1,130 @@
+{
+  "attachments": [],
+  "build": {
+    "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    "id": "a7bce914225a4d92",
+    "initiated_at": "2026-12-20T09:00:00Z",
+    "project": "sample",
+    "tier": "STANDARD"
+  },
+  "created_at": "2026-12-28T10:00:00.000000Z",
+  "design": [
+    {
+      "code_changed_during_run": false,
+      "path": "evidence/design/01-green.json",
+      "revised": [],
+      "rules": [
+        {
+          "already_met": null,
+          "command_changed_after_red": false,
+          "commit": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "ended_badly": false,
+          "exit_code": 0,
+          "file": "tests/test_a.py",
+          "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": "P-1",
+          "kind": "security",
+          "other_code": false,
+          "outcome": null,
+          "output_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "requirements": [
+            "SC-1"
+          ],
+          "result": "passed",
+          "rule": "a wrong password is refused",
+          "started_at": "2026-12-20T10:00:00Z",
+          "test": "./tests/test_a.py::test_FR_1_login",
+          "test_changed_after_red": true,
+          "test_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "unreviewed": true
+        }
+      ],
+      "run": "green",
+      "sha256": "71e814cfd54ac8bff9a4dd2699831910a046bd0de001829c8441caf3e3728f3f"
+    }
+  ],
+  "edition": 3,
+  "evidence": {
+    "brd_tracker": {
+      "path": "evidence/build/BRD-tracker.json",
+      "sha256": "5f06faedd43c3d1771c1ff1f53e235aabcfccf69cc3117278957e3060c283ace"
+    },
+    "conductor_state": {
+      "path": "evidence/build/conductor-state.json",
+      "sha256": "660830ea74df86abb37c56ac3efd32333fd59b35ce1bca9fc6774447ce0fbcca"
+    }
+  },
+  "format": "bpc.proof-dossier.v1",
+  "notes": [
+    "evidence/runs/01-junit.xml: names no commit for 1 of its tests; that they ran on this build's commit is the word of whoever made this dossier",
+    "The recorded checks and design rules are held to the commit they name; changes that were not committed then do not show"
+  ],
+  "requirements": [
+    {
+      "description": "Refuse a wrong password",
+      "id": "SC-1",
+      "priority": null,
+      "tests": [
+        {
+          "basis": "rule",
+          "outcome": "passed_but_test_changed",
+          "run": "evidence/design/01-green.json",
+          "test": "tests/test_a.py::./tests/test_a.py::test_FR_1_login"
+        }
+      ],
+      "tracker_status": "complete",
+      "unseen_test_files": [],
+      "unsettled_rule_tests": [
+        "tests/test_a.py::./tests/test_a.py::test_FR_1_login"
+      ],
+      "verdict": "unreviewed"
+    },
+    {
+      "description": "Show the order",
+      "id": "FR-1",
+      "priority": null,
+      "tests": [
+        {
+          "basis": "named",
+          "outcome": "passed",
+          "run": "evidence/runs/01-junit.xml",
+          "test": "tests.test_a::test_FR_1_login"
+        }
+      ],
+      "tracker_status": "complete",
+      "unseen_test_files": [],
+      "unsettled_rule_tests": [],
+      "verdict": "proven"
+    }
+  ],
+  "runs": [
+    {
+      "counts": {
+        "error": 0,
+        "failed": 0,
+        "other_commit": 0,
+        "passed": 1,
+        "skipped": 0
+      },
+      "path": "evidence/runs/01-junit.xml",
+      "sha256": "d7fc6865b590650d3eb7687350dba46b226c09b1e49976a5d6559b93367ac236",
+      "timestamp": null
+    }
+  ],
+  "scans": [],
+  "signer": {
+    "kid": "H4WWcbduVqcODjsAZiCExvWziqTfs2oU6bq6XG-BjPs",
+    "public_key": "6c4co7BvVMqEGCjCGf_0dFHA3y79f16ErN-qZeQnFk0"
+  },
+  "signoff": {
+    "gates": [],
+    "release_candidate": null
+  },
+  "summary": {
+    "failing": 0,
+    "no_passing_run": 0,
+    "proven": 1,
+    "requirements": 2,
+    "unreviewed": 1
+  }
+}

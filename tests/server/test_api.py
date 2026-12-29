@@ -103,11 +103,69 @@ def test_ci_evidence_sent_twice_is_stored_once(server):
     first, again = post(body, "1"), post(body, "1")
     assert (first.status_code, again.status_code) == (201, 200), again.text
     assert again.json()["replayed"] is True and again.json()["record"] == first.json()["record"]
-    assert post(body, "2").status_code == 409 and post(kept, "1").status_code == 409
+    for conflict in (post(body, "2"), post(kept, "1"), post(kept, "2")):
+        assert conflict.status_code == 409 and conflict.json()["already_stored"] is True, conflict.text
     # Not arrived before: the kept record is stored with the time it was made and the same run and commit.
     late = post({**kept, "idempotency_key": "gha:71:1:image:grype:scan"}, "2")
     assert late.status_code == 201 and late.json()["record"]["client_ts"] == kept["client_ts"], late.text
     assert late.json()["record"]["attrs"]["ci"]["sha"] == first.json()["record"]["attrs"]["ci"]["sha"]
+
+
+KEPT = {"type": "test_run", "idempotency_key": "gha:71:1:tests:pytest:test_run:0f",
+        "attrs": {"name": "pytest", "status": "passed"}, "payload_b64": "PHRlc3RzdWl0ZS8+"}
+
+
+@pytest.mark.parametrize("first,claims", [
+    ({"attrs": {"name": "pytest", "status": "failed"}}, {}), ({"type": "scan"}, {}),
+    ({"attrs": {**KEPT["attrs"], "count": 1}}, {}), ({"payload_b64": "PGEvPg=="}, {}),
+    ({"payload_b64": None}, {}), ({"classification": "public"}, {}), ({}, {"run_id": "70"}), ({}, {"sha": "b2" * 20})])
+def test_a_conflict_with_another_record_does_not_say_the_evidence_is_stored(server, first, claims):
+    def post(record, **more):
+        return server.post_record(record, token=server.issuer.token(**{"aud": PUBLIC_URL, "repository": REPO, "run_id": "71", **more}))
+    stored = post({**KEPT, **first}, **claims)
+    assert stored.status_code == 201, stored.text
+    r = post(KEPT, run_attempt="2")
+    assert r.status_code == 409 and r.json()["already_stored"] is False, r.text
+    assert set(r.json()) == {"error", "already_stored"}  # nothing of the record that has the key
+    assert stored.json()["record"]["hash"] not in r.text and "failed" not in r.text
+
+
+def test_a_conflict_with_a_declared_record_does_not_say_the_evidence_is_stored(server):
+    """A record an ingest token wrote under such a key before the server refused that."""
+    server.svc.ledger.append("api", type="test_run", actor_kind="agent", assurance="declared",
+                             idempotency_key=KEPT["idempotency_key"], attrs=KEPT["attrs"])
+    r = server.post_record(KEPT, token=server.issuer.token(aud=PUBLIC_URL, repository=REPO, run_id="71"))
+    assert r.status_code == 409 and r.json()["already_stored"] is False, r.text
+
+
+def test_an_erased_file_is_not_said_to_be_stored(server):
+    def post(attempt):
+        return server.post_record(KEPT, token=server.issuer.token(aud=PUBLIC_URL, repository=REPO, run_id="71", run_attempt=attempt))
+    seq = post("1").json()["record"]["seq"]
+    server.svc.ledger.erase("api", seq, reason="subject request", legal_basis="GDPR Art. 17")
+    assert post("2").json()["already_stored"] is False
+
+
+def test_an_ingest_token_learns_nothing_more_from_a_conflict(server):
+    b = body(idempotency_key="shared")
+    assert server.post_record(b).status_code == 201
+    r = server.post_record({**b, "client_ts": "2026-12-22T09:00:00.000000Z"})
+    assert r.status_code == 409 and set(r.json()) == {"error"}
+
+
+@pytest.mark.parametrize("key", ["gha:71:1:tests:pytest:test_run:0f", "gha:", "gh:acme/api#7@" + "a1" * 20])
+def test_an_ingest_token_cannot_take_a_key_of_ci_or_of_the_github_sync(server, key):
+    r = server.post_record(body(idempotency_key=key))
+    assert r.status_code == 403 and "idempotency_key" in r.json()["error"], r.text
+    assert not any(x["idempotency_key"] == key for x in server.svc.ledger.records("api"))
+    for other in (f"x{key}", "gh-7", "gate:7"):
+        assert server.post_record(body(idempotency_key=other)).status_code == 201
+
+
+def test_ci_cannot_take_a_key_of_the_github_sync(server):
+    tok = server.issuer.token(aud=PUBLIC_URL, repository=REPO)
+    r = server.post_record({**KEPT, "idempotency_key": f"gh:{REPO}#7:merge"}, token=tok)
+    assert r.status_code == 403 and "idempotency_key" in r.json()["error"], r.text
 
 
 def test_oidc_callers_cannot_forge_ci_context_or_actor(server):

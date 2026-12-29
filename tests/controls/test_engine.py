@@ -206,6 +206,41 @@ def test_evidence_goes_stale_after_its_freshness_window(ledger):
     assert stale.status == "stale" and stale.cite == [seq] and stale.last_evidence
 
 
+def scanned(ledger, client_ts):
+    return ledger.append(P, type="scan", actor="ci@acme.test", actor_kind="ci", assurance="ci_verified", client_ts=client_ts,
+                         idempotency_key=uuid.uuid4().hex, attrs={"name": "semgrep"}).record
+
+
+def test_evidence_that_arrives_late_is_as_old_as_the_sender_says(ledger):
+    """A scan the Action kept through an outage and sent later was made when the sender made it."""
+    old = scanned(ledger, later(-40))
+    res = by_id(evaluate(ledger, P))["BPC-SCAN-01"]
+    assert (res.status, res.cite, res.last_evidence) == ("stale", [old["seq"]], old["client_ts"])
+
+
+def test_a_late_record_does_not_hide_a_newer_scan(ledger):
+    new = scanned(ledger, later(-1))
+    scanned(ledger, later(-40))
+    res = by_id(evaluate(ledger, P))["BPC-SCAN-01"]
+    assert (res.status, res.cite, res.last_evidence) == ("satisfied", [new["seq"]], new["client_ts"])
+
+
+@pytest.mark.parametrize("client_ts", [None, later(400)])
+def test_the_sender_s_time_never_makes_evidence_fresher(ledger, client_ts):
+    rec = scanned(ledger, client_ts)
+    assert by_id(evaluate(ledger, P, as_of=later(13)))["BPC-SCAN-01"].status == "satisfied"
+    stale = by_id(evaluate(ledger, P, as_of=later(15)))["BPC-SCAN-01"]
+    assert (stale.status, stale.last_evidence) == ("stale", rec["received_ts"])
+
+
+@pytest.mark.parametrize("client_ts", ["", "yesterday", "2020-01-01", "2020-01-01T00:00:00.000000", "2020-01-01T00:00:00+00:00",
+                                       "2020-13-01T00:00:00.000000Z", 0])
+def test_a_time_the_ledger_would_not_take_is_not_used(ledger, client_ts):
+    """The ledger refuses these on the way in; a record that has one all the same keeps the server's time."""
+    rec = {**scanned(ledger, None), "client_ts": client_ts}
+    assert engine.made_at(rec) == rec["received_ts"]
+
+
 def test_attribute_filters_pick_the_right_policy(ledger):
     put(ledger, "policy_approval", "human_mfa", policy="ai-use", version="3")
     res = by_id(evaluate(ledger, P))

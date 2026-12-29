@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.ledger import Ledger
-from ..core.timefmt import TS_FORMAT, check_ts, utc_now
+from ..core.timefmt import TS_FORMAT, check_ts, is_ts, utc_now
 from ..docs.provenance import CheckpointRef, ProvenanceError, build_model
 from .frameworks import FRAMEWORKS, FrameworkError, requirements
 from .laws import with_law_mappings
@@ -265,6 +265,13 @@ def _pr_check(ctx: _Context, c: Control) -> ControlResult:
                          population, 0, [], sorted(cite))
 
 
+def made_at(rec: dict[str, Any]) -> str:
+    """When evidence counts as made: the time its sender gave, if that is before its arrival, else its arrival. A
+    record can arrive long after it was made; the sender's word can make it older, never fresher."""
+    sent, received = rec["client_ts"], rec["received_ts"]
+    return min(sent, received) if is_ts(sent) else received
+
+
 def _evidence(ctx: _Context, c: Control) -> ControlResult:
     rule = c.rule
     wanted = [r for r in ctx.records + ctx.org if r["type"] in rule["types"] and r["assurance"] in rule["assurance"]
@@ -275,16 +282,16 @@ def _evidence(ctx: _Context, c: Control) -> ControlResult:
     accepted = ", ".join(rule["assurance"])
     if not wanted:
         return ControlResult(c.id, c.title, "failing", f"No {what} evidence with assurance {accepted}.")
-    newest = max(wanted, key=lambda r: (r["received_ts"], r["seq"]))
+    newest = max(wanted, key=lambda r: (made_at(r), r["seq"]))
     where = "cite" if newest["project"] == ctx.project else "cite_org"
     fresh_from = _minus(ctx.as_of, rule["freshness_days"])
-    if newest["received_ts"] < fresh_from:
+    if made_at(newest) < fresh_from:
         return ControlResult(c.id, c.title, "stale",
                              f"The newest {what} evidence is older than {rule['freshness_days']} days.",
-                             len(wanted), last_evidence=newest["received_ts"], **{where: [newest["seq"]]})
+                             len(wanted), last_evidence=made_at(newest), **{where: [newest["seq"]]})
     return ControlResult(c.id, c.title, "satisfied",
                          f"{what} evidence within {rule['freshness_days']} days ({accepted}).",
-                         len(wanted), last_evidence=newest["received_ts"], **{where: [newest["seq"]]})
+                         len(wanted), last_evidence=made_at(newest), **{where: [newest["seq"]]})
 
 
 def expired(rec: dict[str, Any], as_of: str) -> bool:
