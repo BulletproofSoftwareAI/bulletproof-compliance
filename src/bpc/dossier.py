@@ -994,9 +994,13 @@ def check_entry(path: str, raw: bytes, output_path: str | None, output_raw: byte
     }
 
 
-def _has_proposed(reqs: Any) -> bool:
+def _has_proposed(reqs: Any, law_paths: list[str] | None = None) -> bool:
+    """Whether an agent proposed a reference; with `law_paths`, one to a law that stands there in the dossier."""
+    ids = None if law_paths is None else tuple(p.rpartition("/")[2].partition("-")[2].removesuffix(".json") + ":"
+                                               for p in law_paths)
     return isinstance(reqs, list) and any(isinstance(r, dict) and isinstance(r.get("legal_refs"), list)
-                                          and isinstance(r.get("legal_refs_proposed"), list) and bool(L.proposed(r))
+                                          and isinstance(r.get("legal_refs_proposed"), list)
+                                          and any(ids is None or str(ref).startswith(ids) for ref in L.proposed(r))
                                           for r in reqs)
 
 
@@ -1092,7 +1096,7 @@ def _around_6(evidence: dict[str, Any], edition: int | None = None) -> tuple[dic
     if isinstance(reqs, list) and (edition == 3 or not _has_proposed(reqs)):
         reqs = [{k: v for k, v in r.items() if k != "legal_refs_proposed"} if isinstance(r, dict) else r for r in reqs]
         evidence = {**evidence, "brd": {**brd, "requirements": reqs} if isinstance(brd, dict) else reqs}
-    before = 5 if _repeated(reqs) else 4 if evidence.get("laws") and _has_proposed(reqs) else 3
+    before = 5 if _repeated(reqs) else 4 if _has_proposed(reqs, [p for p, _ in evidence.get("laws", ())]) else 3
     return _model(**evidence, edition=before), _model(**evidence, edition=6)
 
 
@@ -1933,17 +1937,18 @@ def _verify_content(root: Path, manifest: Any, payload: bytes | None, anchor_pub
     if edition > 2:
         brd = _json_or_none(contents[BRD_COPY])
         listed = brd.get("requirements") if isinstance(brd, dict) else brd
-        shows, repeated = bool(law_paths) and _has_proposed(listed), _repeated(listed)
+        repeated = _repeated(listed)
         if edition == 5 and not repeated:
             return report.fail("model_mismatch", "edition 5 is only for a dossier whose requirements share an id, and "
                                "in this one none do", MODEL_FILE)
         if edition < 5 and repeated:
             report.warnings.append(Finding("repeated_ids", f"{sum(repeated.values())} requirements share an id with another, "
                                            "so one test can count for several of them", BRD_COPY))
-        if edition == 4 and not shows:
+        # Up to 0.4.2 a proposed reference to any law gave edition 4, also to one the dossier does not show
+        if edition == 4 and not (law_paths and _has_proposed(listed)):
             return report.fail("model_mismatch", "edition 4 is only for a dossier that shows references an agent "
                                "proposed, and this one has none", MODEL_FILE)
-        if edition == 3 and shows:
+        if edition == 3 and _has_proposed(listed, law_paths):
             report.warnings.append(Finding("proposed_references", "an agent chose references to a law that no person "
                                            "has confirmed, and this dossier's tables do not say so", BRD_COPY))
     commit = model["build"].get("commit")

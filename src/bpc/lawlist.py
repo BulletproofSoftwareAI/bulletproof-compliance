@@ -15,18 +15,23 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .buildreport import BRD_FILE, EXIT_NO_EVIDENCE, listed
+from .buildreport import BRD_FILE, EXIT_NO_EVIDENCE, BuildEvidenceError, _read_bytes, listed
 from .controls.laws import LawError, check_refs, installed
 
 DESIGN_FILE = ".conductor/design.json"
 
 
-def _items(path: Path, key: str) -> list[dict[str, Any]] | None:
+def _items(project: Path, name: str, key: str) -> list[dict[str, Any]] | None:
     """The file's list of rules or requirements; None when there is no file. ValueError when it is no such list."""
+    raw = _read_bytes(project, name)
+    if raw is None:
+        try:
+            (project / name).lstat()
+        except FileNotFoundError:
+            return None
+        raise ValueError("is not a regular file")
     try:
-        data = json.loads(path.read_bytes())
-    except FileNotFoundError:
-        return None
+        data = json.loads(raw)
     except RecursionError:
         raise ValueError("nested too deeply") from None
     items = data.get(key) if isinstance(data, dict) else data
@@ -41,7 +46,7 @@ def _check(project: Path) -> int:
     counted, found = 0, False
     for name, key in ((DESIGN_FILE, "rules"), (BRD_FILE, "requirements")):
         try:
-            items = _items(project / name, key)
+            items = _items(project, name, key)
             if items is None:
                 continue
             found = True
@@ -49,6 +54,9 @@ def _check(project: Path) -> int:
         except (ValueError, OSError) as exc:  # LawError is a ValueError
             why = str(exc) if isinstance(exc, LawError) or not isinstance(exc, OSError) else type(exc).__name__
             print(f"bpc: {name}: {why}", file=sys.stderr)
+            return 1
+        except BuildEvidenceError as exc:  # a link or a file over the size limit; it names the file
+            print(f"bpc: {exc}", file=sys.stderr)
             return 1
         counted += sum(len(i.get("legal_refs", [])) for i in items)
     if not found:

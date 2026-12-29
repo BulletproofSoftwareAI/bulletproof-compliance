@@ -796,12 +796,37 @@ def test_a_dossier_without_a_law_keeps_its_edition(world):  # noqa: F811
 
 
 def test_an_edition_3_dossier_with_proposed_references_is_warned_of(world, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(D, "_has_proposed", lambda reqs: False)  # as bpc 0.3.0 made it
+    monkeypatch.setattr(D, "_has_proposed", lambda reqs, law_paths=None: False)  # as bpc 0.3.0 made it
     out, m = dossier(world, brd=proposed_brd())
     monkeypatch.undo()
     assert m["edition"] == 3
     r = verify(out, world["signer"])
     assert r.ok and "proposed_references" in [w.code for w in r.warnings]
+
+
+@pytest.mark.parametrize("made_by", ["this version", "0.4.2"])
+def test_a_proposed_reference_to_a_law_the_dossier_does_not_show_does_not_count(tmp_path, made_by):
+    src = _copy_of_bpc(tmp_path)
+    (src / "bpc" / "controls" / "catalogs" / "law" / "utopia-1.json").write_text(json.dumps(_invented_law()))
+    brd = brd_with(FR_1=[f"{GDPR}:Art.17.1", "utopia-1:s-1"])
+    next(r for r in brd["requirements"] if r["id"] == "FR-1")["legal_refs_proposed"] = ["utopia-1:s-1"]
+    build = write_build(tmp_path / "build", None, brd)
+    (tmp_path / "junit.xml").write_text(JUNIT)
+    anchor = _bpc(src, "dossier", "keygen", "signer").stdout.split()[2]
+    module = src / "bpc" / "dossier.py"
+    code = module.read_text()
+    if made_by == "0.4.2":  # it looked at the references to every law
+        module.write_text(code.replace("def _has_proposed(", "def _of_any_law(") +
+                          "\n\ndef _has_proposed(reqs, law_paths=None):\n    return _of_any_law(reqs)\n")
+    for law, edition in ((GDPR, 4 if made_by == "0.4.2" else 3), ("utopia-1", 4)):
+        r = _bpc(src, "dossier", "build", "--path", str(build), "--key", "signer", "--out", law, "--run", "junit.xml",
+                 "--commit", COMMIT, "--framework", law)
+        assert r.returncode == 0, r.stderr
+        assert json.loads((tmp_path / law / "dossier.json").read_text())["edition"] == edition
+    module.write_text(code)
+    for law in (GDPR, "utopia-1"):
+        v = _bpc(src, "dossier", "verify", law, "--anchor", anchor)
+        assert v.returncode == 0 and "an agent chose references" not in v.stdout + v.stderr, v.stdout + v.stderr
 
 
 def test_the_build_report_tells_a_proposed_reference(world, capsys):  # noqa: F811
@@ -886,6 +911,46 @@ def test_laws_check_reads_a_tracker_that_lists_requirements_by_id(tmp_path, caps
         path.write_text(junk)
         assert main(check) == 1
         assert "has no list of requirements" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", [".conductor/design.json", "BRD-tracker.json"])
+def test_laws_check_reads_only_regular_files_of_the_project(tmp_path, capsys, monkeypatch, name):
+    outside, project = tmp_path / "outside.json", tmp_path / "p"
+    outside.write_text(json.dumps({"rules": [], "requirements": []}))
+    path = project / name
+    path.parent.mkdir(parents=True)
+    check = ["laws", "--check", "--path", str(project)]
+
+    def refused(says):
+        assert main(check) == 1
+        err = capsys.readouterr().err
+        assert err.startswith("bpc: ") and err.count("\n") == 1 and name in err and says in err, err
+
+    path.symlink_to(outside)
+    refused("is a symbolic link; bpc reads only files in the project")
+    path.unlink()
+    path.symlink_to(tmp_path / "nothing")  # was taken as absent
+    refused("is a symbolic link")
+    path.unlink()
+    path.mkdir()
+    refused("is not a regular file")
+    path.rmdir()
+    os.mkfifo(path)  # was waited on without end
+    refused("is not a regular file")
+    path.unlink()
+    path.write_bytes(outside.read_bytes())
+    assert main(check) == 0
+    monkeypatch.setattr(buildreport, "MAX_FILE_BYTES", 10)
+    refused("is over")
+
+
+def test_laws_check_does_not_follow_a_linked_folder(tmp_path, capsys):
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "elsewhere" / "design.json").write_text('{"rules": []}')
+    (tmp_path / "p").mkdir()
+    (tmp_path / "p" / ".conductor").symlink_to(tmp_path / "elsewhere")
+    assert main(["laws", "--check", "--path", str(tmp_path / "p")]) == 1
+    assert ".conductor is a symbolic link" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("name, key", [(".conductor/design.json", "rules"), ("BRD-tracker.json", "requirements")])

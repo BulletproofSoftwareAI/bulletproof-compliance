@@ -3,6 +3,19 @@
 All notable changes to bulletproof-compliance. Versions follow [PEP 440](https://peps.python.org/pep-0440/)
 (`pyproject.toml` is the version source).
 
+## Unreleased
+
+### Fixed
+
+- **A dossier has edition 4 only for proposed references to a law that it shows.** A proposed reference to another
+  installed law was enough before, and `verify` then warned of tables that had nothing to mark. Dossiers already made
+  as edition 4 for that reason still verify.
+- **`bpc controls --framework` prints the whole text of each requirement.** For a framework that is not a law it
+  stopped after 90 characters without saying so.
+- **`bpc laws --check` reads only regular files of the project, up to 5 MiB,** as `bpc report` does. It followed
+  symbolic links out of the project, took a broken link as an absent file, and waited on a named pipe. All of these
+  are now errors, and a linked `.conductor` folder is one too.
+
 ## 0.4.2 — 2026-12-29 Evidence age, confirmed deliveries and whole names
 
 Update the server before the Action: only a server of this version confirms which record it already holds.

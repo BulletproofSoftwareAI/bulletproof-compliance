@@ -449,7 +449,7 @@ def test_evidence_behind_a_symbolic_link_is_refused(tmp_path, link, capsys):
     target = outside if link == ".conductor" else outside / link
     (root / link).symlink_to(target)
     assert main(["report", "--path", str(root)]) == 3
-    assert f"{link} is a symbolic link; bpc report reads only files in the project" in capsys.readouterr().err
+    assert f"{link} is a symbolic link; bpc reads only files in the project" in capsys.readouterr().err
 
 
 def test_a_linked_attestations_directory_is_not_read(tmp_path):
