@@ -3,7 +3,9 @@
 All notable changes to bulletproof-compliance. Versions follow [PEP 440](https://peps.python.org/pep-0440/)
 (`pyproject.toml` is the version source).
 
-## Unreleased
+## 0.4.2 — 2026-12-29 Evidence age, confirmed deliveries and whole names
+
+Update the server before the Action: only a server of this version confirms which record it already holds.
 
 ### Fixed
 
