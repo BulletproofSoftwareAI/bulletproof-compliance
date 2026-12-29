@@ -348,8 +348,8 @@ passed in one run and was skipped in another counts as passed, but two tests of 
 taken for the same one, except that a changed test of a rule proves no requirement through JUnit either. It is
 known there by the end of its title, and by its file or class where JUnit names one; where JUnit names none, the title alone decides. A script
 counts as a file there only when its path has no space and it ends like a test (`.test.ts`, `.spec.js`) or lies in a folder for tests. A rule has to
-give the title to its end: one that names only the beginning is not found in JUnit. Up to release 0.4.1, neither is a
-title of more than 300 characters or with two spaces in a row.
+give the title to its end: one that names only the beginning is not found in JUnit. Up to release 0.4.1, a changed
+test with a title of more than 300 characters may not be found either.
 
 Each dossier carries the edition of the rules and the text it was made with, and `verify` checks it by that
 edition, so a dossier stays verifiable when a later bpc changes a rule or a sentence. For an older edition it
@@ -361,8 +361,8 @@ check. One made by an earlier bpc still verifies, with a warning, but fails with
 
 Releases after 0.4.1 compare tests and files by their whole names; a dossier shortens long names only where it shows
 them. A leading `./` makes no difference, in a design rule's file or test (`./tests/test_a.py::test_x`), in the
-tracker's `test_files` or in JUnit. No other spelling is taken for the same file: a path with `//`, `/./`, `..` or a
-backslash proves nothing for a listed file, so write paths plainly. When this changes what a dossier says, it has
+tracker's `test_files` or in JUnit. No other spelling is taken for the same file: a file named with `//`, `/./`, `..` or a
+backslash is not taken for a listed one, so write paths plainly. When this changes what a dossier says, it has
 edition 6, which bpc 0.4.1 does not check. One made by an earlier bpc still verifies, with a warning: a changed or
 failed test could go unnoticed there.
 

@@ -21,7 +21,7 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 - **Changed and failed tests are found by their whole names.** `./tests/test_a.py::test_x` was not recognised as
   `tests/test_a.py::test_x`, and long names were compared as shortened for display. So a changed test could still
   prove a requirement through JUnit, and a failed rule could be missed for its file. A leading `./` now makes no
-  difference. A path with `//`, `/./`, `..` or a backslash is not resolved and proves nothing for a listed file. When
+  difference. A file named with `//`, `/./`, `..` or a backslash is not taken for a listed one. When
   this changes what a dossier says, it has edition 6: bpc 0.4.1 says that it was made by a newer bpc and does not
   check it. Every other dossier is made as before, and dossiers made by earlier releases still verify, with a warning
   where the outcome would differ.
