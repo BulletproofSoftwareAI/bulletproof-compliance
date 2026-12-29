@@ -22,7 +22,7 @@ services:
 
   bpcd:
     # The published release image, pinned by digest (built from this repo's release tag).
-    image: ghcr.io/bulletproofsoftwareai/bulletproof-compliance:0.4.1@sha256:a26cb546a6a5048b2cf56d0371956112bea68cb2eb62772f947c9a8385971c9d
+    image: ghcr.io/bulletproofsoftwareai/bulletproof-compliance:0.4.2@sha256:83666b9495735bdb9eb66a87603551afd33ff2581caada66d1e19f46834155b7
     restart: unless-stopped
     network_mode: service:caddy
     depends_on:
