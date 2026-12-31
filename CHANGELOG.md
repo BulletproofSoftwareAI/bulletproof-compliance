@@ -3,6 +3,12 @@
 All notable changes to bulletproof-compliance. Versions follow [PEP 440](https://peps.python.org/pep-0440/)
 (`pyproject.toml` is the version source).
 
+## Unreleased
+
+### Changed
+
+- **New overview picture, briefing and slide deck for 0.5.0,** and the README shows them. The video in `media/` is an older one.
+
 ## 0.5.0 — 2026-12-30 A light or dark choice, and whole requirement texts
 
 ### Added
