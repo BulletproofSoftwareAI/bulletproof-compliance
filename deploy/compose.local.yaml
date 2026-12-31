@@ -15,7 +15,7 @@
 services:
   bpcd:
     # The published release image, pinned by digest (built from this repo's release tag).
-    image: ghcr.io/bulletproofsoftwareai/bulletproof-compliance:0.4.2@sha256:83666b9495735bdb9eb66a87603551afd33ff2581caada66d1e19f46834155b7
+    image: ghcr.io/bulletproofsoftwareai/bulletproof-compliance:0.5.0@sha256:1bb74ba7fe6fa5bbc464ce32031d48dd3c25ffc34813937677702ffaea37a09a
     restart: unless-stopped
     # The image's CMD serves on 0.0.0.0:8740 inside the container; the host side is loopback only.
     ports:
