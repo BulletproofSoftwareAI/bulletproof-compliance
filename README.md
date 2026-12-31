@@ -417,34 +417,30 @@ hashed but not counted.
 
 ## Place in the Bulletproof suite
 
-[bulletproofsoftware](https://github.com/BulletproofSoftwareAI/bulletproofsoftware) installs
-the whole Bulletproof toolset as one Docker Compose stack, and bpcd is one of its services.
-That suite's release one,
-[v1.0.0](https://github.com/BulletproofSoftwareAI/bulletproofsoftware/releases/tag/v1.0.0), was
-published on 2026-11-28 (tag `v1.0.0`, commit `b3fc93e`). What that release records:
+[bulletproofsoftware](https://github.com/BulletproofSoftwareAI/bulletproofsoftware) runs
+the Bulletproof tools as one Docker Compose stack, and bpcd is one of its services.
+What its release [v1.1.0](https://github.com/BulletproofSoftwareAI/bulletproofsoftware/releases/tag/v1.1.0) records:
 
-- `components.lock` pins this repo at tag `v0.1.0.dev14`, commit
-  `74d6417de2d900cbad55edcc4acf11c4d0b127ae`, for its `python-services` and `workspace`
+- `components.lock` pins this repo at tag `v0.4.2`, commit
+  `4ef38fb3a87edbcc92e971b02648f94e069ef4da`, for its `python-services` and `workspace`
   images. `build/components/compliance.sh` installs the server into the
-  `python-services` image; nothing is built for `workspace` yet: no file under the suite's
-  `images/workspace/` names this repo.
+  `python-services` image. The `workspace` image carries the client, `bpc`, at `/usr/local/bin/bpc`
+  (since suite v1.0.8).
 - In the suite's `compose.yaml` bpcd is the `compliance` service, in its own container
   (`bulletproofsoftware-compliance` by default), with its ledger, keys and documents on the
   `compliance-data` volume. The service's start script, `compliance-init`, runs `bpcd init`
   with `--no-timestamping`, and its run script unsets `BPC_GITHUB_TOKEN` before bpcd starts.
 - The stack's front door passes on only `GET` and `HEAD` of `/api/compliance/readyz` and
   `/api/compliance/v1/summary`, and only for a session signed in to the stack's home page;
-  bpcd still checks its own read-only summary token there.
+  bpcd still checks its own read-only summary token on the summary.
 - The portal itself is shown inside the home app's frame under `/compliance/` (the suite's
   `docs/dashboard.md`, "Full views inside the frame"), with `bpcd serve --base-path` and
   `--frame-ancestors self`. Its identity mode stands in for the portal's own sign-in: the front
   door adds the home app's signed `X-Bp-Identity` assertion for a session signed in to the
   stack's home page, and step-up codes are checked against the home app's TOTP secret
-  (`--step-up-totp-secret-file`). The portal's ingest API and health paths stay off that
-  route.
-- The setup instructions in this README pin the client install and the Action to the commit
-  of `v0.1.0.dev14`, the same commit that release pins (`CHANGELOG.md`, 0.1.0.dev14).
+  (`--step-up-totp-secret-file`). The portal's ingest API, `readyz` and `healthz` stay off
+  that route.
 
-Later suite releases: v1.0.1 to v1.0.6 pin `v0.1.0.dev15`. Suite v1.0.7 pins `v0.3.0`.
-In all of these, `bpc` itself is not part of the `workspace` image. The suite's `main` adds it for
-the next suite release.
+Earlier suite releases: v1.0.0 pins `v0.1.0.dev14`, v1.0.1 to v1.0.6 pin `v0.1.0.dev15` and v1.0.7
+pins `v0.3.0`; none of these has the preinstalled client at
+`/usr/local/bin/bpc`.
