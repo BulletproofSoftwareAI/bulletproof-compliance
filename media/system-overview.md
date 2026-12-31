@@ -1,6 +1,6 @@
-# bulletproof-compliance 0.4.2: system overview
+# bulletproof-compliance 0.5.0: system overview
 
-This page describes bulletproof-compliance 0.4.2, released 2026-12-29. The [README](../README.md) and [`docs/`](../docs/)
+This page describes bulletproof-compliance 0.5.0, released 2026-12-30. The [README](../README.md) and [`docs/`](../docs/)
 are the reference; where they differ from this page, they are right.
 
 ## What it solves
@@ -16,7 +16,7 @@ a tamper-evident ledger and generates standards-based documents from it on reque
 | `bpcd` | The server. It keeps the ledger, judges controls and issues documents. |
 | `bpc` | The command-line client. It stores evidence locally first, so records are kept when the server is down. Gate requests need the server. Its MCP server needs the `[mcp]` extra. |
 | GitHub Action | Sends test results, scans, SBOMs and builds from CI. If the server gives no answer it can keep the record, and `action/resend` sends it later. |
-| Portal | The web interface for decisions, approvals and documents. |
+| Portal | The web interface for decisions, approvals and documents. It is light or dark, as the system setting or a page that frames it on the same origin says. |
 
 ## The ledger
 
@@ -96,7 +96,7 @@ This needs only Docker. The server is published on `127.0.0.1:8740`, with no TLS
 ```bash
 git clone https://github.com/BulletproofSoftwareAI/bulletproof-compliance.git
 cd bulletproof-compliance/deploy
-docker compose -f compose.local.yaml pull   # the published 0.4.2 image, pinned by digest
+docker compose -f compose.local.yaml pull   # the published 0.5.0 image, pinned by digest
 docker compose -f compose.local.yaml run --rm bpcd init --origin localhost/acme --org "Acme Ltd" \
      --public-url http://localhost:8740 --admin-email you@acme.com --no-timestamping
 docker compose -f compose.local.yaml run --rm bpcd project add payments --name "Payments API" --repo acme/payments
@@ -106,7 +106,7 @@ docker compose -f compose.local.yaml up -d
 `init` asks for an admin password and a code from your authenticator app. Then sign in at
 `http://localhost:8740/`.
 
-## Known limits of 0.4.2
+## Known limits of 0.5.0
 
 - The Python package is not on PyPI. Install it from the repository, or use the published image.
 - Reconciling the population against GitHub's own list of merged pull requests is not built yet.
