@@ -43,8 +43,9 @@ the project's CI policy. By default that means a workflow file of the connected 
 
 ## How old evidence is
 
-A control looks only at evidence from its time window. The age counts from the time the sender gave when
-that is before the arrival, otherwise from the arrival. A scan that is sent late is as old as it says.
+A control that needs evidence of a kind looks at how old the newest is. Its age counts from the time the
+sender gave when that is before the arrival, otherwise from the arrival. Controls on pull requests look at
+the merges of the last 90 days. A scan that is sent late is as old as it says.
 
 ## Documents
 
