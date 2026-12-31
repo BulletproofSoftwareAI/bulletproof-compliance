@@ -5,6 +5,12 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 
 ## Unreleased
 
+### Added
+
+- **The portal follows a light or dark choice.** `data-theme="light"` or `"dark"` on `<html>` wins over the system
+  setting, so a page on the same origin that frames the portal can pass on its own choice. Without it the pages follow
+  the system setting as before. Print stays light.
+
 ### Fixed
 
 - **A dossier has edition 4 only for proposed references to a law that it shows.** A proposed reference to another

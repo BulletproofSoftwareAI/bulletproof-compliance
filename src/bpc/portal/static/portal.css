@@ -4,10 +4,21 @@
   --accent: #2251a3; --on-accent: #fff; --ok: #116329; --ok-bg: #e7f5ec; --bad: #a40e26; --bad-bg: #fbe9ec; --warn-bg: #fff4e5;
   color-scheme: light;
 }
-@media (prefers-color-scheme: dark) {
-  :root { --ink: #e7eaf0; --muted: #9aa3b2; --line: #2a303b; --bg: #11141a; --card: #181c24;
-          --accent: #8fb0ff; --on-accent: #11141a; --ok: #6fd28f; --ok-bg: #133222; --bad: #ff8d9e; --bad-bg: #3a1720; --warn-bg: #3a2a12;
-          color-scheme: dark; }
+/* Dark follows the system setting; data-theme="light" or "dark" on <html> wins over it. The portal has no
+   script: a page on the same origin that frames it can set data-theme. Print stays light. */
+@media screen and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ink: #e7eaf0; --muted: #9aa3b2; --line: #2a303b; --bg: #11141a; --card: #181c24;
+    --accent: #8fb0ff; --on-accent: #11141a; --ok: #6fd28f; --ok-bg: #133222; --bad: #ff8d9e; --bad-bg: #3a1720; --warn-bg: #3a2a12;
+    color-scheme: dark;
+  }
+}
+@media screen {
+  :root[data-theme="dark"] {
+    --ink: #e7eaf0; --muted: #9aa3b2; --line: #2a303b; --bg: #11141a; --card: #181c24;
+    --accent: #8fb0ff; --on-accent: #11141a; --ok: #6fd28f; --ok-bg: #133222; --bad: #ff8d9e; --bad-bg: #3a1720; --warn-bg: #3a2a12;
+    color-scheme: dark;
+  }
 }
 * { box-sizing: border-box; }
 body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
