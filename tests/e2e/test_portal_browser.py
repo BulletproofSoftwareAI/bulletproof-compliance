@@ -7,6 +7,8 @@ real login form with computed TOTP codes, and:
   auditor workspace);
 - screenshots every page in light and dark, at 1280x800 and 400 px wide, and checks that at 400 px the
   page body never scrolls sideways (content inside overflow-x:auto boxes may);
+- sets `data-theme` on <html>, as a page that frames the portal does, and checks that it wins over the
+  system setting and that print stays light;
 - records each page's first contentful paint and requires the slowest to be under 1 s;
 - runs axe-core on every page in light and dark and requires 0 serious or critical violations.
 
@@ -364,6 +366,28 @@ def page_list(portal: Portal) -> list[tuple[str, str]]:
 def lead_state(browser: Browser, portal: Portal) -> dict[str, Any]:
     sign_in(browser, portal, "lead@acme.test")
     return portal.contexts["lead@acme.test"].storage_state()
+
+
+@pytest.mark.parametrize("system", THEMES)
+def test_a_chosen_theme_wins_over_the_system_setting(browser, portal, system):
+    look = """() => { const s = getComputedStyle(document.body);
+                      return [s.backgroundColor, s.color, getComputedStyle(document.documentElement).colorScheme]; }"""
+    colours = {"light": ["rgb(246, 247, 249)", "rgb(22, 26, 33)", "light"],
+               "dark": ["rgb(17, 20, 26)", "rgb(231, 234, 240)", "dark"]}
+    ctx = browser.new_context(base_url=portal.url, color_scheme=system)
+    try:
+        page = ctx.new_page()
+        page.goto("/login")
+        assert page.evaluate(look) == colours[system]
+        for choice in (*THEMES, None):
+            page.evaluate("""c => { const h = document.documentElement;
+                                    c ? h.setAttribute('data-theme', c) : h.removeAttribute('data-theme'); }""", choice)
+            page.emulate_media(media="screen", color_scheme=system)
+            assert page.evaluate(look) == colours[choice or system], (system, choice)
+            page.emulate_media(media="print", color_scheme=system)
+            assert page.evaluate(look) == colours["light"], (system, choice, "print")
+    finally:
+        ctx.close()
 
 
 def test_every_page_light_dark_desktop_and_400px(browser, portal, screens):
