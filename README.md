@@ -5,6 +5,10 @@ with AI coding agents. Projects send evidence to one server. The server keeps it
 in a tamper-evident ledger and generates standards-based compliance documents:
 NIST SSDF, SOC 2 change management, AI provenance, SBOM/VEX, and OSCAL.
 
+![bulletproof-compliance: evidence goes from agents, CI and GitHub into one ledger, and documents come out of it](docs/media/infographic.png)
+
+> **Media:** a [briefing](media/system-overview.md) and a [slide deck](media/bulletproof-compliance-deck.pdf). Like the picture above they describe 0.4.2.
+
 Status: 0.4.2; not on PyPI; install it from this repository (below). The design is in
 [`docs/design/2026-10-24-bulletproof-compliance-design.md`](docs/design/2026-10-24-bulletproof-compliance-design.md).
 

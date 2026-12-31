@@ -5,6 +5,10 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 
 ## Unreleased
 
+### Changed
+
+- **New overview picture, briefing and slide deck for 0.4.2,** and the README shows them. The video in `media/` is an older one.
+
 ### Fixed
 
 - **A dossier has edition 4 only for proposed references to a law that it shows.** A proposed reference to another
