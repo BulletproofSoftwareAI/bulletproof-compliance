@@ -86,7 +86,7 @@ def test_a_file_that_is_no_database_gives_a_short_message(cfg, capsys, which):
     before = path.read_bytes()
     assert main(["--data-dir", str(cfg.data_dir), "hold", "list"]) == 1
     err = capsys.readouterr().err
-    assert err.startswith("bpcd: ") and "not a usable SQLite file" in err and "init --check" in err
+    assert err.startswith("bpcd: ") and "damaged or not an SQLite file" in err and "from a backup" in err
     assert path.read_bytes() == before
 
 

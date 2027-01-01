@@ -285,8 +285,8 @@ def main(argv: list[str] | None = None) -> int:
     except sqlite3.DatabaseError as exc:
         if getattr(exc, "sqlite_errorcode", None) not in (sqlite3.SQLITE_NOTADB, sqlite3.SQLITE_CORRUPT):
             raise
-        print(f"bpcd: a database in {data_dir} is not a usable SQLite file ({exc}); nothing was replaced. "
-              "`bpcd init --check` names the file", file=sys.stderr)
+        print(f"bpcd: a database in {data_dir} is damaged or not an SQLite file ({exc}); nothing was replaced. "
+              "Restore the data directory from a backup", file=sys.stderr)
         return 1
 
 
