@@ -51,21 +51,12 @@ Accepted for now, each with the file it lives in and why.
   is accepted, and so is a ledger replaced together with its `server.sqlite`. Accepted:
   only a record kept outside the data directory can show this; the witness checkpoints
   are that record.
-- **Missing `blobs/` or `documents/` directories are created again**
-  (`src/bpc/server/setup.py`). The ledger entries still name what was in them, so the loss
-  shows when an entry's evidence is opened, not at start. Accepted: the ledger, not the
-  directories, is the audit record, and refusing to start would not bring the files back.
-- **A ledger file that is not an SQLite database gives a traceback in the ordinary
-  commands** (`src/bpc/server/cli.py`). `serve` and `init --check` refuse it with a plain
-  message. Accepted: nothing is written or replaced; only the wording is poor.
-- **A missing ledger signing key is created again by the commands other than `serve`**
-  (`src/bpc/core/signing.py`, `FileSigner.load_or_create`). The new key is then refused
-  as not the ledger's current key, so no entry is signed with it. Accepted: not silent,
-  and nothing is appended.
-- **The store connection is not closed when the ledger is then refused, nor when the app
-  shuts down** (`src/bpc/server/app.py`, `open_services`). It stays open, with its
-  `server.sqlite-wal` and `server.sqlite-shm` files, until the process ends. Accepted:
-  `bpcd` exits right after either event, and the next start settles the files.
+- **Lost `blobs/` or `documents/` directories stop nothing** (`src/bpc/server/app.py`,
+  `open_services`). The first start or command after the loss of `blobs/` logs a warning and
+  creates it again, empty; a missing `documents/` is warned about at every start once a document
+  was issued. Later starts do not report lost payloads: that shows when an entry's evidence is
+  opened. Accepted: the ledger, not the directories, is the audit record, and refusing to start
+  would not bring the files back.
 - **In the identity mode, every page on the frame's origin can use the portal's session**
   (`src/bpc/server/frame.py`, `docs/deploy.md` "Inside another product's frame"). The portal shares
   its origin with the frame and the other products the frame shows. `Path=/compliance/`,
@@ -98,7 +89,8 @@ Accepted for now, each with the file it lives in and why.
   new key), and it cannot be turned back into an email, so tracing an attack to a named account
   needs a later sign-in by that account in the same run; otherwise only the client address is
   known. Throttled requests log
-  one line each, without a limit, so a client that keeps sending them can grow the log.
+  at most 20 lines a minute for all clients together, and the next minute's first line says how
+  many were left out, so during a flood not every throttled address or reference is on record.
   The address is quoted (`%r`). bpcd's own lines and
   uvicorn's error log go to stderr, and uvicorn's access log goes to stdout, so capping and
   rotating them is left to whatever collects the process output (Docker's log driver,

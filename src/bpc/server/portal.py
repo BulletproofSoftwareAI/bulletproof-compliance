@@ -46,7 +46,7 @@ from .portal_connect import mount_connect
 from .portal_controls import mount_controls
 from .portal_poam import ASSIGN_ROLES, assignable_items, mount_poam
 from .portal_records import mount_records
-from .ratelimit import Throttle
+from .ratelimit import LineCap, Throttle
 from .stepup import SESSION_COOKIE, StepUpUnavailable, totp_step_up
 from .store import User
 from .trust import CREDENTIALS, authorise
@@ -98,6 +98,7 @@ def mount_portal(app: FastAPI) -> None:
     templates.env.globals["identity_mode"] = frame.identity_mode
     throttle = Throttle()
     email_throttle = Throttle(limit=EMAIL_FAILURE_LIMIT)
+    throttled_lines = LineCap()
     app.mount("/static", StaticFiles(packages=[("bpc.portal", "static")]), name="static")
 
     def svc_of(request: Request):  # type: ignore[no-untyped-def]
@@ -200,7 +201,11 @@ def mount_portal(app: FastAPI) -> None:
             return render(request, "login.html", {"csrf": cookie, "error": msg, "user": None, "email": email}, status)
 
         if throttle.blocked(ip_key) or email_throttle.blocked(email_key):
-            log.warning("sign-in throttled: ref %s from %r", log_ref(email), ip)
+            logged, dropped = throttled_lines.allow()
+            if dropped:
+                log.warning("sign-in throttled: %d more attempts were not logged one by one", dropped)
+            if logged:
+                log.warning("sign-in throttled: ref %s from %r", log_ref(email), ip)
             return fail("Too many failed attempts. Wait 15 minutes and try again.", 429)
 
         def check() -> str | None:

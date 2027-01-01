@@ -100,33 +100,60 @@ class Services:
     # health/v1: the outcome of the last timestamping attempt, "" until one ran (checkpoint_job)
     tsa_last: str = ""
 
+    def close(self) -> None:
+        """Close both databases. Only when no thread uses them any more."""
+        try:
+            self.ledger.close()
+        finally:
+            self.store.close()
+
 
 def open_services(cfg: ServerConfig, *, oidc: GitHubOidc | None = None,
                   github_client_factory: Any = None, tsa_stamper: Any = None) -> Services:
-    signer = FileSigner.load_or_create(cfg.ledger_key)
     # The store remembers the ledger this data directory established. With one remembered, Ledger opens
     # that ledger only: a missing, empty or other ledger is refused, never replaced by a new one. The
     # ledger first, the row second: a kill between the two leaves a ledger and no row, which the next open
     # records, never a row without a ledger. The row goes into the database file at once, where the
     # startup check (startup_problems) reads it without writing.
     store = Store(cfg.store_db)
-    ledger = Ledger(cfg.ledger_db, cfg.blob_dir, signer=signer, origin=cfg.origin,
-                    established=store.established_ledger())
-    if store.establish_ledger(ledger.identity()):
-        store.checkpoint_wal()
-    return Services(
-        cfg=cfg,
-        ledger=ledger,
-        store=store,
-        signer=signer,
-        seal=Seal(cfg.seal_key, cfg.seal_cert),
-        oidc=oidc or GitHubOidc(cfg.oidc_audience),
-        github_client_factory=github_client_factory,
-        tsa_stamper=tsa_stamper if tsa_stamper is not None else (http_stamper(cfg.tsa_url) if cfg.tsa_url else None),
-        controls=configured_controls(cfg),
-        ingest_limiter=TokenBucket(rate_per_s=cfg.ingest_rate_per_min / 60, burst=max(1, cfg.ingest_burst))
-        if cfg.ingest_rate_per_min > 0 else None,
-    )
+    ledger: Ledger | None = None
+    try:
+        established = store.established_ledger()
+        # The first start creates the key before the ledger, so a ledger without its key has lost it.
+        had_ledger = established is not None or os.path.lexists(cfg.ledger_db)
+        if had_ledger and not os.path.lexists(cfg.ledger_key):
+            raise LedgerError(f"the ledger signing key {cfg.ledger_key} is missing, and this data directory already "
+                              "has a ledger signed with it; no new key was created. Restore the key from a backup")
+        signer = FileSigner.load_or_create(cfg.ledger_key)
+        if had_ledger and not os.path.lexists(cfg.blob_dir):  # Ledger creates it again, empty
+            log.warning("the evidence directory %s was missing and is created again, empty: evidence recorded "
+                        "before cannot be opened until the directory is restored from a backup", cfg.blob_dir)
+        ledger = Ledger(cfg.ledger_db, cfg.blob_dir, signer=signer, origin=cfg.origin, established=established)
+        if store.establish_ledger(ledger.identity()):
+            store.checkpoint_wal()
+        # Only the first document creates documents/, so its absence is a loss only when one was issued.
+        if not os.path.lexists(cfg.docs_dir) and any(issued_documents(ledger, p) for p in ledger.projects()):
+            log.warning("the documents directory %s is missing: documents issued before cannot be opened until it "
+                        "is restored from a backup", cfg.docs_dir)
+        return Services(
+            cfg=cfg,
+            ledger=ledger,
+            store=store,
+            signer=signer,
+            seal=Seal(cfg.seal_key, cfg.seal_cert),
+            oidc=oidc or GitHubOidc(cfg.oidc_audience),
+            github_client_factory=github_client_factory,
+            tsa_stamper=tsa_stamper if tsa_stamper is not None
+            else (http_stamper(cfg.tsa_url) if cfg.tsa_url else None),
+            controls=configured_controls(cfg),
+            ingest_limiter=TokenBucket(rate_per_s=cfg.ingest_rate_per_min / 60, burst=max(1, cfg.ingest_burst))
+            if cfg.ingest_rate_per_min > 0 else None,
+        )
+    except BaseException:
+        if ledger is not None:
+            ledger.close()
+        store.close()
+        raise
 
 
 def latest_global(ledger: Ledger) -> dict[str, Any] | None:
@@ -843,7 +870,7 @@ def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_clie
                 row = svc.store.user_auth_row(frame.identity_user)
                 admin = svc.store.user(row["id"]) if row is not None else None
                 if admin is None or "admin" not in admin.roles:
-                    svc.ledger.close()
+                    svc.close()
                     raise ConfigError(f"--identity-user {frame.identity_user} is not an active admin account here")
             app.state.svc = svc
             tasks = []
@@ -868,7 +895,7 @@ def create_app(cfg: ServerConfig, *, oidc: GitHubOidc | None = None, github_clie
                     svc.ledger.checkpoint()
                 finally:  # also when the checkpoint fails or the wait is cancelled: decided by what still runs
                     if workers.idle():
-                        svc.ledger.close()
+                        svc.close()
                     else:
                         # Closing the connection under a thread still using it can crash the process, and
                         # releasing the lock would let a second bpcd open the ledger beside that thread. Both
