@@ -66,6 +66,31 @@ def retry_after_header(seconds: float) -> str:
     return str(max(1, math.ceil(seconds)))
 
 
+class LineCap:
+    """At most `limit` log lines in `window` seconds, for lines an unauthenticated client can cause at will.
+
+    `allow()` answers (log this one?, lines dropped in the window before): the first line of a window
+    carries how many were dropped in the last one.
+    """
+
+    def __init__(self, limit: int = 20, window: float = 60, *, clock: Callable[[], float] = time.monotonic) -> None:
+        self.limit, self.window = limit, window
+        self._clock = clock
+        self._start: float | None = None
+        self._seen = 0
+        self._lock = threading.Lock()
+
+    def allow(self) -> tuple[bool, int]:
+        now = self._clock()
+        with self._lock:
+            dropped = 0
+            if self._start is None or now - self._start >= self.window:
+                dropped = max(0, self._seen - self.limit)
+                self._start, self._seen = now, 0
+            self._seen += 1
+            return self._seen <= self.limit, dropped
+
+
 class Throttle:
     """At most `limit` failures per key in `window` seconds (single process, so in memory).
 

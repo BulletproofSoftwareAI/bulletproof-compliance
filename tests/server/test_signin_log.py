@@ -49,6 +49,29 @@ def test_a_throttled_sign_in_is_logged_by_reference(server, caplog):
     assert "dev@acme.test" not in everything(caplog)
 
 
+def test_throttled_lines_are_capped(server, caplog):
+    c = fresh_client(server)
+    for _ in range(5):
+        assert login_form(server, c, "dev@acme.test", code="000000").status_code == 401
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=LOGGER):
+        for _ in range(30):
+            assert login_form(server, c, "dev@acme.test", code="000000").status_code == 429
+    assert len(portal_lines(caplog)) == 20
+
+
+def test_line_cap_reports_what_it_dropped():
+    from bpc.server.ratelimit import LineCap
+
+    now = [100.0]
+    cap = LineCap(limit=2, window=60, clock=lambda: now[0])
+    assert [cap.allow() for _ in range(5)] == [(True, 0), (True, 0), (False, 0), (False, 0), (False, 0)]
+    now[0] += 60
+    assert [cap.allow() for _ in range(2)] == [(True, 3), (True, 0)]
+    now[0] += 60
+    assert cap.allow() == (True, 0)
+
+
 def test_sign_in_and_sign_out_name_the_account_id_and_no_secret(server, caplog):
     with caplog.at_level(logging.DEBUG):
         server.login("dev@acme.test")

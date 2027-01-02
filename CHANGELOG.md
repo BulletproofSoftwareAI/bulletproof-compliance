@@ -8,6 +8,16 @@ All notable changes to bulletproof-compliance. Versions follow [PEP 440](https:/
 ### Changed
 
 - **New overview picture, briefing and slide deck for 0.5.0,** and the README shows them. The video in `media/` is an older one.
+- **Throttled sign-ins log at most 20 lines per one-minute window,** and the next window says how many were left out. Each one logged a line before.
+
+### Fixed
+
+- **A command no longer creates a new ledger signing key when the data directory already has a ledger.** It stops and
+  asks for the key from a backup. The new key was refused before, but it stayed in place of the missing one. Without a
+  ledger it still creates the key.
+- **A lost `blobs/` or `documents/` directory is reported** with a warning when the ledger is opened.
+- **A ledger or store file that is not an SQLite database gives a short message** in every command, not a traceback.
+- The store database is closed when the server stops and when the ledger is refused.
 
 ## 0.5.0 — 2026-12-30 A light or dark choice, and whole requirement texts
 

@@ -37,6 +37,7 @@ import argparse
 import dataclasses
 import getpass
 import os
+import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -280,6 +281,12 @@ def main(argv: list[str] | None = None) -> int:
         return _run(cfg, args)
     except (CliError, ConfigError, StoreError, SingleProcessError, LedgerError, ValueError) as exc:
         print(f"bpcd: {exc}", file=sys.stderr)
+        return 1
+    except sqlite3.DatabaseError as exc:
+        if getattr(exc, "sqlite_errorcode", None) not in (sqlite3.SQLITE_NOTADB, sqlite3.SQLITE_CORRUPT):
+            raise
+        print(f"bpcd: a database in {data_dir} is damaged or not an SQLite file ({exc}); nothing was replaced. "
+              "Restore the data directory from a backup", file=sys.stderr)
         return 1
 
 
