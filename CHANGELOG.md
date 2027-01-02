@@ -3,7 +3,7 @@
 All notable changes to bulletproof-compliance. Versions follow [PEP 440](https://peps.python.org/pep-0440/)
 (`pyproject.toml` is the version source).
 
-## Unreleased
+## 0.5.1 — 2027-01-01 Clear messages for lost ledger files
 
 ### Changed
 

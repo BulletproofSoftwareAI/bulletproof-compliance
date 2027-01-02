@@ -9,7 +9,7 @@ NIST SSDF, SOC 2 change management, AI provenance, SBOM/VEX, and OSCAL.
 
 > **Media:** a [briefing](media/system-overview.md) and a [slide deck](media/bulletproof-compliance-deck.pdf). Like the picture above they describe 0.5.0.
 
-Status: 0.5.0; not on PyPI; install it from this repository (below). The design is in
+Status: 0.5.1; not on PyPI; install it from this repository (below). The design is in
 [`docs/design/2026-10-24-bulletproof-compliance-design.md`](docs/design/2026-10-24-bulletproof-compliance-design.md).
 
 ## What works today: the evidence ledger (`bpc.core`)
